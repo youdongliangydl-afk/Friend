@@ -72,7 +72,7 @@ test('real Pi session binds only inline hooks and scoped codemode, then retires 
     pi.on('session_start', () => { received++; });
   };
   const session = await connectSession(
-    SessionManager.inMemory(cwd), config, [], () => 'fixture system', [inline], undefined, true,
+    SessionManager.inMemory(cwd), config, [], () => 'fixture system', [inline], true,
   );
   try {
     assert.equal(received, 1);
@@ -147,7 +147,7 @@ test('refreshing project instructions preserves the active provider, extensions 
   writeFileSync(instructions, 'initial project instructions');
   let registrations = 0;
   const session = await connectSession(
-    SessionManager.inMemory(cwd), config, [], () => 'base prompt', [() => { registrations++; }], undefined, true,
+    SessionManager.inMemory(cwd), config, [], () => 'base prompt', [() => { registrations++; }], true,
   );
   try {
     const tools = session.getActiveToolNames();

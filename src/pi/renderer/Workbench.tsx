@@ -107,6 +107,7 @@ export function Workbench({
 }: WorkbenchProps) {
   const id = view.session.id;
   const [treeOpen, setTree] = useState(tree.visible);
+  useLayoutEffect(() => setTree(tree.visible), [tree, tree.visible]);
   const toggleTree = () => {
     tree.visible = !treeOpen;
     setTree(!treeOpen);
@@ -522,11 +523,12 @@ export function Workbench({
         </header>
       )}
       <div className="pwb-content">
-        {treeOpen && path && !priorSnapshot && (
+        {treeOpen && (path || (studio && tab === 'files')) && !priorSnapshot && (
           <ProjectTree
             id={id}
             current={path}
             select={selectFile}
+            revisionId={changes.at(-1)?.id}
             memory={tree}
             onMemoryChange={onMemoryChange}
           />
@@ -545,13 +547,14 @@ export function Workbench({
           {tab === 'files' && (
             <>
               {!path ? (
+                <><div className="file-reading-tools"><strong>文件</strong>{treeButton}</div>
                 <WorkFileList view={view} files={files} dir={dir} onDir={setDir} onOpen={openProjectFile}
                   loading={listing} project={projectFiles}
                   onProject={project => {
                     memory.projectFiles = project;
                     setProjectFiles(project);
                     setError('');
-                  }} />
+                  }} /></>
               ) : priorSnapshot ? (
                 <>
                   <div className="pwb-path">

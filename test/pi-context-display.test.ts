@@ -5,7 +5,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { View } from '../src/pi/shared';
 import { ContextDetails, contextReadings } from '../src/pi/renderer/ContextDetails';
-import { MetricsInline, cachePercentText } from '../src/pi/renderer/SessionMetrics';
+import { ComposerMetrics, MetricsInline, cachePercentText } from '../src/pi/renderer/SessionMetrics';
 
 const styles = registerHooks({
   load(url, context, next) {
@@ -92,7 +92,9 @@ test('session-wide totals, costs and estimates cannot fill a missing scoped read
     cache: { read: 160, input: 1000, samples: 2, missing: 0 },
   };
   assert.match(ring(), /上下文窗口 29%，缓存命中率 16.0%/);
-  assert.match(work(), /主模型缓存命中率 16%/);
+  assert.doesNotMatch(work(), /缓存命中|16%|90%/);
+  const toolbar = renderToStaticMarkup(createElement(ComposerMetrics, { view }));
+  assert.doesNotMatch(toolbar, /缓存命中|16%|90%/);
   assert.doesNotMatch(ring(), /aria-description|title=|加权|样本|回执/);
   for(const html of [renderDetails(view.contextUsage),renderDetails(view.contextUsage,true)]){
     assert.match(html,/已用 2,850 \/ 10,000 Token/);

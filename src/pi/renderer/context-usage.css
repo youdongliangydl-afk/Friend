@@ -133,8 +133,7 @@ button.cu-ring:focus-visible,
 .cu-dialog .cu-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 6px;
-  margin-top: 8px;
+  margin-top: 12px;
 }
 .cu-dialog .cu-actions button { font-size: 13px; }
 .cu-dialog .cu-actions button:first-child { color: var(--pi-brand); }

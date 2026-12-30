@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { Icon } from '../../renderer/Icons';
 import type { AccountInfo, AccountMode, AccountModel, AccountReply, ModelAccountAction, ModelRoute } from '../account-contract';
 import type { CatalogItem } from '../model-catalog';
 import { services, serviceCompany, companyKey } from '../model-services';
@@ -13,19 +15,23 @@ import {MmxSteps} from './MmxSteps';
 import {mmxInitialModel,mmxSource,mmxSuggested,mmxNotice,mmxPurpose,type MmxStatus} from '../mmx-contract';
 import './account-services.css';
 
-type Page='mmx'|'mmx-check'|'mmx-login'|'start'|'settings'|'method'|'plan'|'login'|'key'|'models'|'editor'|'assign'|'account'|'legacy'|'advanced';
+type Page='mmx'|'mmx-check'|'mmx-login'|'start'|'settings'|'method'|'plan'|'login'|'key'|'models'|'editor'|'assign'|'account'|'legacy';
 type Confirmation='capability'|'denied'|'commitSwap'|'swap'|'disconnect'|'stop'|'revoke'|'test';
 type Row=AccountModel & {enabled:boolean;verified?:boolean};
 type Props={settings:Settings;done?:()=>Promise<void>;accountDone?:(id:string)=>Promise<void>;saving?:(active:boolean)=>void;
-  permissions?:(id?:string)=>void;advanced?:ReactNode;usage?:ReactNode;showAdvanced?:boolean};
+  permissions?:(id?:string)=>void;headerSlot?:HTMLElement|null;advanced?:(query:string, accountMatches:boolean)=>ReactNode};
 const custom:ModelRoute={provider:'custom',region:'自定义',label:'',api:'openai-completions',baseUrl:''};
 const modes=['personal','work'] as const;
 const modeLabel={personal:'Personal',work:'Work'};
 const states={active:'已连接',locked:'未解锁',off:'已断开',expired:'登录已过期',revoked:'已撤销',offline:'连接中断',limited:'额度暂不可用'};
-function imported(item:CatalogItem,route:ModelRoute):Row{
+const defaultLimits={contextWindow:1_048_576,maxOutputTokens:32_768};
+export function arkFlashModel(id:string,route:ModelRoute) {
+  return serviceCompany(undefined,route.baseUrl)==='ark' && /^deepseek[-_. ]?(?:v\d+(?:\.\d+)?[-_. ]?)?flash(?:-\d+)?$/i.test(id);
+}
+export function imported(item:CatalogItem,route:ModelRoute):Row{
   const {id,reasoningEffortLevels,...spec}=item;
   const levels=reasoningEffortLevels?.filter(r=>validReasoningEffort(route.api,r));
-  return {...spec,model:id,source:'catalog',enabled:false,...(levels?.length?{
+  return {...spec,...(arkFlashModel(id,route)?defaultLimits:{}),model:id,source:'catalog',enabled:false,...(levels?.length?{
     thinkingMode:'reasoning-effort' as const,reasoningEffortLevels:levels,
     reasoningEffort:levels.includes('medium')?'medium':levels[0],
   }:{})};
@@ -46,10 +52,11 @@ function Tile({id,title,help,action,extra}:{id:string;title:string;help:string;a
   return <button className="ma-tile" onClick={action}><ServiceMark id={id}/>
     <span className="ma-grow"><strong>{title}</strong>{help&&<small>{help}</small>}</span>{extra}<span aria-hidden="true">›</span></button>;
 }
-export function AccountServices({settings,done,accountDone,saving,permissions,advanced,usage,showAdvanced}:Props){
+export function AccountServices({settings,done,accountDone,saving,permissions,advanced,headerSlot}:Props){
+  const [serviceQuery, setServiceQuery] = useState('');
   const snapshot=settings.modelAccounts!;
   const initial=!!done;
-  const [page,go]=useState<Page>(initial?'start':showAdvanced?'advanced':'settings');
+  const [page,go]=useState<Page>(initial?'start':'settings');
   const [route,setRoute]=useState<ModelRoute>(custom);
   const [owner,select]=useState<string>();
   const account=snapshot.services.find(i=>i.accountId===owner);
@@ -132,7 +139,8 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
   function toggleAll(){
     setRows(list=>list.map(p=>!p.denied&&!limited(p)&&matches(p)?{...p,enabled:!allSelected}:p));
   }
-  const legacy=settings.profiles.filter(p=>!p.accountId);
+  const linked=settings.profiles.find(p=>p.id==='environment' && p.providerName==='Ark' && p.modelLabel);
+  const legacy=settings.profiles.filter(p=>!p.accountId && p!==linked);
   const archived=snapshot.archived??[];
   const operator=serviceCompany(route.provider,route.baseUrl)||'custom';
   useEffect(()=>()=>{if(active.current)void window.friendPi.act({type:'account',op:'cancel',attempt:active.current}).catch(()=>{});},[]);
@@ -160,12 +168,12 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
       restoreFocus('mmx');stopDraft();go('mmx');return;
     }
     const priorPage=page==='editor'||page==='assign'?'models':page==='plan'||(page==='key'&&route.provider==='openai')?'method':
-      page==='account'||page==='legacy'||page==='advanced'||page==='start'?'settings':page==='login'?'plan':account?'account':'start';
+      page==='account'||page==='legacy'||page==='start'?'settings':page==='login'?'plan':account?'account':'start';
     restoreFocus(priorPage);
     notice('');setProblem(undefined);
     if(page==='editor'||page==='assign'){go('models');return;}
     if(page==='plan'){go('method');return;}
-    if(page==='account'||page==='legacy'||page==='advanced'||page==='start'){go('settings');return;}
+    if(page==='account'||page==='legacy'||page==='start'){go('settings');return;}
     stopDraft();
     if(page==='login'){notice('已取消授权');go('plan');return;}
     if(page==='key'&&route.provider==='openai'){go('method');return;}
@@ -228,6 +236,10 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
     if(active.current!==token)return;
     const catalog=result.catalog??[];
     const updated=merge(info,catalog.length?catalog:info.catalog??[],prior);
+    if (!prior.length && !info.profiles.length && info.method==='key') {
+      const recommended=updated.find(m=>arkFlashModel(m.model,info) && !m.denied);
+      if (recommended) recommended.enabled=true;
+    }
     if(catalog.length)stage({...info,catalog});
     setRows(updated);go('models');
     setProblem(result.state);
@@ -268,7 +280,7 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
     });
   }
   function openEdit(index:number){
-    edit({index,value:rows[index]||{model:'',source:'manual'}});notice('');go('editor');
+    edit({index,value:rows[index]||{model:'',source:'manual',...defaultLimits}});notice('');go('editor');
   }
   function finishEdit(){
     if(!editing)return;
@@ -295,6 +307,7 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
       }
       if(p&&companyKey(p.provider,p.baseUrl)!==pending.company)values[mode]='id:'+p.id;
       else if(p?.accountId===pending.accountId&&chosen.some(m=>m.model===p?.model))values[mode]=p.model;
+      else if(!p && id===undefined && chosen.some(m=>arkFlashModel(m.model,pending)))values[mode]=chosen.find(m=>arkFlashModel(m.model,pending))!.model;
       else if(initial&&!mmx)values[mode]=chosen[0].model;
       else if(initial&&mmx&&id===undefined&&!settings.profiles.length){
         // Pre-fill on first install only. A public fallback is never a suggestion.
@@ -380,18 +393,27 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
             action={()=>{if(bound){select(bound.accountId);go('account');}else connect({...service.routes[0],label:service.name});}}/>;
         })}<Tile id="custom" title="自定义连接" help="自有网关或其他服务商" action={()=>connect(custom)}/></div>,
         initial?<button onClick={()=>void done?.()}>稍后设置</button>:undefined];
-      case 'settings':return ['模型服务','',
-        <div className="ma-stack">{!!connected.length&&roleFields()}
-          <div className="ma-line"><strong className="ma-grow">服务与账号</strong><button className="ma-primary" onClick={()=>{stopDraft();select(undefined);go('start');}}>＋ 添加服务</button></div>
-          <div className="ma-list">{snapshot.services.map(i=><Tile id={i.company} key={i.company} title={i.label} help={i.identity+' · '+i.region+' · '+i.profiles.length+' 个型号'}
-            extra={<small className="ma-tag">{states[i.state]}</small>} action={()=>{select(i.accountId);notice('');go('account');}}/>)}
-          {!snapshot.services.length&&<p className="ma-note">暂无连接</p>}</div>
-          {!!(legacy.length+archived.length)&&<button className="ma-row" onClick={()=>go('legacy')}>旧配置待绑定<span>{legacy.length+archived.length} 项　›</span></button>}
-          {permissions&&<button className="ma-row" onClick={()=>permissions()}>数据授权<span>›</span></button>}
-          {usage}
-          <button className="ma-row" onClick={()=>go('advanced')}>高级设置<span>›</span></button>
-        </div>];
-      case 'advanced':return ['高级设置','',advanced];
+      case 'settings': {
+        const add = <button type="button" className="pref-add-service" disabled={busy} onClick={()=>{stopDraft();select(undefined);go('start');}}><Icon name="plus" size={16}/> 添加服务</button>;
+        const found = snapshot.services.filter(i => [i.label,i.identity,...i.profiles.map(p=>p.name||p.model)].join(' ').toLowerCase().includes(serviceQuery.trim().toLowerCase()));
+        return ['模型服务','',
+          <div className="ma-stack ma-overview">
+            {headerSlot ? createPortal(add,headerSlot) : add}
+            {!!connected.length&&<section><h2>主模型</h2>{roleFields()}</section>}
+            <div className="ma-line ma-services-head" data-pref-anchor="模型供应商">
+              <h2 className="ma-grow">服务与账号</h2>
+              <label className="pi-model-search-field"><Icon name="search" size={15}/>
+                <input type="search" aria-label="搜索模型或供应商" placeholder="搜索模型或供应商" value={serviceQuery}
+                  onChange={e=>setServiceQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Escape'&&serviceQuery){e.preventDefault();e.stopPropagation();setServiceQuery('');}}}/>
+              </label>
+            </div>
+            {!!found.length&&<div className="ma-list">{found.map(i=><Tile id={i.company} key={i.company} title={i.label} help={i.identity+' · '+i.region+' · '+i.profiles.length+' 个型号'}
+              extra={<small className="ma-tag">{states[i.state]}</small>} action={()=>{select(i.accountId);notice('');go('account');}}/>)}</div>}
+            {!settings.profiles.length&&!snapshot.services.length&&!serviceQuery&&<p className="ma-note">暂无连接</p>}
+            {advanced?.(serviceQuery,!!found.length)}
+            {!!(legacy.length+archived.length)&&<button className="ma-row" onClick={()=>go('legacy')}>旧配置待绑定<span>{legacy.length+archived.length} 项　›</span></button>}
+          </div>];
+      }
       case 'legacy':return ['旧配置待绑定','',
         <div className="ma-stack">{[...legacy.map(p=>({title:p.model,url:p.baseUrl,api:p.api})),...archived.map(i=>({title:i.label+' · '+i.profiles.map(m=>m.model).join('、'),url:i.baseUrl,api:i.api}))].map((p,index)=>
           <div key={index} className="ma-item"><div className="ma-grow"><strong>{p.title}</strong><small>{p.url}</small></div>
@@ -467,6 +489,7 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
         <button className="ma-primary" onClick={finishEdit}>保存型号</button>];
       case 'assign':return ['选择主模型','',<div className="ma-stack">
         <div className="ma-item"><ServiceMark id={operator}/><div><strong>{pending?.label} · {chosen.length} 个型号</strong><small>{pending?.identity}</small></div></div>{roleFields(true)}
+        <p className="ma-note">新型号可处理对话与附件、记忆与画像、应用信息、电脑感知和视觉资料。仅限已开放的来源。</p>
         {mmx&&<p className="ma-note">{mmxPurpose}</p>}</div>,
         <button className="ma-primary" disabled={busy} onClick={()=>account&&account.accountId!==pending?.accountId?ask('commitSwap'):void save()}>{initial?'保存并开始':'保存连接'}</button>];
     }

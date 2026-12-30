@@ -47,7 +47,7 @@ import type { FreefallActivity } from '../doro-mac-types';
 import { ComputerPauseHint } from './ComputerPauseHint';
 import type { WorkCall } from './useWorkCall';
 import { WorkUsage } from './WorkUsage';
-import { MetricsInline } from './SessionMetrics';
+import { ComposerMetrics } from './SessionMetrics';
 import { conversationImageMediaUsage, IMAGE_MEDIA_BUDGET_BYTES, imageMediaMiB } from '../image-budget';
 import { longPasteDecision } from '../long-paste';
 import {
@@ -117,7 +117,7 @@ type Props = {
   setAttachments: (paths: string[] | ((current: string[]) => string[])) => void;
   onSettings: () => void;
   modelPermissions?: ModelBoundary['personal'];
-  onModelOptions?: (section: '顾问' | '压缩模型') => void;
+  onModelOptions?: (section: '顾问') => void;
   onAdopt?: () => void;
   onCommand?: (name: DesktopCommand) => void;
   recentProjects?: string[];
@@ -257,7 +257,6 @@ export function Composer({
   const [slashOpen, setSlashOpen] = useState(false);
   const [slashIndex, setSlashIndex] = useState(0);
   const [selectedShortcut, setSelectedShortcut] = useState<{id: string; at: number}>();
-  const [recentCommands, setRecentCommands] = useState<string[]>([]);
   const [queueEditing, setQueueEditing] = useState<{
     sessionId: string;
     id: string;
@@ -760,7 +759,7 @@ export function Composer({
     execute: () => setPicker('delegation'),
   });
   if (!isManagedSession(session)) commands.push({
-    key: 'permissions', group: '命令', icon: 'shield',
+    key: 'permissions', group: '命令', icon: 'shield', slashOnly: true,
     label: '会话权限 · ' + permissionNames[session.permission],
     execute: () => setPicker('permission'),
   });
@@ -777,10 +776,7 @@ export function Composer({
   const shortcut = slashOpen ? slashCommandQuery(draft, caretRef.current) : undefined;
   const slashQuery = shortcut?.query;
   const slashVisible = slashOpen && slashQuery !== undefined && !picker;
-  const matchingCommands = slashVisible ? matchCommands(commands, slashQuery, recentCommands).filter(command =>
-    // Keep old typed shortcuts usable without listing settings or the default mode.
-    command.group !== '命令' || !['normal', 'mcp', 'agents'].includes(command.key) || command.key === slashQuery
-  ) : [];
+  const matchingCommands = slashVisible ? matchCommands(commands, slashQuery) : [];
   const enabledCommands = matchingCommands.filter((command) => !command.disabled);
   const selectedCommand = enabledCommands.length
     ? enabledCommands[slashIndex % enabledCommands.length]
@@ -794,7 +790,6 @@ export function Composer({
     setMention(undefined);
     setSkillQuery('');
     const id = commandId(command);
-    setRecentCommands(previous => [id, ...previous.filter(value => value !== id)].slice(0, 8));
     setSelectedShortcut(undefined);
     textarea.current?.focus({ preventScroll: true });
     if (fromSlash && shortcut) {
@@ -1457,7 +1452,6 @@ export function Composer({
   }
   const modelControlDisabled = busy || !!session.quota;
   const contextActions = {
-    advanced: () => onModelOptions ? onModelOptions('压缩模型') : onSettings(),
     compact: hasHistory ? () => act({ type: 'compact', id: session.id }) : undefined,
   };
   const modelControl = <ModelPicker
@@ -2256,7 +2250,6 @@ export function Composer({
             <ComposerCommands
               slash
               commands={matchingCommands}
-              hasRecent={matchingCommands.some(c => recentCommands.includes(commandId(c)))}
               selected={selectedCommand}
               onSelect={(command) => selectCommand(command, true)}
             />
@@ -2344,7 +2337,18 @@ export function Composer({
                   </button>
                 </ComposerOptions>
               )}
-              {picker === 'permission' && !isManagedSession(session) && (
+            </div>
+            {!isManagedSession(session) && <div className="pi-picker-anchor pi-permission-anchor">
+              <button type="button" className="pi-compact-button pi-permission-button"
+                aria-label={'会话权限 · ' + permissionNames[session.permission]} aria-expanded={picker === 'permission'}
+                onClick={() => {
+                  setPreview(false);
+                  setPicker(p => p === 'permission' ? undefined : 'permission');
+                }}>
+                <span>{permissionNames[session.permission]}</span>
+                <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M2 4l4 4 4-4" stroke="currentColor" strokeWidth="1.4" fill="none" strokeLinecap="round" strokeLinejoin="round"/></svg>
+              </button>
+              {picker === 'permission' && (
                 <ComposerOptions label="会话权限">
                   {(Object.keys(permissionNames) as Permission[]).map((p) => (
                     <button key={p} type="button" aria-pressed={session.permission === p} onClick={() => void update(p)}>
@@ -2354,7 +2358,7 @@ export function Composer({
                   ))}
                 </ComposerOptions>
               )}
-            </div>
+            </div>}
             {delegateSelected && canDelegate && (
               <button
                 className="pi-compact-button pi-delegate-button"
@@ -2367,6 +2371,7 @@ export function Composer({
               </button>
             )}
           </div>
+          {!personalMain && !side && prefs.showUsage && <ComposerMetrics view={view} />}
           <div className="pi-composer-right">
             {prefs.showContext && <ContextUsage key={session.id} view={view}
               actions={contextActions} compactDisabled={modelControlDisabled} />}
@@ -2486,24 +2491,9 @@ export function Composer({
             助理仍在处理
           </span>
         ) : stopped || (!busy && !!view.unresolved?.length) ? null
-          : (!personalMain && !usageRow) || session.status !== 'idle' || session.quota ? (
+          : session.status !== 'idle' || session.quota ? (
             <SessionStatus view={view} />
           ) : null}
-        {!personalMain && !usageRow && (
-          <>
-            <MetricsInline view={view} showUsage={prefs.showUsage} showContext={false} />
-            <span className="pi-footer-shortcut">
-              {session.kind === 'assistant' && !session.archived && '按住 ⌥ 空格录音 · '}
-              {busy
-                ? keyLabel + ' 发送 · ' + enterChords[keys.alternate] +
-                  (settings.defaultMode === 'steer' ? ' 排到下一轮' : ' 本轮优先')
-                : keyLabel +
-                  ' 发送 · ' +
-                  enterChords[keys.newline] +
-                  ' 换行'}
-            </span>
-          </>
-        )}
       </div>
     </div>
   );

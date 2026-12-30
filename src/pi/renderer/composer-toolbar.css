@@ -106,7 +106,22 @@
     }
     hr { border:0; border-top:1px solid var(--pi-line); margin:1px 0; }
   }
+  /* The center line only fits from 560px up. Keep the permission menu
+     mounted for /permissions even below the second breakpoint. */
+  .pi-permission-anchor .pi-permission-button {
+    display: inline-flex;
+    align-items: center;
+    min-height: 30px;
+    padding-inline: 7px;
+    gap: 6px;
+    border-radius: 8px;
+    font-size: 13px;
+    color: var(--pi-secondary);
+  }
+  .pi-permission-button:is(:hover,[aria-expanded=true]) { background: var(--pi-fill); }
   @container composer-bar (width < 460px) {
+    .pi-permission-anchor .pi-permission-button { display: none; }
+    .pi-permission-anchor { width: 0; }
     .pi-voice-anchor .wf-voice-start {
       width:31px;
       padding-inline:4px;
@@ -125,9 +140,6 @@
     .doro-voice-mic {
       width: 30px;
     }
-    .pi-permission-button .pi-chevron {
-      display: none;
-    }
     .pi-permission-anchor .pi-compose-popover {
       left: 0;
       right: auto;
@@ -138,15 +150,6 @@
     > .pi-composer-right {
       gap: 2px;
     }
-    .pi-permission-button {
-      width: 28px;
-      justify-content: center;
-      padding-inline: 4px;
-    }
-    .pi-permission-button > span:first-of-type {
-      display: none;
-    }
-    .pi-permission-button > .ui-icon,
     .pi-delegate-button > .ui-icon {
       display: inline-flex;
     }
@@ -157,7 +160,6 @@
   }
   @container composer-bar (width < 315px) {
     .pi-icon-button,
-    .pi-permission-button,
     .pv-dial,
     .doro-voice-mic {
       width: 25px;

@@ -19,6 +19,7 @@ import {
 } from './workbench-diff-model';
 import './workbench-diff.css';
 import './work-change-groups.css';
+import { ReadableChange } from './ReadableChange';
 
 export type DiffScope = 'all' | 'latest';
 export type DiffLayout = 'unified' | 'split';
@@ -303,77 +304,48 @@ const ChangeCard = memo(function ChangeCard({
   onSelect?: (line?: number) => void;
 }) {
   const [context, setContext] = useState(false);
+  const [raw,setRaw] = useState(false);
+  const [only,setOnly] = useState(false);
+  const applied=isAppliedFileChange(message);
+  const created=message.beforeHash===null && !message.before;
+  const markdown=/\.(?:md|markdown|mdown)$/i.test(message.file??'');
+  const readable=applied && !!diff && 'parts' in diff && !message.truncated && message.after!==undefined && message.after.length<=180000 &&
+    (created || ((markdown || /\.txt$/i.test(message.file??'')) && diff && 'parts' in diff && (diff.plus || diff.minus) &&
+      diff.parts.reduce((n,p)=>n+p.count,0)<=200 && !/^(?:```|~~~)/m.test((message.before??'')+'\n'+message.after)));
+  const reading=readable && !raw && layout==='unified';
   return (
-    <article
-      className="pwb-card pwd-card"
-      data-change-id={message.id}
-      data-current={current ? 'true' : undefined}
-    >
+    <article className="pwb-card pwd-card" data-change-id={message.id} data-current={current?'true':undefined}>
       <div className="pwd-card-top">
-        <button
-          className="pwd-card-toggle"
-          aria-label={(collapsed ? '展开' : '收起') + '变更 ' + message.file + (sequence ? ' · ' + sequence : '')}
-          aria-expanded={!collapsed}
-          onClick={onToggle}
-        >
-          <span aria-hidden="true">{collapsed ? '›' : '⌄'}</span>
-          {!sequence && <Icon name="file" size={15} />}
-          <strong title={message.file}>{sequence || message.file}</strong>
+        <button className="pwd-card-toggle" aria-label={(collapsed?'展开':'收起')+'变更 '+message.file+(sequence?' · '+sequence:'')}
+          aria-expanded={!collapsed} onClick={onToggle}>
+          <span aria-hidden="true">{collapsed?'›':'⌄'}</span><Icon name="file" size={15}/>
+          <strong title={message.file}>{message.file}</strong>
         </button>
-        {diff ? (
-          'reason' in diff ? (
-            <small title={diff.reason}>行数未知</small>
-          ) : (
-            <Counts plus={diff.plus} minus={diff.minus} />
-          )
-        ) : (
-          <small>计算中…</small>
-        )}
+        {applied ? <span className="fr-status" data-new={created}>{created?'新建':'已修改'}</span> :
+          <span className="pwb-proposal-status">{message.applied===false?toolStatus(message)+' · 未应用':message.error||message.outcome?toolStatus(message)+' · 未确认应用':'结果待确认'}</span>}
+        {sequence?.includes('次修改') && <small>{sequence.split(' · ').at(-1)}</small>}
+        {message.truncated && <small>快照已截断</small>}
+        {!collapsed && reading && !created && <button aria-pressed={only} onClick={()=>setOnly(!only)}>{only?'显示全文':'只看改动'}</button>}
+        {!collapsed && <details className="pwd-extras" style={{marginLeft:'auto'}}>
+          <summary aria-label="文件选项" title="文件选项">···</summary>
+          <div className="fr-tools">
+            {readable && layout==='unified' && <button onClick={()=>setRaw(!raw)}>{raw?'文档视图':'源码对比'}</button>}
+            {onOriginal && <button onClick={onOriginal}>当前文件</button>}
+            {onSelect && <button onClick={()=>onSelect()}>历史版本</button>}
+            {diff && 'parts' in diff && <Counts plus={diff.plus} minus={diff.minus}/>}
+          </div>
+          {message.before!==undefined && <Snapshot label="修改前快照" text={message.before}/>}
+          {message.after!==undefined && <Snapshot label="修改后快照" text={message.after}/>}
+        </details>}
       </div>
-      <div className="pwd-card-meta">
-        {onSelect ? (
-          <button className="pwb-link" onClick={() => onSelect()}>
-            查看此版本 ›
-          </button>
-        ) : (
-          <span className="pwb-proposal-status">
-            {isAppliedFileChange(message)
-              ? '已应用 · 快照缺失'
-              : message.applied === false
-                ? toolStatus(message) + ' · 未应用'
-                : message.error || message.outcome
-                  ? toolStatus(message) + ' · 未确认应用'
-                  : '结果待确认'}
-          </span>
-        )}
-        <time title={new Date(message.at).toLocaleString()}>
-          {new Date(message.at).toLocaleString('zh-CN', {
-            month: '2-digit',
-            day: '2-digit',
-            hour: '2-digit',
-            minute: '2-digit',
-            hour12: false,
-          })}
-        </time>
-      </div>
-      {!collapsed && (
-        <div className="pwd-card-body">
-          {diff && onOriginal && !message.truncated && <p className="desk-explanation">{changeExplanation(diff)}</p>}
-          {diff ? (
-            <DiffPreview diff={diff} layout={layout} activeHunk={activeHunk} context={context}
-              onLine={message.truncated ? undefined : onSelect} />
-          ) : (
-            <div className="pwd-unavailable">正在计算差异…</div>
-          )}
-          {diff && 'parts' in diff && diff.parts.some(p => !p.added && !p.removed) &&
-            <button className="wr-show-context" aria-expanded={context} onClick={() => setContext(!context)}>
-              {context ? '收起上下文' : '查看上下文'}
-            </button>}
-          {onOriginal && <button className="desk-original" onClick={onOriginal}>打开原文件 ↗</button>}
-          {message.before !== undefined && <Snapshot label="查看变更前" text={message.before} />}
-          {message.after !== undefined && <Snapshot label="查看变更后" text={message.after} />}
-        </div>
-      )}
+      {!collapsed && <div className="pwd-card-body">
+        {reading && diff && 'parts' in diff ? <ReadableChange text={message.after!} diff={diff} only={only} created={created} markdown={markdown}
+          hunks={diffHunkStarts(previewRows(diff))} active={activeHunk}/> : diff ?
+          <DiffPreview diff={diff} layout={layout} activeHunk={activeHunk} context={context} onLine={message.truncated?undefined:onSelect}/> :
+          <div className="pwd-unavailable">正在计算差异…</div>}
+        {!reading && diff && 'parts' in diff && diff.parts.some(p=>!p.added&&!p.removed) &&
+          <button className="wr-show-context" aria-expanded={context} onClick={()=>setContext(!context)}>{context?'收起上下文':'查看上下文'}</button>}
+      </div>}
     </article>
   );
 });
@@ -596,9 +568,9 @@ export function WorkbenchDiff({
     >
       <div className="pwd-toolbar">
         <div className="pwd-heading">
-          <strong>文件变更</strong>
+
           <span className="pwd-visible-total" title="当前匹配的已应用变更，各工具写入快照的累积行数">
-            {fileCount} 个文件 · {visibleApplied.length + visibleCommands.length} 次修改
+            {fileCount > 1 || visibleApplied.length + visibleCommands.length > 1 ? `${fileCount} 个文件 · ${visibleApplied.length + visibleCommands.length} 次修改` : null}
           </span>
           <div className="pwd-segment" role="group" aria-label="变更范围">
             {turnId ? (
@@ -620,6 +592,7 @@ export function WorkbenchDiff({
             )}
           </div>
         </div>
+        <details className="pwd-extras"><summary aria-label="变更选项" title="变更选项">···</summary>
         <div className="pwd-actions">
           <div className="pwd-segment pwd-navigation" role="group" aria-label="定位变更">
             <button
@@ -653,7 +626,8 @@ export function WorkbenchDiff({
               双栏
             </button>
           </div>
-          <button
+        </div></details>
+        <div className="pwd-actions"><button
             aria-label={treeOpen ? '隐藏文件树' : '显示文件树'}
             title={treeOpen ? '隐藏文件树' : '显示文件树'}
             aria-pressed={treeOpen}
@@ -666,7 +640,7 @@ export function WorkbenchDiff({
             }}
           >
             <Icon name="sidebar" size={16} />
-            <span>文件树</span>
+
           </button>
         </div>
       </div>
@@ -714,13 +688,6 @@ export function WorkbenchDiff({
           {!!(records.length || commands.length) && !visible.length && !visibleCommands.length && <p className="pwd-empty">无匹配的文件变更</p>}
           {[...byFile].map(([path, edits]) => (
             <section key={path} className="pwd-turn wr-file-group" aria-label={path + ' 的变更'}>
-              <header className="pwd-turn-heading">
-                <Icon name="file" size={15} />
-                <strong>{path}</strong>
-                <span className="pwd-turn-total" title="各次修改快照的累积行数">
-                  累计 <SnapshotTotal records={edits} lookup={lookup} />
-                </span>
-              </header>
               {render(edits, true)}
               {onPreview && htmlPath(path) &&
                 <button className="pwb-link" onClick={() => onPreview(path)}>核对网页效果</button>}

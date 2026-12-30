@@ -31,8 +31,8 @@ function sidebar(data: Partial<Snapshot> = {}, mode: 'work' | 'personal' = 'work
   return renderToStaticMarkup(h(WorkspaceSidebar, {
     snapshot, mode, personalPage: 'chat', act: async () => ({}), seen: {}, select: noop, onNew: noop,
     onPersonalPage: noop, unreadCompanionAlerts: 0, onResources: noop, onStartAgent: noop, onSchedules: noop,
-    onSchedule: noop, onSettings: noop, onCollapse: noop, onSearch: noop, onRename: noop, onFork: noop,
-    onCopy: noop, onHandoff: noop, onSwitchProject: noop, onMarkRead: noop, onMarkUnread: noop,
+    onSchedule: noop, onSettings: noop, onCollapse: noop, onSearch: noop, onFork: noop,
+    onCopy: noop, onSwitchProject: noop, onMarkRead: noop, onMarkUnread: noop,
   }));
 }
 function actions(html: string) {
@@ -46,13 +46,13 @@ test('Work places new chat alone above the four tools, with search first in keyb
   const work = sidebar();
   const nav = actions(work);
   const [first, second] = nav.split('<div class="work-navigation-tools">');
-  assert.deepEqual(labels(first), ['新建会话']);
+  assert.deepEqual(labels(first), ['新建会话', '新建项目']);
   assert.deepEqual(labels(second), ['搜索会话', '插件与技能', '定时任务', '终端任务']);
   assert.equal(second.match(/<svg /g)?.length, 4);
   assert.equal(second.replace(/<[^>]+>/g, '').trim(), '');
   assert.match(second, /^<button [^>]*class="pi-nav-button work-find"/);
-  assert.equal(nav.match(/<button type="button"/g)?.length, 5);
-  assert.equal(nav.match(/<svg /g)?.length, 5);
+  assert.equal(nav.match(/<button type="button"/g)?.length, 6);
+  assert.equal(nav.match(/<svg /g)?.length, 6);
   assert.equal(nav.replace(/<[^>]+>/g, '').trim(), '新建会话⌘N');
   assert.doesNotMatch(nav, /disabled|tabindex|<details|<summary/i);
   assert.doesNotMatch(work, /work-secondary|更多工具/);

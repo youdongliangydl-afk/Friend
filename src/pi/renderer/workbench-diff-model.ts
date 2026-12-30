@@ -139,7 +139,7 @@ function highlightPair(before: DiffLine, after: DiffLine) {
   after.spans = parts.filter((p) => !p.removed).map((p) => ({ text: p.value, changed: !!p.added }));
 }
 
-export function diffRows({ parts }: SnapshotDiff): DiffRow[] {
+export function diffRows({ parts }: SnapshotDiff, full = false): DiffRow[] {
   let oldNumber = 1;
   let newNumber = 1;
   const rows: DiffRow[] = [];
@@ -155,7 +155,7 @@ export function diffRows({ parts }: SnapshotDiff): DiffRow[] {
     if (!part.added && !part.removed) {
       const context = splitLines(part);
       const count = context.count;
-      const first = Math.min(2, count);
+      const first = full ? count : Math.min(2, count);
       const lastStart = Math.max(first, count - 2);
       for (let j = 0; j < count; j++) {
         if (j === first && j < lastStart) {

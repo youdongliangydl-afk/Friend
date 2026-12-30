@@ -80,6 +80,36 @@ function isIdentity(value: unknown): value is SavedIdentity {
 }
 
 /** External selections before the first send. A localStorage path never grants a file read. */
+// A native selection for a not-yet-created Work chat has no session scope.
+// Keep the original identities in memory only, then bind once on first send.
+export class CreationFiles {
+  private pending = new Map<string, { path: string; stamp: NonNullable<ReturnType<typeof identity>>; expires: number }>();
+  pick(paths: string[]) {
+    const selected = paths.map(path => {
+      const stamp = validDraftAttachmentPath(path) && identity(path);
+      if (!stamp) throw Error('请选择有效附件。');
+      return {path, stamp, expires: Date.now() + lifetime};
+    });
+    if (selected.length > MAX_MATERIALS) throw Error('最多添加 20 份附件。');
+    for (const entry of selected) this.pending.set(entry.path, entry);
+    while (this.pending.size > 100) this.pending.delete(this.pending.keys().next().value!);
+  }
+  claim(paths: string[]) {
+    if (!Array.isArray(paths) || paths.length > MAX_MATERIALS) throw Error('附件无效。');
+    const selected = paths.map(path => {
+      const entry = this.pending.get(path);
+      const stamp = entry && identity(path);
+      if (!entry || !stamp || entry.expires <= Date.now() || !sameIdentity(stamp, entry.stamp))
+        throw Error('附件已变化，请重新选择。');
+      return entry;
+    });
+    return (sid: string, store: DraftAttachmentStore) => {
+      store.bindCreation(sid, selected);
+      for (const item of selected) this.pending.delete(item.path);
+    };
+  }
+}
+
 export class DraftAttachmentStore {
   private readonly entries = new Map<string, SavedEntry>();
   // A native pick's proof is process-only. Removing or replacing the entry,
@@ -104,6 +134,13 @@ export class DraftAttachmentStore {
     } catch {
       // A missing/corrupt registry is an empty one. It must never prevent startup.
     }
+  }
+
+  bindCreation(sid: string, files: { path: string; stamp: SavedEntry['identity']; expires: number }[]) {
+    const scope = this.scopeFor(sid, true);
+    for (const {path, stamp, expires} of files)
+      this.entries.set(key(sid,path), {sid, scope, path, identity:stamp, expiresAt:expires});
+    if (files.length) this.save();
   }
 
   remember(sid: string, paths: readonly unknown[]) {

@@ -61,6 +61,10 @@ test('context belongs to the measured model and branch, cache only to explicitly
   const zero = response(0, { service: binding.service, cacheReported: true });
   assert.equal(contextUsage([zero], binding)?.cache?.read, 0);
   assert.equal(contextUsage([zero]), undefined);
+  const inherited = { ...current, id: 'inherited' };
+  assert.deepEqual(contextUsage([inherited], binding, inherited.id), { window: { tokens: 100, limit: 2048 } });
+  assert.deepEqual(contextUsage([inherited, zero], binding, inherited.id), contextUsage([zero], binding));
+  assert.equal(contextUsage([inherited, zero], binding, 'gone')?.cache, undefined);
   const compact: SessionEntry = {
     type: 'compaction', id: 'b', parentId: 'a', timestamp: new Date(0).toISOString(),
     firstKeptEntryId: 'a', tokensBefore: 100, summary: 'short',

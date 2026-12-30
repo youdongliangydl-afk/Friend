@@ -204,7 +204,7 @@ if (executablePath) test('Personal and Work share one main-model ring, live read
   await details.waitFor();
   await checkBar();
   assert.equal(await picker.count(), 0);
-  const settings = details.getByRole('button', { name: '压缩设置' });
+  assert.equal(await details.getByRole('button', { name: '压缩设置' }).count(), 0);
   const compact = details.getByRole('button', { name: '立即压缩' });
   await page.evaluate(() => Reflect.set(window, 'deferCompact', true));
   await compact.click();
@@ -220,7 +220,7 @@ if (executablePath) test('Personal and Work share one main-model ring, live read
   assert.equal(await failure.count(), 0);
   assert(await details.isVisible());
   assert.equal(await compact.isDisabled(), false);
-  await settings.click();
+  await page.keyboard.press('Escape');
   await details.waitFor({ state: 'hidden' });
   await page.evaluate(() => Reflect.set(window, 'deferCompact', false));
   await draw(next, {history: false});
@@ -229,18 +229,14 @@ if (executablePath) test('Personal and Work share one main-model ring, live read
   await draw(next, {running: true});
   assert(await compact.isDisabled());
   await draw(next, {showContext: false});
-  assert.equal(await ring.count(), 0);
-  assert.equal(await details.count(), 0);
-  assert.equal(await tip.count(), 0);
-  await model.click();
-  await picker.locator('.pi-choose-profile').press('Shift+F10');
-  assert.equal(await picker.getByText(/已用/).count(), 0);
-  await picker.getByRole('button', {name: '上下文空间'}).click();
-  await page.locator('.cu-inline').waitFor();
+  assert.equal(await ring.count(), 1);
+  await page.keyboard.press('Escape');
+  await ring.click();
+  await details.waitFor();
   await checkBar();
-  await picker.getByRole('button', {name: '立即压缩'}).click();
-  await picker.getByRole('button', {name: '压缩设置'}).click();
-  await picker.waitFor({ state: 'hidden' });
+  await compact.click();
+  assert(await details.isVisible());
+  await page.keyboard.press('Escape');
   await page.mouse.click(1,1);
   await page.mouse.move(1,1);
 
@@ -299,8 +295,10 @@ if (executablePath) test('Personal and Work share one main-model ring, live read
   await checkBar();
   await shot('12-Work-窄窗详情', true);
   await draw(initial, {work: true, showContext: false});
-  assert.equal(await ring.count(), 0);
+  assert.equal(await ring.count(), 1);
 
+  await page.keyboard.press('Escape');
+  await details.waitFor({state:'hidden'});
   // The editor itself is a top-layer popover. Escape should dismiss only
   // the active hint or details, and leave the unsent draft and controls intact.
   const draft = '第一段\n第二段\n第三段';
@@ -325,6 +323,6 @@ if (executablePath) test('Personal and Work share one main-model ring, live read
   assert.equal(await page.getByRole('textbox', {name: '输入消息'}).inputValue(), draft);
   const request = { type: 'compact', id: 'personal' };
   assert.deepEqual(await page.evaluate(() => Reflect.get(window, 'calls')),
-    [request, request, '压缩模型', request, '压缩模型']);
+    [request, request, request]);
   assert.deepEqual(errors, []);
 });

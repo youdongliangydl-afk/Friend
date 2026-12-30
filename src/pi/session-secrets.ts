@@ -17,7 +17,6 @@ export function sessionSecrets(init: Init) {
   const keys = new Set<string>();
   addModelSecrets(keys, init.config);
   addModelSecrets(keys, init.advisor?.config);
-  addModelSecrets(keys, init.compression);
   if (init.web.apiKey) keys.add(init.web.apiKey);
   for (const { source, transport } of init.mcpServers ?? []) {
     if (source === 'global') addFields(keys, transport.type === 'stdio' ? transport.env : transport.headers);

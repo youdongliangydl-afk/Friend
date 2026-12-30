@@ -1,10 +1,11 @@
 import type { Session } from '../shared';
 
-export type SessionDrag = Pick<Session, 'id' | 'workspace' | 'pinned' | 'permission' | 'previousWorkspace'> &
+export type SessionDrag = Pick<Session, 'id' | 'workspace' | 'pinned' | 'permission' | 'previousWorkspace' | 'temporary'> &
   { list?: string };
 export type SessionDrop = { kind: 'pin' } |
   { kind: 'project'; workspace: string };
-type ProjectScope = { destinations: ReadonlySet<string>; scheduled: boolean };
+type ProjectScope = { destinations: ReadonlySet<string>; scheduled: boolean; temporaryGroup?: boolean };
+export const temporaryGroup = '__forest-temporary__';
 
 // The caller looks up the id in the current, filtered Work list. Neither the drag
 // payload nor the saved organization can introduce a session into that list.
@@ -50,7 +51,7 @@ export function sessionDrop(
   target: SessionDrop, projects?: ProjectScope,
 ) {
   if (!current || current.id !== source.id || current.workspace !== source.workspace ||
-    current.pinned !== source.pinned || !canDragSession(current, assigned)) return;
+    current.pinned !== source.pinned || current.temporary !== source.temporary || !canDragSession(current, assigned)) return;
   if (target.kind === 'pin') {
     if (current.pinned) return;
     return { type: 'update', id: current.id, patch: { pinned: true } } as const;
@@ -60,11 +61,23 @@ export function sessionDrop(
     // never become a workspace switch, even for a temporary chat or fork.
     if (current.pinned && target.workspace === (current.temporary ? '__forest-temporary__' : current.workspace))
       return { type: 'update', id: current.id, patch: { pinned: false } } as const;
-    if (!projects || !projects.destinations.has(target.workspace) || !localProject(target.workspace) ||
-      target.workspace === current.workspace || !projectRoot(current, assigned) || projects.scheduled ||
-      target.workspace.startsWith(current.workspace + '/') || current.workspace.startsWith(target.workspace + '/') ||
+    if (!projects || projects.scheduled || current.parentId || !localProject(current.workspace) ||
       current.permission !== source.permission || current.previousWorkspace !== source.previousWorkspace ||
       current.quota || ['running', 'starting', 'waiting'].includes(current.status)) return;
+    // Temporary chats switch to a single root. Only a visible group can opt
+    // into this route; never turn the app's private directory into a grant.
+    if (target.workspace === temporaryGroup) {
+      if (projects.temporaryGroup && !current.temporary)
+        return { type: 'switchProject', workspace: temporaryGroup } as const;
+      return;
+    }
+    if (!projects.destinations.has(target.workspace) || !localProject(target.workspace) ||
+      target.workspace === current.workspace || target.workspace.startsWith(current.workspace + '/') ||
+      current.workspace.startsWith(target.workspace + '/')) return;
+    if (current.temporary) {
+      if (projects.temporaryGroup) return { type: 'switchProject', workspace: target.workspace } as const;
+      return;
+    }
     return { type: 'moveProject', workspace: target.workspace } as const;
   }
 }

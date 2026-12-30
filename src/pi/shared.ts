@@ -235,6 +235,8 @@ export interface Session {
   parentId?: string;
   /** Last copied transcript entry in a side chat, not a live parent pointer. */
   sideHistoryEnd?: string;
+  /** Explicit even if the copied transcript has no entry ID. */
+  sideChat?: true;
   draft?: string;
   draftRevision?: number;
   draftEditId?: string;
@@ -569,6 +571,7 @@ export interface TerminalTaskSummary {
 }
 
 export interface Snapshot {
+  workProjects?: {path: string; name: string}[];
   /** Some members are readable, but a whole-matter reference is no longer valid. */
   unavailableMatterIds?: string[];
   workExecutions?: import('./personal-board-contract').WorkExecutionLink[];
@@ -599,7 +602,8 @@ export type Action =
   | { type: 'waitQuestion'; id: string; requestId: string }
   | ChatScheduleAction
   | { type: 'cancelQuit' }
-  | { type: 'new'; workspace?: string; choose?: boolean; title?: string; agentId?: string; fromWork?: true }
+  | { type: 'createProject'; name: string; directory?: string }
+  | { type: 'new'; draftFiles?: string[]; workspace?: string; choose?: boolean; title?: string; agentId?: string; fromWork?: true }
   | { type: 'sessionRole'; id: string; agentId: string | null }
   | { type: 'agentProfile'; op: 'save'; agent: AgentProfile }
   | { type: 'agentProfile'; op: 'remove' | 'reset'; id: string }
@@ -674,6 +678,7 @@ export type Action =
   | { type: 'stop' | 'compact'; id: string }
   | { type: 'resume'; id: string; checkReceipt?: string }
   | { type: 'fork'; id: string; entryId?: string; side?: boolean }
+  | { type: 'promoteSide'; id: string; parentId: string }
   | { type: 'answer'; id: string; requestId: string; value: string | boolean; alwaysAllowTool?: boolean }
   | { type: 'revokeToolAllowance'; id: string; tool: string }
   | { type: 'toggleSessionFlag'; id: string; flag: 'archived' | 'pinned' }
@@ -940,7 +945,8 @@ export interface Bridge {
   ): Promise<{ url: string; finalUrl: string; title: string; text: string; truncated: boolean }>;
   pickFiles(sessionId?: string): Promise<string[]>;
   pickMatterProjects(): Promise<string[]>;
-  pickHandoffProject(purpose?: 'restore'): Promise<string | undefined>;
+  pickCreationFiles(): Promise<string[]>;
+  pickHandoffProject(purpose?: 'restore' | 'create'): Promise<string | undefined>;
   matterPreview(matterId: string, index: number): Promise<{ name: string; text?: string; image?: string }>;
   loginItem(enabled?: boolean): Promise<'on' | 'off' | 'approval' | 'unsupported'>;
   systemSettings(section: 'login'): Promise<void>;

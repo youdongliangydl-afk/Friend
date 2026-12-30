@@ -528,21 +528,19 @@ test('a second save cannot overwrite a newer profile while waiting for the key s
   );
 });
 
-test('legacy compression migrates on the next settings write and persists a custom threshold across restart', async t => {
+test('legacy compression fields are ignored on startup and retired on the next write', async t => {
   const f = fixture(t);
   const file = join(f.dir, 'pi-settings', 'preferences.json');
   mkdirSync(join(f.dir, 'pi-settings'));
   const original = JSON.stringify({ desktop: { compressionProfileId: 'legacy-choice', earlyAutoCompaction: true } });
   writeFileSync(file, original);
   const settings = f.start();
-  assert.deepEqual(settings.desktop(), { compressionProfileId: 'legacy-choice', compactionThreshold: 75 });
+  assert.deepEqual(settings.desktop(), {});
   assert.equal(readFileSync(file, 'utf8'), original);
-  await settings.act({ type: 'settings', patch: { desktop: { compactionThreshold: 69 } } });
+  await settings.act({ type: 'settings', patch: { desktop: { showUsage: false } } });
   const persisted = JSON.parse(readFileSync(file, 'utf8'));
-  assert.deepEqual(persisted.desktop, { compressionProfileId: 'legacy-choice', compactionThreshold: 69 });
+  assert.deepEqual(persisted.desktop, { showUsage: false });
   await settings.close();
   const restart = f.start();
   assert.deepEqual(restart.desktop(), persisted.desktop);
-  await restart.act({ type: 'settings', patch: { desktop: { compactionThreshold: 'auto' } } });
-  assert.equal(restart.desktop().compactionThreshold, 'auto');
 });

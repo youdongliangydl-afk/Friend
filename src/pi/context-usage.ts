@@ -32,7 +32,7 @@ function readParts(value: ContextParts | undefined, tokens: number) {
 }
 
 /** Selected branch only. Compression and auxiliary jobs do not consume the chat window. */
-export function contextUsage(branch: readonly SessionEntry[], binding?: ContextBinding): View['contextUsage'] {
+export function contextUsage(branch: readonly SessionEntry[], binding?: ContextBinding, cacheAfter?: string): View['contextUsage'] {
   // No profile/endpoint identity means no attribution, even for historical
   // positive hits. The independent all-session usage ledger is unaffected.
   if (!binding?.model || !binding.service) return;
@@ -40,7 +40,12 @@ export function contextUsage(branch: readonly SessionEntry[], binding?: ContextB
   let latest: { stamp: ContextStamp; tokens: number } | undefined;
   let window: NonNullable<View['contextUsage']>['window'];
   let read = 0, input = 0, samples = 0, missing = 0;
+  // The outer ring describes the full context, including the copied prefix.
+  // The inner rate belongs to requests made here. Do not guess if the anchor is lost.
+  let inherited = !!cacheAfter;
   for (const entry of branch) {
+    const ownRequest = !inherited;
+    if (entry.id === cacheAfter) inherited = false;
     // A pre-compaction response no longer describes the active window.
     if (entry.type === 'compaction' || entry.type === 'context_edit') latest = undefined;
     if (entry.type !== 'message') continue;
@@ -60,14 +65,16 @@ export function contextUsage(branch: readonly SessionEntry[], binding?: ContextB
     if (message.model !== binding.model || stamp?.service !== binding.service) continue;
     const usage = recordedUsage(message.usage);
     if (!usage || usage.total === usage.output) {
-      missing++;
+      if (ownRequest) missing++;
       continue;
     }
-    if (stamp.cacheReported === true) {
-      read += usage.cacheRead;
-      input += usage.total - usage.output;
-      samples++;
-    } else missing++;
+    if (ownRequest) {
+      if (stamp.cacheReported === true) {
+        read += usage.cacheRead;
+        input += usage.total - usage.output;
+        samples++;
+      } else missing++;
+    }
     // Responses and Google normalize an omitted total to zero. An explicit
     // conflicting total invalidates the window, not a separately verified hit.
     const total = message.usage.totalTokens;

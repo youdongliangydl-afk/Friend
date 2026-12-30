@@ -1,6 +1,5 @@
 import { validateShortcutBindings, type ShortcutBindings } from './shortcuts';
 import { composerKeys, enterChords, validComposerKeys, type ComposerKeys } from './composer-keys';
-import { isCompactionThreshold, type CompactionThreshold } from './compaction-timing';
 import { normalizeModelProxy } from './model-proxy-url';
 import { defaultQuestionWaitSeconds, validQuestionWait } from './question-policy';
 
@@ -65,8 +64,6 @@ const modelDefaults = {
   advisorSteps: 5,
   advisorSeconds: 120,
   advisorTimeoutSeconds: 300,
-  compressionProfileId: '',
-  compactionThreshold: 'auto' as CompactionThreshold,
   modelProxy: '',
 };
 export type CustomColors = {
@@ -93,10 +90,11 @@ export type DesktopPreferences = {
     composerKeys?: ComposerKeys;
     /** @deprecated Accepted only when reading old preferences. Ignored and never persisted. */
     programmaticTools?: boolean;
-    /** @deprecated Read old profiles as 75% or Auto. Never save the old switch. */
-    earlyAutoCompaction?: boolean;
   };
-const outdatedDesktopKeys = new Set(['notifications', 'progressNotifications', 'programmaticTools']);
+const outdatedDesktopKeys = new Set([
+  'notifications', 'progressNotifications', 'programmaticTools',
+  'earlyAutoCompaction', 'compactionThreshold', 'compressionProfileId',
+]);
 export const desktopDefaults = {
   ...Object.fromEntries(Object.entries(choices).map(([key, values]) => [key, values[0]])),
   ...appearanceDefaults,
@@ -201,11 +199,6 @@ export function desktopPatch(input: unknown): Partial<DesktopPreferences> {
   let legacyQuestionRestriction = false;
   for (const [key, value] of Object.entries(input)) {
     if (outdatedDesktopKeys.has(key)) continue;
-    if (key === 'earlyAutoCompaction' && typeof value === 'boolean') continue;
-    if (key === 'compactionThreshold') {
-      if (!isCompactionThreshold(value)) throw Error('自动压缩阈值需为 Auto 或 1 至 100 的整数');
-      continue;
-    }
     if (key === 'modelProxy') {
       modelProxy = normalizeModelProxy(value);
       continue;
@@ -226,7 +219,7 @@ export function desktopPatch(input: unknown): Partial<DesktopPreferences> {
       if (value === 'ask' || value === 'skip') legacyQuestionRestriction = true;
       continue;
     }
-    if (key === 'advisorProfileId' || key === 'compressionProfileId') {
+    if (key === 'advisorProfileId') {
       if (typeof value !== 'string' || value.length > 128 || /[\s\u0000-\u001f]/u.test(value))
         throw Error('模型标识无效');
       continue;
@@ -266,10 +259,6 @@ export function desktopPatch(input: unknown): Partial<DesktopPreferences> {
   const result: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(input)) {
     if (key === 'questionMode' || key === 'questionGoal' || key === 'questionPlan') continue;
-    if (key === 'earlyAutoCompaction') {
-      if (!Object.hasOwn(input, 'compactionThreshold')) result.compactionThreshold = value ? 75 : 'auto';
-      continue;
-    }
     if (!outdatedDesktopKeys.has(key)) result[key] = value;
   }
   if (modelProxy !== undefined) result.modelProxy = modelProxy;
@@ -286,10 +275,6 @@ export function desktopPrefs(settings?: { desktop?: Partial<DesktopPreferences> 
     }
     if (key === 'questionMode') {
       desktop.questionMode = value === 'auto' ? 'auto' : 'ask';
-      continue;
-    }
-    if (key === 'earlyAutoCompaction') {
-      desktop.compactionThreshold ??= value === true ? 75 : 'auto';
       continue;
     }
     if (!outdatedDesktopKeys.has(key)) (desktop as Record<string, unknown>)[key] = value;
@@ -311,6 +296,8 @@ export function desktopPrefs(settings?: { desktop?: Partial<DesktopPreferences> 
   return {
     ...desktopDefaults,
     ...desktop,
+    // Legacy profiles may carry a hidden context meter. Always render it now.
+    showContext: true,
   };
 }
 export function sendShortcut(settings?: { desktop?: Partial<DesktopPreferences> }) {

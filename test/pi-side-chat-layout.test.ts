@@ -53,8 +53,8 @@ function column(model: View) {
 
 test('an empty side conversation keeps a focusable real transcript between its source and its own input', () => {
   const html = column(view());
-  assert.match(html,/来自「页面布局」.*新问题.*pi-scroll-shell.*data-side-thread="true".*pi-chat-scroll.*aria-label="侧聊消息".*tabindex="0".*pi-compose-wrap.*侧栏输入消息 · 侧聊.*pi-composer-footer/s);
-  assert.doesNotMatch(html,/原始答复|原始需求|开始新的会话|今天想完成什么/);
+  assert.match(html,/pi-scroll-shell.*data-side-thread="true".*pi-chat-scroll.*aria-label="侧聊消息".*tabindex="0".*pi-compose-wrap.*侧栏输入消息 · 侧聊.*pi-composer-footer/s);
+  assert.doesNotMatch(html,/历史消息与文件记录|填入主对话草稿|开始新的会话|今天想完成什么/);
   assert.equal(html.match(/class="pi-chat-scroll"/g)?.length,1);
   assert.equal(html.match(/<textarea/g)?.length,1);
 });
@@ -67,7 +67,7 @@ test('long side conversations render all branch turns inside one scroll region, 
   const html = column(model);
   assert.equal(html.match(/data-message-id="s\d+"/g)?.length,80);
   assert.match(html,/pi-chat-scroll.*侧聊内容第0条.*侧聊内容第79条.*pi-stream-announcement.*pi-compose-wrap.*pi-composer-footer/s);
-  assert.doesNotMatch(html,/原始答复|原始需求|新问题/);
+  assert.match(html,/原始需求.*原始答复.*侧聊内容第0条/s);
   assert.deepEqual(sideHistory(model,[owner],parent)?.recent,messages);
   assert.deepEqual(model.messages,[...parent.messages,...messages]);
   assert.match(render(transcript(model,false)), /原始需求.*原始答复.*侧聊内容第79条/s);
@@ -77,7 +77,7 @@ test('the branch can stream independently, and a stale source never drops the ac
   const model = view([{id:'q',at:10,role:'user',text:'侧聊提问'}]);
   const live = render(transcript({...model, session:{...branch,status:'running'}, delta:'生成中的侧聊答复'}));
   assert.match(live,/侧聊提问.*生成中的侧聊答复/s);
-  assert.doesNotMatch(live,/原始答复|新问题/);
+  assert.match(live,/原始答复.*侧聊提问/s);
   const stale = render(transcript({...model,session:{...branch,sideHistoryEnd:'gone'}}));
   assert.match(stale,/侧聊消息.*原始需求.*原始答复.*侧聊提问/s);
   assert.doesNotMatch(stale,/pi-side-origin/);

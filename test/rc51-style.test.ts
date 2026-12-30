@@ -127,8 +127,8 @@ if (executablePath) {
         assistantWork: useAssistantWork(snapshot),
         snapshot, modeSwitch, act, seen: {}, mode: 'work', personalPage: 'chat', selectedId: view.session.id,
         select: noop, onPersonalPage: noop, unreadCompanionAlerts: 0, onNew: noop, onResources: noop, onStartAgent: noop,
-        onSchedules: noop, onSchedule: noop, onSettings: noop, onCollapse: noop, onSearch: noop, onRename: noop,
-        onFork: noop, onCopy: noop, onHandoff: noop, onSwitchProject: noop, onMarkRead: noop, onMarkUnread: noop,
+        onSchedules: noop, onSchedule: noop, onSettings: noop, onCollapse: noop, onSearch: noop,
+        onFork: noop, onCopy: noop, onSwitchProject: noop, onMarkRead: noop, onMarkUnread: noop,
       });
     }));
     const search = renderToStaticMarkup(h(GlobalSearch, {
@@ -262,7 +262,7 @@ if (executablePath) {
     const touch = await browser.newPage({ hasTouch: true, offline: true, viewport: { width: 860, height: 620 } });
     await touch.setContent(await page.content());
     await touch.locator('.pi-app').evaluate(node => node.setAttribute('data-workspace-mode', 'work'));
-    const trigger = touch.locator('.pi-session-row.is-active .pi-session-menu-trigger').first();
+    const trigger = touch.locator('.pi-session-row.is-active .pi-session-quick-actions button').first();
     assert.equal(await trigger.evaluate(node => getComputedStyle(node).opacity), '1');
     assert.ok((await trigger.boundingBox())!.height >= 36);
     assert.ok((await touch.locator('.pi-send-button').boundingBox())!.height >= 36);

@@ -50,6 +50,8 @@ export interface StoredSession extends Session {
   piSessionId?: string;
   transcriptCwd?: string;
   priorEntryIds?: string[];
+  /** Copied history stays visible, but is not a cache sample of the new thread. */
+  cacheAfter?: string;
   /** Main Agent change boundaries; stripped from public snapshots and never written into the transcript. */
   roleHistory?: RoleBoundary[];
 }
@@ -64,6 +66,7 @@ export function publicSession({
   piSessionId,
   transcriptCwd,
   priorEntryIds,
+  cacheAfter,
   disabledTools,
   quotaScope,
   imageUsage,
@@ -201,6 +204,7 @@ export class PiCatalog {
       workspace?: string;
       taskId?: string;
       parentId?: string;
+      sideChat?: true;
       profileId?: string;
       agent?: Session['agent'];
       projectDiagnosis?: { readFiles: string[] };
@@ -237,6 +241,7 @@ export class PiCatalog {
       status: 'idle',
       taskId: options.taskId,
       parentId: options.parentId,
+      ...(options.sideChat && { sideChat: true as const }),
       ...(options.projectDiagnosis && {
         projectDiagnosis: true as const,
         isChild: true as const,

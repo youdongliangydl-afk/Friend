@@ -1,0 +1,18 @@
+.work-detail-sheet {position:fixed;z-index:1500;width:min(335px,calc(100vw - 28px));max-height:calc(100vh - 85px);overflow:auto;padding:4px 15px;background:var(--pi-paper);color:var(--pi-ink);border:1px solid var(--pi-line);border-radius:17px;box-shadow:0 10px 34px #0001;font-size:14px;-webkit-app-region:no-drag;overscroll-behavior:contain}
+.work-detail-sheet>details {padding:9px 0}
+.work-detail-sheet>details+details {border-top:1px solid var(--pi-line)}
+.work-detail-sheet summary {display:block;cursor:pointer;line-height:28px;color:var(--pi-secondary);white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.work-detail-sheet summary::after {content:'';float:right;width:6px;height:6px;border-right:1.5px solid;border-bottom:1.5px solid;transform:rotate(-45deg);margin:10px 5px}
+.work-detail-sheet details[open]>summary::after {transform:rotate(45deg)}
+.work-detail-sheet details details summary {font-size:13px}
+.work-detail-sheet button {display:flex;align-items:center;gap:9px;width:100%;min-width:0;padding:7px 4px;text-align:left;border-radius:7px;font-size:14px}
+.work-detail-sheet button:hover {background:color-mix(in srgb,currentColor 6%,transparent)}
+.work-detail-sheet button span {flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.work-detail-sheet small {display:block;color:var(--pi-secondary);padding:4px;font-size:12px}
+.work-detail-sheet b {display:grid;place-items:center;border-radius:50%;width:20px;height:20px;font-size:12px;background:color-mix(in srgb,currentColor 7%,transparent)}
+.work-detail-sheet [data-step=completed] span {text-decoration:line-through;color:var(--pi-secondary)}
+.work-detail-sheet [data-step=completed] b {color:var(--pi-paper);background:var(--pi-secondary)}
+.work-detail-sheet [data-step=pending] {color:var(--pi-secondary)}
+.work-detail-sheet i {width:7px;height:7px;background:var(--pi-secondary);border-radius:50%}
+.work-detail-sheet i:is([data-state=运行中],[data-state=已完成]) {background:#11af57}
+.work-detail-sheet i:is([data-state=失败],[data-state=超时]) {background:#cb4848}

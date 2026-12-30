@@ -134,6 +134,20 @@ test('temporary, delegated and otherwise special roots are not project move sour
   }
 });
 
+test('visible temporary group allows only single-root switches with current eligible sessions', () => {
+  const temp = { ...chat, temporary: true, workspace: '/data/workspaces/one', id: 'temp' };
+  const scope = { destinations: new Set([chat.workspace]), scheduled: false, temporaryGroup: true };
+  const target = { kind: 'project', workspace: chat.workspace } as const;
+  const back = { kind: 'project', workspace: '__forest-temporary__' } as const;
+  assert.deepEqual(sessionDrop(temp, temp, false, target, scope), { type: 'switchProject', workspace: chat.workspace });
+  assert.deepEqual(sessionDrop(chat, chat, false, back, scope), { type: 'switchProject', workspace: back.workspace });
+  assert.equal(sessionDrop(chat, chat, false, back, { ...scope, temporaryGroup: false }), undefined);
+  assert.equal(sessionDrop(temp, temp, false, target, { ...scope, scheduled: true }), undefined);
+  assert.equal(sessionDrop(temp, temp, true, target, scope), undefined);
+  assert.equal(sessionDrop(temp, { ...temp, temporary: false }, false, target, scope), undefined);
+  assert.equal(sessionDrop(temp, { ...temp, status: 'running' }, false, target, scope), undefined);
+});
+
 test('the previous project hint requires the current eligible session to carry its own explicit grant', () => {
   const moved = { ...chat, previousWorkspace: '/private/previous' };
   assert.equal(previousProjectName(moved, false), 'previous');
@@ -197,8 +211,8 @@ test('Work includes draggable ordinary rows only, and the Personal sidebar never
   const render = (mode: 'work' | 'personal') => renderToStaticMarkup(h(WorkspaceSidebar, {
     snapshot, mode, personalPage: 'chat', act, seen: {}, selectedId: chat.id, select: noop, onNew: noop,
     onPersonalPage: noop, unreadCompanionAlerts: 0, onResources: noop, onStartAgent: noop, onSchedules: noop,
-    onSchedule: noop, onSettings: noop, onCollapse: noop, onSearch: noop, onRename: noop, onFork: noop,
-    onCopy: noop, onHandoff: noop, onSwitchProject: noop, onMarkRead: noop, onMarkUnread: noop,
+    onSchedule: noop, onSettings: noop, onCollapse: noop, onSearch: noop, onFork: noop,
+    onCopy: noop, onSwitchProject: noop, onMarkRead: noop, onMarkUnread: noop,
   }));
   const work = render('work');
   assert.match(work, /data-session-id="first"><button[^>]*data-session-drag="true"[^>]*draggable="false"/);
@@ -283,8 +297,8 @@ test('Work lifts only filtered visible pins across projects, ignoring old sectio
     return renderToStaticMarkup(h(WorkspaceSidebar, {
       snapshot, mode, personalPage: 'chat', act, seen: {}, selectedId: first.id, select: noop, onNew: noop,
       onPersonalPage: noop, unreadCompanionAlerts: 0, onResources: noop, onStartAgent: noop, onSchedules: noop,
-      onSchedule: noop, onSettings: noop, onCollapse: noop, onSearch: noop, onRename: noop, onFork: noop,
-      onCopy: noop, onHandoff: noop, onSwitchProject: noop, onMarkRead: noop, onMarkUnread: noop,
+      onSchedule: noop, onSettings: noop, onCollapse: noop, onSearch: noop, onFork: noop,
+      onCopy: noop, onSwitchProject: noop, onMarkRead: noop, onMarkUnread: noop,
       onMoveSession: async () => { assert.fail('rendering cannot move a project'); },
     }));
   }
@@ -314,7 +328,7 @@ test('Work lifts only filtered visible pins across projects, ignoring old sectio
   const restored = render([...rows, side]);
   assert.match(restored, /临时笔记.*其他项目.*行程安排/);
   assert.match(restored, /普通会话.*侧边会话/);
-  assert.match(restored, /aria-keyshortcuts="Alt\+ArrowUp Alt\+ArrowDown"/);
+  assert.match(restored, /aria-keyshortcuts="F2 Shift\+F10 Alt\+ArrowUp Alt\+ArrowDown Alt\+Shift\+M Alt\+Shift\+U"/);
   assert.doesNotMatch(restored, /私有记录|旧会话/);
   prefs.delete(sessionOrderKey);
   const unpinned = render([chat, ordinary]);
@@ -341,20 +355,18 @@ test('role picker names the built-in choices and enables an explicit return to t
   assert.match(waiting, /<select[^>]+disabled/);
 });
 
-test('side history collapses only the inherited messages, and main view keeps the full conversation', () => {
+test('side and main views show the same inherited history without a fold', () => {
   const session = { ...chat, id: 'branch', parentId: chat.id, sideHistoryEnd: 'm1' };
   const render = (active: boolean, messages = view.messages) => renderToStaticMarkup(h(SideChatHistory, {
     active, view: { ...view, messages, session }, sessions: [chat],
     children: shown => h('p', null, shown.messages.map(m => m.text).join(' ')),
   }));
   const first = render(true);
-  assert.match(first, /来自「行程安排」/);
-  assert.match(first, /历史消息与文件记录/);
-  assert.match(first, /新问题/);
-  assert.doesNotMatch(first, /待整理材料/);
+  assert.doesNotMatch(first, /历史消息与文件记录|新问题/);
+  assert.match(first, /待整理材料/);
   const fresh = render(true, [...view.messages, { ...view.messages[0], id: 'm2', text: '新的问题' }]);
   assert.match(fresh, /新的问题/);
-  assert.doesNotMatch(fresh, /待整理材料/);
+  assert.match(fresh, /待整理材料/);
   assert.match(render(false), /待整理材料/);
 });
 

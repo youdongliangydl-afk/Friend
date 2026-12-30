@@ -1,0 +1,42 @@
+.pi-workbench .pwd-root .wr-file-group { padding:0; border:none; border-radius:0; }
+.pi-workbench .pwd-root .pwd-toolbar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; padding-bottom:7px; margin-bottom:5px; }
+.pwd-root .pwd-heading { flex:1; }
+.pwd-root .pwd-heading .pwd-segment { margin-left:0; }
+.pwd-root .pwd-content .pwd-tree { order:2; border:0; border-left:1px solid var(--pi-line); background:var(--pi-paper); border-radius:0; }
+.pwd-root .pwd-extras { color:var(--pi-secondary); font-size:12px; }
+.pwd-root .pwd-extras > summary { cursor:pointer; list-style:none; font-size:17px; padding:0 7px; border-radius:6px; }
+.pwd-root .pwd-extras[open] { flex-basis:100%; padding:5px; background:var(--pi-surface); border-radius:8px; }
+.pwd-root .pwd-extras[open] > summary { float:right; }
+.pwd-root .pwd-actions { justify-content:flex-start; }
+.pwd-root .pwd-card .pwd-card-top { border:none; gap:6px; padding-block:6px; }
+.pwd-root .pwd-card .pwd-card-toggle { flex:0 1 auto; min-width:0; max-width:100%; }
+.pwd-root .pwd-card .pwd-card-toggle strong { font-size:13px; overflow-wrap:anywhere; }
+.pwd-root .pwd-card .pwd-card-top > button:not(.pwd-card-toggle) { font-size:12px; color:var(--pi-secondary); white-space:nowrap; margin-left:auto; }
+.pwd-root .fr-status { font-size:12px; padding:2px 6px; background:var(--pi-accent); color:var(--pi-brand); border-radius:5px; flex:none; }
+.pwd-root .fr-status[data-new=true] { color:light-dark(#116949,#98e7c2);background:light-dark(#e6f7ee,#1a3c30); }
+.pi-workbench .pwd-root .wr-file-group .pwd-card { border:0; border-bottom:1px solid var(--pi-line); padding:0; border-radius:0; }
+.pwd-root .fr-reading { margin:0; padding:16px 5px 22px; font-size:14px; line-height:1.75; color:var(--pi-ink); overflow-wrap:anywhere; user-select:text; }
+.fr-reading .fr-title { font-size:21px; line-height:1.5; font-weight:650; margin-bottom:8px; }
+.fr-reading .fr-sub { font-size:16px;font-weight:600;margin:20px 0 8px; }
+.fr-reading .fr-text,.fr-reading .fr-bullet { margin:5px 0; white-space:pre-wrap; }
+.fr-reading .fr-table { overflow:auto; border:1px solid var(--pi-line); border-radius:9px; margin-block:10px; }
+.fr-reading .fr-table table { border-collapse:collapse; width:100%; font-size:13px; text-align:left; font-variant-numeric:tabular-nums; }
+.fr-reading .fr-table :is(th,td) { padding:8px 10px; border:0; white-space:nowrap; }
+.fr-reading .fr-table th { font-size:12px;font-weight:500; background:var(--pi-surface); color:var(--pi-secondary); }
+.fr-reading .fr-table td { border-top:1px solid var(--pi-line); }
+.fr-reading :is(del,ins) { border-radius:4px;padding:2px 3px; }
+.fr-reading del,.fr-reading [data-state='删除'] { background:light-dark(#fcebea,#542d34);color:light-dark(#a34240,#ffbab5); }
+.fr-reading ins,.fr-reading [data-state='新增'] { text-decoration:none; background:light-dark(#e1f7eb,#193f32);color:light-dark(#116648,#98e7c2); }
+.fr-reading .fr-arrow { color:var(--pi-secondary); }
+.fr-reading [data-current=true] { outline:1px solid var(--pi-brand); outline-offset:-1px; }
+.fr-reading pre { overflow:auto; }
+.pi-workbench .fr-reading .fr-title { padding:0; background:none; border:0; margin:0 0 8px; }
+.pi-workbench .file-reading .markdown table { display:table; width:100%; margin:10px 0 20px; border-collapse:separate; border-spacing:0; border:1px solid var(--pi-line); border-radius:9px; overflow:hidden; font-size:13px; }
+.pi-workbench .file-reading .markdown table :is(th,td) { padding:8px 10px; border:0; text-align:left; }
+.pi-workbench .file-reading .markdown table th { background:var(--pi-surface); font-size:12px; font-weight:500; }
+.pi-workbench .file-reading .markdown table td { border-top:1px solid var(--pi-line); }
+.pi-workbench .file-reading .markdown { overflow-x:auto; }
+.pi-workbench .pwd-root .pwd-card .pwd-card-top > button:not(.pwd-card-toggle) { margin-left:auto; }
+.pi-workbench .pwd-root .pwd-card-top > button:not(.pwd-card-toggle) + .pwd-extras:not([open]) { margin-left:0!important; }
+.pwd-root .fr-tools { display:flex; flex-wrap:wrap; align-items:center; gap:9px; }
+.pwd-root .fr-tools button { font-size:12px; padding:5px; }

@@ -9,6 +9,7 @@ type Props = {
   selectedId?: string;
   onSelect: (id: string) => void;
   onNew: () => void;
+  onNewProject: () => void;
   onSearch: () => void;
   onResources: () => void;
   onSchedules: () => void;
@@ -16,19 +17,24 @@ type Props = {
 };
 
 export function WorkNavigationActions({
-  snapshot, selectedId, onSelect, onNew, onSearch, onResources, onSchedules, hint,
+  snapshot, selectedId, onSelect, onNew, onNewProject, onSearch, onResources, onSchedules, hint,
 }: Props) {
   const newHint = hint('新建会话', 'newTask');
   const shortcut = newHint.split(' · ')[1];
   const schedules = snapshot.chatSchedules?.filter(rule => rule.enabled).length ?? 0;
   return (
     <nav className="work-navigation-actions" aria-label="会话与工具">
+      <div className="work-navigation-create">
       <button type="button" className="pi-nav-button pi-new-chat"
         aria-label="新建会话" title={newHint} onClick={() => onNew()}>
         <Icon name="plus" size={18} />
         <span className="pi-label">新建会话</span>
         {shortcut && <kbd aria-hidden="true">{shortcut}</kbd>}
       </button>
+      <button type="button" className="pi-nav-button pi-new-project" aria-label="新建项目" title="新建项目" onClick={onNewProject}>
+        <Icon name="folder" size={19} />
+      </button>
+      </div>
       <div className="work-navigation-tools">
         <button type="button" className="pi-nav-button work-find"
           aria-label="搜索会话" title={hint('搜索项目与会话', 'search')} onClick={onSearch}>

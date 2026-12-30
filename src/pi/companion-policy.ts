@@ -248,6 +248,26 @@ export class CompanionPolicy {
     db.exec(`CREATE TABLE IF NOT EXISTS pi_companion_prefs (
       owner TEXT PRIMARY KEY, data TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision > 0)
     ) STRICT`);
+    // Only identities created by an explicit save can be enrolled. Never infer
+    // consent from an absent grant: it can also represent a prior revocation.
+    db.exec(`CREATE TABLE IF NOT EXISTS pi_model_enrollment (
+      identity TEXT PRIMARY KEY, pending INTEGER NOT NULL CHECK(pending IN (0,1))
+    ) STRICT`);
+  }
+
+  enrollNew(identities: string[]) {
+    const add = this.db.prepare('INSERT OR IGNORE INTO pi_model_enrollment VALUES (?,1)');
+    for (const id of identities) if (modelKey.test(id)) add.run(id);
+  }
+
+  applyEnrollment(owner: string, live: string[]) {
+    const pending = this.db.prepare('SELECT pending FROM pi_model_enrollment WHERE identity=? AND pending=1');
+    const ids = live.filter(id => modelKey.test(id) && pending.get(id));
+    if (!ids.length) return;
+    this.mutate(owner, prefs => {
+      for (const id of ids) prefs.modelGrants[id] ??= [...dataClasses];
+    });
+    for (const id of ids) this.db.prepare('UPDATE pi_model_enrollment SET pending=0 WHERE identity=?').run(id);
   }
 
   private row(owner: string) {
@@ -379,6 +399,7 @@ export class CompanionPolicy {
   model(owner: string, identity: string, allow: DataClass[]): void {
     if (typeof identity !== 'string' || !modelKey.test(identity)) throw Error(invalidModelGrant);
     const allowed = classList(allow);
+    this.db.prepare('INSERT OR REPLACE INTO pi_model_enrollment VALUES (?,0)').run(identity);
     this.mutate(owner, (prefs) => {
       if (allowed.length) prefs.modelGrants[identity] = allowed;
       else delete prefs.modelGrants[identity];

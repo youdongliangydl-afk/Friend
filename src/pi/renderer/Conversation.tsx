@@ -36,7 +36,6 @@ import { CheckpointSummary } from './CheckpointSummary';
 import { VerificationSummary } from './VerificationSummary';
 import './verification-summary.css';
 import './message-editor.css';
-import './message-author.css';
 import './file-cards.css';
 import './stream-follow.css';
 import './work-reading.css';
@@ -66,7 +65,7 @@ import { conversationNotice, hidePersonalFailureStatus } from './delivery-notice
 import { reconcileReading, unreadReplies, type ConversationReading, type ReadingChange } from './conversation-reading';
 export type { ConversationReading } from './conversation-reading';
 import type { ReceiptCard } from './assistant-desk';
-import { FeedbackButtons, ReactionBadges, ReactionPicker } from './MessageReactions';
+import { ReactionBadges, ReactionPicker } from './MessageReactions';
 import { FeedbackButton, ReplyFeedback } from './ReplyFeedback';
 import { AutomaticAnswer, QuestionCountdown } from './QuestionCountdown';
 import { Icon } from '../../renderer/Icons';
@@ -108,16 +107,6 @@ export function formatTime(at: number) {
   return Number.isNaN(date.getTime())
     ? ''
     : new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false }).format(date);
-}
-/**
- * Attribution of one reply, from the persisted message field only. A later main-agent
- * change never relabels history, and a missing field never borrows the session's role.
- */
-function messageAuthor(message: Message): string | undefined {
-  if (message.role !== 'assistant') return undefined;
-  const agentName = message.agentName;
-  if (typeof agentName === 'string' && agentName.trim()) return agentName.trim();
-  return agentName === null ? '通用助理' : undefined;
 }
 export function nameOf(path: string) {
   return path.replace(/\/$/, '').split(/[\\/]/).filter(Boolean).pop() || path;
@@ -1117,6 +1106,7 @@ function ChatMessage({
   feedback,
   quote,
   fork,
+  promote,
   rewind,
   edit,
   openFile,
@@ -1149,6 +1139,7 @@ function ChatMessage({
   retryWithoutReadImage?: () => Promise<void>;
   quote: (m: Message, text: string) => void;
   fork?: (m: Message, side: boolean) => void;
+  promote?: () => void;
   rewind?: (m: Message) => void;
   edit?: (m: Message, text: string) => Promise<void>;
   openFile: (path: string, messageId?: string, line?: number) => void;
@@ -1159,7 +1150,7 @@ function ChatMessage({
   const body = useRef<HTMLDivElement>(null);
   const { selection, read, close } = useMessageSelection(body, message.text);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
-  const feedbackButton = reactionMode && <FeedbackButton saved={feedback} onClick={() => {
+  const feedbackButton = reactionMode === 'assistant' && <FeedbackButton saved={feedback} onClick={() => {
     close();
     setFeedbackOpen(true);
   }} />;
@@ -1264,7 +1255,6 @@ function ChatMessage({
     close();
     quote(message, text);
   }
-  const author = personal && message.role === 'assistant' ? '个人助理' : messageAuthor(message);
   const markdownLinks = {
     renderText: renderMention ? (part: string) => renderMention(message, part) : undefined,
     onOpenUrl: openUrl,
@@ -1293,7 +1283,6 @@ function ChatMessage({
       {message.role === 'assistant' && (
         <div className="pi-reply-heading">
           <FriendMark size={27} /><strong>Friend</strong>
-          {author && <span className="pi-message-author" title={'本条回复由 ' + author + ' 作出'}>{author}</span>}
           <time>{formatTime(message.at)}</time>
           {initialEstimate && <span className="pi-card-initial">初始估算</span>}
         </div>
@@ -1574,110 +1563,24 @@ function ChatMessage({
                 </>
               )}
             </>
-          ) : message.role === 'assistant' ? (
-            <>
-              <CopyButton text={refused && !personal ? requestRefusedHint + '\nHTTP 403' : message.text} iconOnly label="复制" />
-              {reactionMode === 'feedback' && <FeedbackButtons {...reactionProps} />}
-              {feedbackButton}
-              {message.entryId && fork && (
-                <button
-                  type="button"
-                  className="pi-message-icon-button"
-                  aria-label="复制为新会话"
-                  title="复制为新会话"
-                  onClick={() => fork(message, false)}
-                >
-                  <Icon name="chat" size={15} />
-                </button>
-              )}
-              {message.text.trim() && !message.error && (
-                <button
-                  type="button"
-                  className="pi-message-icon-button"
-                  aria-label="引用"
-                  title="引用"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={requestQuote}
-                >
-                  <Icon name="reply" size={15} />
-                </button>
-              )}
-              {message.entryId && fork && allowSideFork !== false && (
-                <button
-                  type="button"
-                  className="pi-message-icon-button"
-                  aria-label="侧聊"
-                  title="侧聊"
-                  onClick={() => fork(message, true)}
-                >
-                  <Icon name="sidebar" size={15} />
-                </button>
-              )}
-            </>
           ) : (
             <>
-              {message.role === 'user' && message.entryId && rewind && !priorWorkspace && (
-                <button
-                  type="button"
-                  className="pi-message-icon-button"
-                  aria-label="从此处回退"
-                  title="从此处回退"
-                  onClick={() => rewind(message)}
-                >
-                  <Icon name="history" size={15} />
-                </button>
-              )}
-              {edit && (
-                <button
-                  ref={editButton}
-                  type="button"
-                  className="pi-message-icon-button"
-                  aria-label="编辑"
-                  title="编辑"
-                  onClick={() => {
-                    setEditError('');
-                    setEditText(message.text);
-                  }}
-                >
-                  <Icon name="compose" size={15} />
-                </button>
-              )}
-              <CopyButton text={message.text} iconOnly label="复制" />
+              <CopyButton text={refused && !personal ? requestRefusedHint + '\nHTTP 403' : message.text} iconOnly label="复制" />
               {message.text.trim() && !message.error && (
-                <button
-                  type="button"
-                  className="pi-message-icon-button"
-                  aria-label="引用"
-                  title="引用"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={requestQuote}
-                >
+                <button type="button" className="pi-message-icon-button" aria-label="引用" title="引用"
+                  onMouseDown={e => e.preventDefault()} onClick={requestQuote}>
                   <Icon name="reply" size={15} />
                 </button>
               )}
-              {message.entryId && fork && (
-                <>
-                  <button
-                    type="button"
-                    className="pi-message-icon-button"
-                    aria-label="分支"
-                    title="分支"
-                    onClick={() => fork(message, false)}
-                  >
-                    <BranchIcon />
-                  </button>
-                  {allowSideFork !== false && (
-                    <button
-                      type="button"
-                      className="pi-message-icon-button"
-                      aria-label="侧聊"
-                      title="侧聊"
-                      onClick={() => fork(message, true)}
-                    >
-                      <Icon name="sidebar" size={15} />
-                    </button>
-                  )}
-                </>
+              {promote ? (
+                <button type="button" className="pi-message-icon-button" aria-label="升级为主对话" title="升级为主对话" onClick={promote}>
+                  <Icon name="forward" size={15} />
+                </button>
+              ) : message.entryId && fork && (
+                <button type="button" className="pi-message-icon-button" aria-label="从此处分叉会话" title="从此处分叉会话"
+                  onClick={() => fork(message, false)}>
+                  <BranchIcon />
+                </button>
               )}
             </>
           )}
@@ -2038,6 +1941,7 @@ export function Conversation({
   readingCache,
   onQuote,
   onFork,
+  onPromote,
   onRewind,
   onEdit,
   onModelSettings,
@@ -2075,6 +1979,7 @@ export function Conversation({
   plainTextInput?: boolean;
   onQuote: (message: Message, text: string) => void;
   onFork?: (message: Message, side: boolean) => void;
+  onPromote?: () => void;
   onRewind?: (message: Message) => void;
   onEdit?: (message: Message, text: string) => Promise<void>;
   onModelSettings?: () => void;
@@ -2516,6 +2421,7 @@ export function Conversation({
                       feedback={view.replyFeedback?.[group.message.id]}
                       quote={onQuote}
                       fork={onFork}
+                      promote={onPromote}
                       rewind={onRewind}
                       edit={editable && group.message === lastUser ? onEdit : undefined}
                       retry={

@@ -14,6 +14,11 @@ import { desktopSnapshot } from './desktop-visibility';
 import { pausePersonalMatter, personalPauseSnapshot } from './personal-pause';
 import { widgetVector } from './widget-vector';
 import { widgetPNG } from './widget-png';
+import { profiles as connectedProfiles } from './companion-policy';
+import { previewArk } from './preview-ark';
+import { WorkProjects } from './work-projects';
+import { CreationFiles } from './draft-attachments';
+import { homedir } from 'node:os';
 import { computerUseBundleName, productName, profileDirectory, priorProduct } from './profile-location';
 import { recentChats } from './secretary-sources';
 import { PersonalVoiceService, type VoiceOutgoing } from './personal-voice-service';
@@ -117,15 +122,18 @@ const support = app.getPath('appData');
 const requested = profileDirectory(support, process.env.FRIEND_PI_DATA_DIR || process.env.FOREST_PI_DATA_DIR);
 // On upgrade, initialize Electron's macOS secure storage under the profile's original name.
 // Set the public app name before menus, windows and the tray are created. No key is exported.
-if (process.platform === 'darwin' && requested === join(support, priorProduct)) {
-  app.setName(priorProduct);
+const profileName = basename(requested);
+if (process.platform === 'darwin' && (requested === join(support, priorProduct) ||
+  (productName !== 'Friend' && profileName !== productName))) {
+  app.setName(profileName);
   app.once('will-finish-launching', () => app.setName(productName));
 }
 app.once('ready', () => app.setName(productName));
 if (!isAbsolute(requested)) throw Error('FRIEND_PI_DATA_DIR 必须是绝对目录');
 mkdirSync(requested, { recursive: true, mode: 0o700 });
 const root = realpathSync.native(requested);
-if (productName !== 'Friend' && basename(root) !== productName) {
+if (productName !== 'Friend' && (basename(root) !== profileName ||
+    (profileName !== productName && root !== join(realpathSync.native(support), profileName)))) {
   throw Error('候选版数据目录必须保留独立应用名');
 }
 app.setPath('userData', root);
@@ -255,6 +263,8 @@ let startupQuitNotice = false;
 const workspace = process.env.FRIEND_WORKSPACE ?? process.env.FOREST_WORKSPACE;
 const files = new Set<string>();
 const projects = new Set<string>();
+const workProjects = new WorkProjects(root, homedir(), projectAllowed);
+const creationFiles = new CreationFiles();
 // Sessions with an in-flight project switch. Terminal start, rewind and a second
 // switch are rejected until the host commit or rollback has finished.
 const switching = new Set<string>();
@@ -715,7 +725,7 @@ function handoffTarget(dir: unknown, current?: string) {
       .filter((s) => s.kind !== 'assistant' && !s.temporary && !s.archived)
       .map((s) => s.workspace),
   ]);
-  if (!known.has(path)) throw Error('请重新选择要交接的项目。');
+  if (workProjects.known(path) ? !workProjects.valid(path) : !known.has(path)) throw Error('请重新选择要交接的项目。');
   return path;
 }
 type DirectoryIdentity = { dev: number; ino: number };
@@ -773,6 +783,11 @@ async function act(
     case 'cancelQuit':
       cancelQuit();
       return {};
+    case 'createProject': {
+      const text = workProjects.create(a.name, a.directory);
+      changed();
+      return {text};
+    }
     case 'new': {
       let path = a.workspace;
       if (a.choose) {
@@ -783,6 +798,8 @@ async function act(
         if (result.canceled || !result.filePaths[0]) return {};
         path = projectAllowed(result.filePaths[0]);
         projects.add(path);
+      } else if (path && workProjects.known(path)) {
+        if (!workProjects.valid(path)) throw Error('项目目录已变化，请重新选择。');
       } else if (path && !projects.has(path) && !host.catalog.list().some((s) => s.workspace === path))
         throw Error('请在系统窗口中选择工作区');
       // Explicit Work creation without an active project means an isolated
@@ -791,12 +808,14 @@ async function act(
       const project = path ? projectAllowed(path) : undefined;
       const agent = a.agentId === undefined ? undefined : resolveAgentProfile(settings.get(), a.agentId, project);
       if (agent) settings.model(agent.profileId);
+      const bind = a.draftFiles?.length ? creationFiles.claim(a.draftFiles) : undefined;
       const session = host.create({
         workspace: project,
         title: typeof a.title === 'string' ? a.title : undefined,
         agent,
         profileId: agent?.profileId,
       });
+      bind?.(session.id, draftAttachments);
       if (a.fromWork === true) {
         try { projectFollowup?.enroll(session); }
         catch { /* Keep the ordinary Work session usable. */ }
@@ -860,8 +879,11 @@ async function act(
     case 'reloadInstructions':
       await host.reloadInstructions(a.id);
       return {};
-    case 'assistant':
-      return { id: coordinator.manager.ensure() };
+    case 'assistant': {
+      const id = coordinator.manager.ensure();
+      companion.policy.applyEnrollment(id, connectedProfiles(host).map(p=>p.identity));
+      return { id };
+    }
     case 'assignmentModel':
       coordinator.manager.setAssignmentModel(a);
       return {};
@@ -1132,6 +1154,9 @@ async function act(
       return {};
     case 'fork':
       return { id: await host.fork(a.id, a.entryId, a.side) };
+    case 'promoteSide':
+      host.promoteSide(a.id, a.parentId);
+      return { id: a.id };
     case 'answer':
       coordinator.manager.answer(a);
       return {};
@@ -1225,6 +1250,13 @@ async function act(
       });
       if(result.state==='busy')return {...result,message:result.message+' '+affectedTitles.slice(0,5).join('、')};
       if(!result.state&&['save','default','disconnect','revoke'].includes(a.op)){
+        if(a.op==='save' && result.account) {
+          const ids = new Set(result.account.profiles.filter(p=>!p.denied && !before.profiles.some(old=>old.id===p.id)).map(p=>p.id));
+          const identities = connectedProfiles(host).filter(p=>ids.has(p.id)).map(p=>p.identity);
+          companion.policy.enrollNew(identities);
+          const owner=liveOwner();
+          if(owner) companion.policy.applyEnrollment(owner, identities);
+        }
         if(a.op==='save'||a.op==='default')host.applyAccountDefaults(before);
         invalidateDesktop(); suggestions.clear();companionChanged();
         await host.invalidate();
@@ -1276,12 +1308,15 @@ async function act(
       }
       if (a.type === 'model' && !['listModels', 'testDraft', 'test'].includes(a.op))
         invalidateDesktop();
-      if (a.type === 'settings' && a.patch.desktop?.compressionProfileId) {
-        const owner = liveOwner();
-        if (!owner || !companion.allows(host.catalog.get(owner), a.patch.desktop.compressionProfileId, ['chat']))
-          throw Error('请先核对压缩模型的「对话与附件」授权。');
-      }
+      const priorIds = a.type==='model' && ['connect','importEnvironment','testAndSave'].includes(a.op)
+        ? new Set(settings.get().profiles.map(p=>p.id)) : undefined;
       const result = await settings.act(a);
+      if (priorIds) {
+        const identities=connectedProfiles(host).filter(p=>!priorIds.has(p.id) && !settings.get().profiles.find(row=>row.id===p.id)?.accountId).map(p=>p.identity);
+        companion.policy.enrollNew(identities);
+        const owner=liveOwner();
+        if(owner) companion.policy.applyEnrollment(owner, identities);
+      }
       if (a.type === 'resource' && (a.op === 'testMcp' || a.op === 'previewMcp')) return result;
       if (a.type === 'resource' && a.op !== 'toggleSkill') coordinator.pruneAssistantPlugins();
       if (a.type === 'settings' && a.patch.desktop) {
@@ -1310,7 +1345,6 @@ async function act(
       const affectsWorker =
         a.type !== 'settings' ||
         a.patch.personalization !== undefined ||
-        'compressionProfileId' in desktop ||
         'nextStepCard' in desktop ||
         'teamEnabled' in desktop ||
         'childDepth' in desktop ||
@@ -1776,7 +1810,7 @@ function register() {
   on('snapshot', (): Snapshot => {
     const state = coordinator.snapshot();
     const visible = desktopSnapshot({
-      ...state, workExecutions: personalBoard.workExecutions(state),
+      ...state, workProjects: workProjects.list(), workExecutions: personalBoard.workExecutions(state),
       terminalTasks: [...host.terminalTasks(), ...terminals.tasks(state.sessions)].sort((a, b) => a.startedAt - b.startedAt),
       ...(quitWait && { quitWaiting: true as const }),
     }, canReadAssignment);
@@ -1969,10 +2003,16 @@ function register() {
     for (const path of chosen) projects.add(path);
     return chosen;
   });
-  on('pickHandoffProject', async (purpose?: 'restore') => {
+  on('pickCreationFiles', async () => {
+    const result = await dialog.showOpenDialog(win!, { properties: ['openFile', 'openDirectory', 'multiSelections'], title: '添加文件或目录' });
+    if (result.canceled) return [];
+    creationFiles.pick(result.filePaths);
+    return result.filePaths;
+  });
+  on('pickHandoffProject', async (purpose?: 'restore' | 'create') => {
     const result = await dialog.showOpenDialog(win!, {
       properties: ['openDirectory'],
-      title: purpose === 'restore' ? '选择归档会话的恢复位置' : '选择交接项目',
+      title: purpose === 'create' ? '选择项目文件夹' : purpose === 'restore' ? '选择归档会话的恢复位置' : '选择交接项目',
       buttonLabel: '使用此项目',
     });
     if (result.canceled || !result.filePaths[0]) return undefined;
@@ -1980,7 +2020,8 @@ function register() {
     const path = projectAllowed(chosen);
     if (path !== chosen || !statSync(path).isDirectory()) throw Error('请选择有效的项目文件夹');
     if (path === root || path.startsWith(root + '/')) throw Error('请选择有效的项目文件夹');
-    projects.add(path);
+    if (purpose === 'create') workProjects.pick(path);
+    else projects.add(path);
     return path;
   });
   on('pick', async (id?: string) => {
@@ -2288,7 +2329,11 @@ async function setup() {
     if (error instanceof ExecutionUpgradeBlocked) return showProtectedProfile();
     throw error;
   }
+  const linkArk = process.argv.includes('--link-ark-flash');
+  const localArk = app.isPackaged && !process.env.FRIEND_PI_DATA_DIR && !process.env.FOREST_PI_DATA_DIR
+    ? previewArk(homedir(),root,productName,linkArk) : undefined;
   settings = createPiSettings(root, changed, {
+    localArk: localArk?.config,
     open:url=>shell.openExternal(url),
     expired:profiles=>{
       if(!host||closing)return;
@@ -2363,6 +2408,20 @@ async function setup() {
     if(host.curation){
       host.curation.allowLearning=s=>companion.allows(s,s.profileId,['memory','chat']);
       host.curation.afterLearning=companionChanged;
+    }
+    if(localArk){
+      await settings.ready;
+      const linked = connectedProfiles(host).find(p=>p.id==='environment');
+      if(linked && (localArk.first || linkArk)) {
+        for(const mode of ['personal','work'] as const) {
+          const state=settings.get();
+          if(state.modelAccounts?.defaults[mode]!==undefined || !state.profiles.some(p=>p.id==='environment' && p.active))
+            await settings.account({type:'account',op:'default',mode,profileId:'environment'},()=>false);
+        }
+        companion.policy.enrollNew([linked.identity]);
+      }
+      const owner=liveOwner();
+      if(linked && owner) companion.policy.applyEnrollment(owner,[linked.identity]);
     }
     register();
     rendererRegistered = true;

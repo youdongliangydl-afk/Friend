@@ -440,7 +440,7 @@ try {
   const ring = page.locator('.cu-ring:visible');
   await ring.click();
   const details = page.getByRole('dialog', { name: '上下文详情', exact: true });
-  await details.getByRole('button', { name: '压缩设置', exact: true }).waitFor();
+  assert.equal(await details.getByRole('button', {name:'压缩设置',exact:true}).count(),0);
   assert.ok(await details.getByRole('button', { name: '立即压缩', exact: true }).isEnabled());
   await page.keyboard.press('Escape');
   await details.waitFor({ state: 'hidden' });

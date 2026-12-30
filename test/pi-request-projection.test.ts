@@ -39,8 +39,8 @@ async function fixture(t: TestContext, project: Parameters<typeof requestProject
     };
   };
   session = await connectSession(SessionManager.create(home, dir), config, [], () => 'fixture',
-    [projection.extension, ...(after ? [after] : [])], undefined, false, undefined, 'auto', false, false,
-    undefined, undefined, undefined, undefined, undefined, beforeStream);
+    [projection.extension, ...(after ? [after] : [])], false, undefined, false, false,
+    undefined, undefined, undefined, undefined, beforeStream);
   t.after(() => disposeSession(session));
   return { session, received, projection };
 }

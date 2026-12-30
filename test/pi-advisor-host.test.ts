@@ -48,9 +48,9 @@ test('advisor and compression preferences are opt-in model bindings outside of e
   assert.equal(defaults.advisorMode, 'demand');
   assert.equal(defaults.advisorTimeoutSeconds, 300);
   assert.equal(defaults.advisorProfileId, '');
-  assert.equal(defaults.compressionProfileId, '');
+  assert.ok(!('compressionProfileId' in defaults));
   assert.doesNotMatch(
-    exportAppearance({ ...defaults, advisorProfileId: 'choice', compressionProfileId: 'demo' }),
+    exportAppearance({ ...defaults, advisorProfileId: 'choice' }),
     /choice|advisor|compression|demo/,
   );
   for (const patch of [
@@ -65,12 +65,11 @@ test('advisor and compression preferences are opt-in model bindings outside of e
     { advisorSteps: NaN },
     { advisorSteps: 1.25 },
     { advisorProfileId: '\u0000draft' },
-    { compressionProfileId: 15 },
   ])
     assert.throws(() => desktopPatch(patch));
   for (const patch of [
     { advisorSteps: 1, advisorSeconds: 10, advisorTimeoutSeconds: 5 },
-    { advisorProfileId: 'environment', compressionProfileId: '' },
+    { advisorProfileId: 'environment' },
     { advisorEnabled: false },
   ]) {
     assert.deepEqual(desktopPatch(patch), patch);

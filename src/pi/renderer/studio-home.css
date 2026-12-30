@@ -1,0 +1,21 @@
+.pi-app[data-workspace-mode=work] .pi-content[data-work-studio] .studio-head.studio-strip {display:flex;align-items:center;gap:6px;height:50px;padding:0 10px}
+.studio-strip .studio-new {display:flex;align-items:center;gap:7px;padding:8px 12px;border-radius:8px;font-size:13px;white-space:nowrap;min-width:0}
+.studio-strip .studio-new[aria-pressed=true] {background:color-mix(in srgb,currentColor 6%,transparent);width:min(42%,205px)}
+.studio-home {display:flex;align-items:safe center;flex:1;min-height:0;overflow:auto;padding:28px clamp(14px,4cqw,34px);color:var(--pi-secondary);font-size:13px}
+.studio-home>div {width:100%;min-width:0;max-width:710px;margin:auto;padding-bottom:6vh}
+.studio-home form,.studio-home header,.studio-home header button,.studio-home .studio-result {display:flex;align-items:center;gap:8px}
+.studio-home form {padding:0 17px;border:1px solid var(--pi-line);height:48px;border-radius:12px;box-shadow:0 4px 20px #00000009}
+.studio-home form:focus-within {border-color:var(--pi-brand);box-shadow:0 0 0 3px color-mix(in srgb,var(--pi-brand) 13%,transparent)}
+:root[data-appearance-style] .pi-app .studio-home form input:focus-visible {outline:none;box-shadow:none}
+.studio-home input {background:transparent;color:var(--pi-ink);font:inherit;font-size:14px;border:0;outline:none;flex:1;min-width:0}
+.studio-home header {justify-content:space-between;margin:32px 0 12px}
+.studio-home nav {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.studio-home nav button {display:flex;align-items:flex-start;flex-direction:column;gap:12px;justify-content:center;padding:15px clamp(9px,3cqw,24px);height:94px;color:var(--pi-ink);background:color-mix(in srgb,currentColor 4.5%,transparent);border-radius:15px}
+.studio-home button:not(:disabled):hover,.studio-strip .studio-new:hover {background:color-mix(in srgb,currentColor 9%,transparent)}
+.studio-home .studio-result {text-align:left;color:var(--pi-ink);width:100%;padding:10px 5px;border-bottom:1px solid var(--pi-line);overflow:hidden;white-space:nowrap}
+.studio-home .studio-result span,.studio-home .studio-result small {display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.studio-home small {color:var(--pi-secondary);margin-top:4px;font-size:12px}
+@container frienddesk (width < 386px){.studio-home nav {grid-template-columns:repeat(2,minmax(0,1fr))}}
+.wc-bottom-terminal,.wc-bottom-terminal>div {display:contents}
+.wc-bottom-terminal .pi-terminal:not([hidden]) {display:flex;flex:0 1 235px;min-height:140px;max-height:34vh;margin-top:8px;order:99}
+.wc-bottom-terminal .desk-terminal-tip {display:none}

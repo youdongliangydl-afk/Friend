@@ -25,7 +25,8 @@ import {
   saveModelMenuVisibility,
   saveModelOrder,
 } from './profile-labels';
-import { ModelAdvancedSettings, ModelServices, type ModelSettingsContext } from './ModelAdvancedSettings';
+import { ModelServices, type ModelSettingsContext } from './ModelAdvancedSettings';
+import { ServiceMark } from './ServiceMark';
 import './model-settings.css';
 import './connection-choices.css';
 import './model-editor.css';
@@ -75,6 +76,8 @@ const thinkingModeOf = (profile: ReasoningSummary): ThinkingMode =>
   (profile.disableThinking ? 'thinking-disabled' : profile.reasoningEffort ? 'reasoning-effort' : 'default');
 const isRecentFailure = (profile: Profile) => profile.status === 'failed';
 const formatTokenLimit = (value: number) => value.toLocaleString('en-US');
+const shortLimit = (value:number) => value >= 1_000_000 ? `${+(value / 1_000_000).toFixed(2)}M`
+  : value >= 1000 ? `${+(value / (value % 1024 === 0 ? 1024 : 1000)).toFixed(1)}K` : String(value);
 function compactThinkingLabel(profile: ReasoningSummary) {
   const mode = thinkingModeOf(profile);
   if (mode === 'reasoning-effort') return `推理等级 ${profile.reasoningEffort || '未设置'}`;
@@ -133,23 +136,26 @@ export function ModelSettings({
   settings,
   act,
   searchAnchor,
-  searchSerial,
+  searchSerial, serviceQuery, accountMatches,
   ...context
 }: ModelSettingsContext & {
   settings: Settings;
   act: Act;
   searchAnchor?: string;
   searchSerial?: number;
+  serviceQuery?: string;
+  accountMatches?: boolean;
 }) {
   const advancedSettings=settings;
   // Account-owned profiles are edited via the shared account flow. Only expose
   // original manual profiles to the legacy edit/test/remove commands.
   if(settings.modelAccounts)settings={...settings,profiles:settings.profiles.filter(p=>!p.accountId)};
   const [editor, setEditor] = useState<Editor | null>(null);
-  const [manage, setManage] = useState(false);
+  const [manage, setManage] = useState(!!advancedSettings.modelAccounts);
   const [proxyInput, setProxyInput] = useState(settings.desktop?.modelProxy ?? '');
   const [collapsed, setCollapsed] = useState<string[]>([]);
-  const [query, setQuery] = useState('');
+  const [localQuery, setQuery] = useState('');
+  const query = serviceQuery ?? localQuery;
   const [searchCollapsed, setSearchCollapsed] = useState<string[]>([]);
   const [aliases, setAliases] = useState(readAliases);
   const [hidden, setHidden] = useState(readHiddenModels);
@@ -343,64 +349,24 @@ export function ModelSettings({
   }
   return (
     <section ref={library} className="pi-settings-section pi-model-settings" aria-label="模型" aria-busy={busy}>
-      <div className="pi-settings-section-heading pi-model-heading" data-pref-anchor="模型供应商">
+      {!advancedSettings.modelAccounts && <div className="pi-settings-section-heading pi-model-heading" data-pref-anchor="模型供应商">
         <h2>模型服务</h2>
         <button className="pi-button" data-model-origin="add" onClick={() => openModel()} disabled={busy}>
           <Icon name="plus" size={15} /> 添加服务
         </button>
-      </div>
+      </div>}
       <ModelNotice notice={notice} />
-      <ModelServices {...overview} manage={manageModel} />
-      <ModelAdvancedSettings {...overview} settings={advancedSettings} />
-      <button type="button" className="model-disclosure" aria-expanded={manage} onClick={() => setManage(!manage)}>
+      {!advancedSettings.modelAccounts && <ModelServices {...overview} manage={manageModel} />}
+      {!advancedSettings.modelAccounts && <button type="button" className="model-disclosure" aria-expanded={manage} onClick={() => setManage(!manage)}>
         <span className={'pi-model-chevron' + (manage ? ' is-expanded' : '')} aria-hidden="true" />
         管理模型与代理
-      </button>
+      </button>}
       <div className="model-management" hidden={!manage}>
-      <h2>模型供应商</h2>
+      {!advancedSettings.modelAccounts && <><h2>模型供应商</h2>
       <p className="pi-settings-hint">默认模型：{active ? displayName(active, aliases) : '尚未配置'}
         {active?.unlocking ? ' · 正在恢复连接' : active?.locked ? ' · 连接不可用' : ''}
-      </p>
-      <div className="pi-model-proxy">
-        <label htmlFor="pi-model-proxy-input">模型请求代理</label>
-        <div>
-          <input
-            id="pi-model-proxy-input"
-            aria-label="模型请求代理"
-            placeholder="http://127.0.0.1:7890"
-            value={proxyInput}
-            disabled={busy}
-            onChange={(event) => setProxyInput(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                void perform(
-                  { type: 'settings', patch: { desktop: { modelProxy: proxyInput.trim() } } },
-                  () =>
-                    setNotice({
-                      text: '已保存代理',
-                    }),
-                );
-              }
-            }}
-          />
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() =>
-              void perform(
-                { type: 'settings', patch: { desktop: { modelProxy: proxyInput.trim() } } },
-                () =>
-                  setNotice({ text: '已保存代理' }),
-              )
-            }
-          >
-            保存代理
-          </button>
-        </div>
-      </div>
-
-      {settings.profiles.length > 0 && (
+      </p></>}
+      {serviceQuery === undefined && settings.profiles.length > 0 && (
         <div className="pi-model-library-search">
           <label className="pi-model-search-field">
             <Icon name="search" size={15} />
@@ -433,7 +399,7 @@ export function ModelSettings({
         </p>
       )}
 
-      {!settings.profiles.length && (
+      {!advancedSettings.modelAccounts && !settings.profiles.length && (
         <div className="pi-settings-empty pi-model-empty">
           <strong>连接你的第一个模型</strong>
           <button className="pi-button pi-primary" data-model-origin="configure" onClick={() => openModel()} disabled={busy}>
@@ -442,7 +408,7 @@ export function ModelSettings({
         </div>
       )}
 
-      {needle && !matching.size && <div className="pi-settings-empty pi-model-empty">没有匹配的模型</div>}
+      {needle && !matching.size && !accountMatches && <div className="pi-settings-empty pi-model-empty">没有匹配的模型</div>}
       {groupModelProfiles(settings.profiles, order).map(([key, profiles]) => {
         const shown = profiles.filter((profile) => matching.has(profile.id));
         if (!shown.length) return null;
@@ -463,14 +429,9 @@ export function ModelSettings({
                 onClick={() => toggleGroup(key)}
               >
                 <span className={`pi-model-chevron${expanded ? ' is-expanded' : ''}`} aria-hidden="true" />
+                <ServiceMark id={first.providerName === 'Ark' ? 'ark' : providerOf(first)}/>
                 <span className="pi-model-provider-identity">
-                  <strong>
-                    {providerLabel(first)}{' '}
-                    <small>{needle ? `${shown.length}/${profiles.length}` : profiles.length} 个模型</small>
-                  </strong>
-                  <span title={`${first.baseUrl} · ${apiLabels[apiOf(first)]}`}>
-                    {first.baseUrl} · {apiLabels[apiOf(first)]}
-                  </span>
+                  <strong>{first.providerName || providerLabel(first)}</strong>
                 </span>
               </button>
               <div className="pi-model-group-actions">
@@ -558,65 +519,22 @@ export function ModelSettings({
                           </button>
                         )}
                         <strong>{displayName(profile, aliases)}</strong>
-                        <button
-                          type="button"
-                          className="pi-model-alias-button"
-                          aria-label="设置显示别名"
-                          title="设置显示别名"
-                          disabled={busy}
-                          onClick={() => {
-                            setPresentationError('');
-                            setAliasEdit({ key: aliasKey(profile), text: aliases[aliasKey(profile)] || '' });
-                          }}
-                        >
-                          <Icon name="compose" size={13} />
-                        </button>
-                        <button
-                          type="button"
-                          className="pi-model-detail-toggle"
-                          aria-label={`模型详情 ${profile.model}`}
-                          aria-expanded={detailOpenHere}
-                          aria-controls={detailId}
-                          title="查看模型详情"
-                          onClick={() =>
-                            setDetailOpen((previous) => (previous === profile.id ? undefined : profile.id))
-                          }
-                        >
-                          <span
-                            className={`pi-model-chevron${detailOpenHere ? ' is-expanded' : ''}`}
-                            aria-hidden="true"
-                          />
-                          <span aria-hidden="true">详情</span>
-                        </button>
                       </div>
-                      {displayName(profile, aliases) !== profile.model && (
-                        <span className="pi-model-original-id" title={profile.model}>
-                          {profile.model}
-                        </span>
-                      )}
-                      {providerLabel(profile) !== providerLabel(first) && (
-                        <span className="pi-model-original-id">{providerLabel(profile)}</span>
-                      )}
                       <div className="pi-settings-hint">
-                        {formatTokenLimit(profile.contextWindow ?? defaultContextWindow)} Token · {compactThinkingLabel(profile)} · {profile.supportsImages === false ? '仅文本' : '允许图片'}
+                        上下文 {shortLimit(profile.contextWindow ?? defaultContextWindow)} · 输出 {shortLimit(profile.maxOutputTokens ?? defaultMaxOutputTokens)}
+                        {profile.reasoningEffort && ` · ${profile.reasoningEffort[0].toUpperCase()}${profile.reasoningEffort.slice(1)}`}
                       </div>
                       <div className="pi-settings-profile-status">
-                        {profile.active && <span className="pi-settings-tag">默认</span>}
                         {profile.unlocking ? (
                           <span className="pi-settings-tag" role="status">正在恢复连接</span>
                         ) : profile.locked && (
                           <span className="pi-settings-tag is-unavailable">连接不可用</span>
-                        )}
-                        {!profile.unlocking && !profile.locked && testStatus === 'passed' && (
-                          <span className="pi-model-test-status is-history">历史连接测试成功</span>
                         )}
                         {!profile.unlocking && !profile.locked && testStatus === 'failed' && (
                           <span className="pi-model-test-status is-failed" title={legacyReason || undefined}>
                             测试失败
                           </span>
                         )}
-                        {!profile.unlocking && !profile.locked && testStatus === 'untested' && <span>未测试</span>}
-                        {profile.id === 'environment' && <span>环境变量</span>}
                         {rowTesting && <span className="pi-model-probe-running">正在测试…</span>}
                       </div>
                     </div>
@@ -632,7 +550,55 @@ export function ModelSettings({
                         请检查配置和网络后重试。
                       </p>
                     )}
-                    <div className="pi-settings-profile-actions">
+                    <div className="model-quick-actions">
+                      <label
+                        className="pi-model-menu-visibility"
+                        title={
+                          canHideModel(profile)
+                            ? '在模型菜单中显示'
+                            : '在模型菜单中显示（默认与环境模型始终显示）'
+                        }
+                      >
+                        <input
+                          type="checkbox"
+                          role="switch"
+                          className="pref-switch"
+                          aria-label="在模型菜单中显示"
+                          checked={modelMenuVisible(profile, hidden)}
+                          disabled={!canHideModel(profile) || busy}
+                          onChange={(event) => changeVisibility(profile, event.target.checked)}
+                        />
+                      </label>
+                        <button
+                          type="button"
+                          className="pi-model-detail-toggle"
+                          aria-label={`模型详情 ${displayName(profile, aliases)}`}
+                          aria-expanded={detailOpenHere}
+                          aria-controls={detailId}
+                          title="查看模型详情"
+                          onClick={() =>
+                            setDetailOpen((previous) => (previous === profile.id ? undefined : profile.id))
+                          }
+                        >
+                          <svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor" aria-hidden="true">
+                            {[3,9,15].map(cx=><circle key={cx} cx={cx} cy="9" r="1.5"/>)}
+                          </svg>
+                        </button>
+                    </div>
+                    {detailOpenHere && <div className="pi-settings-profile-actions">
+                        <button
+                          type="button"
+                          className="pi-model-alias-button"
+                          aria-label="设置显示别名"
+                          title="设置显示别名"
+                          disabled={busy}
+                          onClick={() => {
+                            setPresentationError('');
+                            setAliasEdit({ key: aliasKey(profile), text: aliases[aliasKey(profile)] || '' });
+                          }}
+                        >
+                          <Icon name="compose" size={13} />
+                        </button>
                       <button
                         aria-label="测试连接"
                         onClick={() => void testRow(profile)}
@@ -670,25 +636,9 @@ export function ModelSettings({
                           </button>
                         </>
                       )}
-                      <label
-                        className="pi-model-menu-visibility"
-                        title={
-                          canHideModel(profile)
-                            ? '在模型菜单中显示'
-                            : '在模型菜单中显示（默认与环境模型始终显示）'
-                        }
-                      >
-                        <input
-                          type="checkbox"
-                          role="switch"
-                          className="pref-switch"
-                          aria-label="在模型菜单中显示"
-                          checked={modelMenuVisible(profile, hidden)}
-                          disabled={!canHideModel(profile) || busy}
-                          onChange={(event) => changeVisibility(profile, event.target.checked)}
-                        />
-                      </label>
-                    </div>
+                      {context.reviewAccess && context.access?.profiles.some(p=>p.id===profile.id) &&
+                        <button type="button" disabled={busy} onClick={()=>context.reviewAccess?.(profile.id)}>核对权限</button>}
+                    </div>}
                     {aliasEdit?.key === aliasKey(profile) && (
                       <form
                         className="pi-model-alias-editor"
@@ -731,7 +681,7 @@ export function ModelSettings({
                       <dl className="pi-model-detail" id={detailId}>
                         <div>
                           <dt>模型 ID</dt>
-                          <dd>{profile.model}</dd>
+                          <dd>{profile.modelLabel || profile.model}</dd>
                         </div>
                         <div>
                           <dt>接口协议</dt>
@@ -840,6 +790,44 @@ export function ModelSettings({
           </div>
         );
       })}
+      <div className="pi-model-proxy">
+        <label htmlFor="pi-model-proxy-input">模型请求代理</label>
+        <div>
+          <input
+            id="pi-model-proxy-input"
+            aria-label="模型请求代理"
+            placeholder="http://127.0.0.1:7890"
+            value={proxyInput}
+            disabled={busy}
+            onChange={(event) => setProxyInput(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                void perform(
+                  { type: 'settings', patch: { desktop: { modelProxy: proxyInput.trim() } } },
+                  () =>
+                    setNotice({
+                      text: '已保存代理',
+                    }),
+                );
+              }
+            }}
+          />
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              void perform(
+                { type: 'settings', patch: { desktop: { modelProxy: proxyInput.trim() } } },
+                () =>
+                  setNotice({ text: '已保存代理' }),
+              )
+            }
+          >
+            保存
+          </button>
+        </div>
+      </div>
       </div>
     </section>
   );

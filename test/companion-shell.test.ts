@@ -56,8 +56,8 @@ test('the sidebar exposes four Personal destinations and keeps files and reports
   const sidebar = renderToStaticMarkup(h(WorkspaceSidebar, {
     snapshot, mode: 'personal', personalPage: 'prepared', unreadCompanionAlerts: 2, hasNewPreparations: true, confirmationCount: 1, act: async () => never(),
     seen: {}, select: never, onNew: never, onPersonalPage: never, onResources: noop, onStartAgent: noop,
-    onSchedules: noop, onSchedule: noop, onSettings: noop, onCollapse: noop, onSearch: noop, onRename: noop,
-    onFork: noop, onCopy: noop, onHandoff: noop, onSwitchProject: noop, onMarkRead: noop, onMarkUnread: noop,
+    onSchedules: noop, onSchedule: noop, onSettings: noop, onCollapse: noop, onSearch: noop,
+    onFork: noop, onCopy: noop, onSwitchProject: noop, onMarkRead: noop, onMarkUnread: noop,
   }));
   assert.deepEqual([...sidebar.matchAll(/class="pi-nav-button pi-personal-entry" aria-label="([^"]+)"/g)]
     .map(match => match[1]), ['主对话', '为你准备', '我的事项', '关于你']);

@@ -10,13 +10,26 @@ export const priorProduct = 'Forest Pi';
 const previousDatabase = 'forest-pi.sqlite';
 const database = 'friend-pi.sqlite';
 
+// Only the named Work preview update channel shares state. QA builds, explicit
+// fixtures and the installed release never opt into this channel.
+export const workProfile = 'Friend-Pi-work-preview';
+const previousWorkProfile = 'Friend-Pi-work-1230-1454';
+export function candidateDirectory(support: string, name: string, explicit?: string) {
+  if (explicit && isAbsolute(explicit) && basename(explicit) === name) return explicit;
+  if (!/^Friend-Pi-work-preview-\d{4}-\d{4}$/.test(name)) return join(support, name);
+  const stable = join(support, workProfile);
+  const prior = join(support, previousWorkProfile);
+  // Keep the previous keychain service and absolute paths in place if configured.
+  if (!existsSync(stable) && ['model-settings.json', 'preferences.json'].some(file =>
+    existsSync(join(prior, 'pi-settings', file)))) return prior;
+  return stable;
+}
+
 // Pi stores absolute transcript/workspace paths. Use the existing root in place rather
 // than moving user data or silently creating an empty profile on an app update.
 export function profileDirectory(support: string, explicit?: string) {
   if (productName !== 'Friend') {
-    // Keep the candidate namespace even with inherited release profile variables.
-    if (explicit && isAbsolute(explicit) && basename(explicit) === productName) return explicit;
-    return join(support, productName);
+    return candidateDirectory(support, productName, explicit);
   }
   if (explicit) return explicit;
   const current = join(support, 'Friend');

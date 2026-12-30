@@ -169,15 +169,9 @@ try {
   await button('未读切换验证').waitFor();
   const unreadRow = () => page.locator('.pi-session-row').filter({ hasText: '未读切换验证' });
   const unreadDot = () => unreadRow().locator('.pi-unread');
-  async function rowMenuAction(name) {
-    await unreadRow().click({ button: 'right' });
-    const popover = unreadRow().locator('.pi-row-popover');
-    await popover.waitFor();
-    await popover.getByRole('button', { name, exact: true }).click();
-    await popover.waitFor({ state: 'hidden' });
-  }
+  const toggleUnread = () => unreadRow().locator('button').first().press('Alt+Shift+u');
   await unreadRow().locator('button').first().click();
-  await rowMenuAction('标记为未读');
+  await toggleUnread();
   await unreadDot().waitFor();
   assert.equal(await unreadDot().getAttribute('title'), '已标为未读');
   assert.ok(await unreadRow().evaluate((el) => el.classList.contains('is-active')));
@@ -211,19 +205,20 @@ try {
   await shot('06-manual-unread-persists');
   await unreadRow().click({ button: 'right' });
   const unreadMenu = unreadRow().locator('.pi-row-popover');
-  await unreadMenu.getByRole('button', { name: '标为已读', exact: true }).waitFor();
+  await unreadMenu.getByRole('button', { name: '复制会话', exact: true }).waitFor();
   const unreadMenuBox = await unreadMenu.boundingBox();
   assert.ok(unreadMenuBox, 'unread menu should have a bounding box');
   assert.ok(unreadMenuBox.width <= 210, `unread menu width ${unreadMenuBox.width} should be <= 210`);
   await shot('07-unread-menu-read');
-  await unreadMenu.getByRole('button', { name: '标为已读', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await toggleUnread();
   await unreadMenu.waitFor({ state: 'hidden' });
   await unreadDot().waitFor({ state: 'hidden' });
-  await rowMenuAction('标记为未读');
+  await toggleUnread();
   await unreadDot().waitFor();
   await unreadRow().locator('button').first().click();
   await unreadDot().waitFor({ state: 'hidden' });
-  await rowMenuAction('标记为未读');
+  await toggleUnread();
   await unreadDot().waitFor();
   const otherRow = page.locator('.pi-session-row').filter({ hasNotText: '未读切换验证' }).first();
   await otherRow.locator('button').first().click();

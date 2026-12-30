@@ -205,7 +205,7 @@ test('B06 an actual SIGKILL with only a partial stream persists one request, two
 });
 
 for (const independent of [false, true]) {
-  test('B06 automatically accounts for ' + (independent ? 'configured' : 'primary') + ' compaction exactly once', async t => {
+  test('B06 primary compaction counted once; legacy independent setting: '+independent, async t => {
     const f = await fixture(t, [{}, { input: 15500 }, { input: 83, output: 7 }], { compression: independent, small: true });
     assert.equal(await f.send('short', { text: 'first '.repeat(3500) }), 'idle');
     assert.equal(await f.send('threshold', { text: 'recent '.repeat(3000) }), 'idle');
@@ -215,7 +215,7 @@ for (const independent of [false, true]) {
     t.diagnostic(JSON.stringify({ received: f.received, entries, summary: f.summary('threshold') }));
     assert.deepEqual(entries.map(r => r.source), ['agent', 'agent', 'compression']);
     assert.equal(f.received.length, 3);
-    assert.equal(f.received.at(-1)?.channel, independent ? 'compression' : 'primary');
+    assert.equal(f.received.at(-1)?.channel, 'primary');
     assert.equal(f.summary('short').requests, 1);
     assert.equal(f.summary('threshold').requests, 2);
     assert.equal(f.summary('threshold').knownTokens, 15593);
@@ -242,18 +242,17 @@ test('B06 separate advisor requests keep the original command binding and do not
   assert.equal(summary.transportRetries, 0);
 });
 
-test('B06 a refused configured summary and its primary fallback are both counted, without inventing a Pi retry', async t => {
+test('B06 stale compression target cannot receive data or incur extra usage', async t => {
   const f = await fixture(t, [{}, {}, { input: 83, output: 7 }, { input: 31, output: 2 }], { compression: true, small: true });
   assert.equal(await f.send('short'), 'idle');
-  // The retained message exceeds this model's window even after the independent summary.
   assert.equal(await f.send('large', { text: 'threshold context '.repeat(6000) }), 'idle');
   const entries = f.host.catalog.db.prepare('SELECT request_id,source,tokens FROM pi_review_usage ORDER BY rowid').all();
   const summary = f.summary('large');
   t.diagnostic(JSON.stringify({ received: f.received, entries, summary }));
-  assert.deepEqual(f.received.map(r => r.channel), ['primary', 'primary', 'compression', 'primary']);
-  assert.deepEqual(entries.map(r => r.source), ['agent', 'agent', 'compression', 'compression']);
-  assert.equal(summary.requests, 3);
-  assert.equal(summary.knownTokens, 123);
+  assert.deepEqual(f.received.map(r => r.channel), ['primary', 'primary', 'primary']);
+  assert.deepEqual(entries.map(r => r.source), ['agent', 'agent', 'compression']);
+  assert.equal(summary.requests, 2);
+  assert.equal(summary.knownTokens, 90);
   assert.equal(summary.missingUsage, 1);
   assert.equal(summary.transportRetries, 0);
 });

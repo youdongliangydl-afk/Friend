@@ -26,7 +26,6 @@ type Body = { model: string; messages: unknown[]; tools?: { function: { name: st
 type Recorded = { body: Body; auth?: string; closed: boolean };
 const primaryKey = 'primary-private-fixture-key';
 const advisorKey = 'advisor-private-fixture-key';
-const compressionKey = 'compression-private-fixture-key';
 const clear = '{"status":"clear"}';
 const advice = (text: string) => JSON.stringify({ status: 'advice', advice: text });
 const consult = (question: string): Action => ({ calls: [{ name: 'consult_advisor', args: { question } }] });
@@ -190,9 +189,9 @@ async function fixture(t: TestContext) {
 }
 
 test('demand uses the configured independent tool-free advisor and its complete public transcript', async (t) => {
-  const { start, actions, requests, advisor, config } = await fixture(t);
+  const { start, actions, requests, advisor } = await fixture(t);
   const system = 'main-hidden-system-marker';
-  const w = start({ advisor: advisor('demand'), system, compression: { ...config, apiKey: compressionKey } });
+  const w = start({ advisor: advisor('demand'), system });
   const ready = await w.wait('ready');
   assert.ok(ready.tools.includes('consult_advisor'));
   actions.main.push({ text: 'old-public-assistant-text', thinking: 'private-thinking-marker' });
@@ -210,7 +209,7 @@ test('demand uses the configured independent tool-free advisor and its complete 
 
   actions.main.push(
     { calls: [{ name: 'read', args: { path: 'one.txt' } }] },
-    consult('review this concrete concern ' + compressionKey),
+    consult('review this concrete concern ' + primaryKey),
     'corrected primary response',
   );
   actions.advisor.push(advice('verify the evidence before concluding ' + advisorKey));
@@ -253,7 +252,7 @@ test('demand uses the configured independent tool-free advisor and its complete 
     /main-hidden-system-marker|private-thinking-marker|private-task-context-marker|image_url|iVBORw0KGgo/,
   );
   assert.match(JSON.stringify(requests.main.at(-1)!.body.messages), /private-task-context-marker/);
-  for (const secret of [primaryKey, advisorKey, compressionKey]) assert.ok(!transcript.includes(secret));
+  for (const secret of [primaryKey, advisorKey]) assert.ok(!transcript.includes(secret));
   assert.match(transcript, /图片未提供/);
   assert.match(JSON.stringify(requests.main.at(-1)!.body.messages), /verify the evidence before concluding/);
   assert.doesNotMatch(JSON.stringify(requests.main.at(-1)!.body.messages), /advisor-private-fixture-key/);

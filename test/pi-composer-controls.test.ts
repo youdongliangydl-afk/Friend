@@ -64,8 +64,8 @@ test('one ordinary toolbar keeps model, voice and primary action in the same ord
     else assert.doesNotMatch(html, /pi-send-button/);
     const primary = status === 'running' && !draft ? 'pi-stop-button' : 'pi-send-button';
     assert.match(html, new RegExp(primary));
-    assert.doesNotMatch(html, /pi-permission-button/);
-    const positions = ['添加附件与工作模式', 'pi-model-button', 'wf-voice-start', primary]
+    one(/pi-permission-button/g);
+    const positions = ['添加附件与工作模式', 'pi-permission-button', 'pi-model-button', 'wf-voice-start', primary]
       .map(label => html.indexOf(label));
     assert.ok(positions[0] > 0);
     assert.deepEqual([...positions].sort((a,b) => a-b), positions);
@@ -84,7 +84,7 @@ test('only a special mode creates a removable badge before the editor', () => {
   assert.doesNotMatch(compose({ workMode: 'normal' }), /pi-active-mode/);
 });
 
-test('the add menu pairs files and modes, then lists every available command without folded or unrelated rows', () => {
+test('the add menu keeps common commands and pairs goal with plan, while slash exposes the full dictionary', () => {
   const commands = [
     'file', 'project', 'plan', 'goal', 'normal', 'agents', 'mcp', 'side', 'new', 'compact',
     'reload-instructions', 'export', 'handoff', 'fork', 'delegate', 'new-project', 'delegate-options',
@@ -96,9 +96,9 @@ test('the add menu pairs files and modes, then lists every available command wit
   assert.match(html, /pi-command-files.*pi-command-ways.*工作方式.*命令与技能/);
   assert.doesNotMatch(html, /normal|agents|mcp|<details|<summary|更多命令|当前项目|重开后只读汇总|delegate-options|new-project/);
   assert.deepEqual([...html.matchAll(/<small aria-hidden="true">\/([^<]+)/g)].map(match => match[1]), [
-    'file', 'project', 'plan', 'side', 'goal', 'new', 'compact',
-    'reload-instructions', 'export', 'handoff', 'fork', 'delegate',
+    'file', 'project', 'goal', 'plan', 'compact', 'side',
   ]);
+  assert.deepEqual(matchCommands(commands, '').map(c => c.key), commands.map(c => c.key).sort());
   for (const query of ['plan', 'delegate-options', 'new-project']) {
     const results = matchCommands(commands, query);
     assert.equal(results.length, 1);
@@ -147,7 +147,7 @@ test('settings present editable send, reverse and newline commands with a choice
   assert.match(html, /引导命令/);
   assert.match(html, /排队命令/);
   assert.match(html, /aria-label="发送快捷键".*?<option value="altEnter" selected="">⌥ Enter<\/option>/s);
-  assert.match(html, /恢复输入快捷键/);
+  assert.match(html, /恢复默认/);
 });
 
 test('legacy pictures can be removed but never retaken', () => {
@@ -178,7 +178,7 @@ test('slash completion mixes skills, orders recently used identities and stages 
   ];
   const [plan, side, skill] = rows;
   assert.deepEqual(matchCommands(rows, ''), [plan, skill, side]);
-  assert.deepEqual(matchCommands(rows, 'plan', [commandId(skill)]), [skill, plan]);
+  assert.deepEqual(matchCommands(rows, 'plan'), [plan, skill]);
   assert.deepEqual(matchCommands(rows, '侧边'), [side]);
   assert.deepEqual(stagedCommand('/plan 做一页提纲', commandId(plan), rows), {command: plan, rest: '做一页提纲'});
   assert.equal(stagedCommand('/plan ', commandId(skill), rows), undefined);

@@ -40,7 +40,6 @@ type Props = {
     usage: View['contextUsage'];
     showUsage?: boolean;
     compact?: () => Promise<unknown>;
-    advanced: () => void;
   };
   advisorUnavailable?: { reason: string; manage?: () => void };
   advisor?: {
@@ -654,9 +653,6 @@ function PickerPanel({
             <ContextDetails usage={context.usage} fullWindow />
           </div>
           <div className="pmp-actions">
-            <button type="button" className="pmp-link" onClick={() => { close(false); context.advanced(); }}>
-              压缩设置
-            </button>
             <button type="button" className="pmp-outlined" disabled={!canChange || !context.compact}
               onClick={() => {
                 if (context.compact) void apply(context.compact, 'context');

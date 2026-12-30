@@ -14,9 +14,9 @@ function useProjectNames() {
   return organization;
 }
 
-export function WorkProjectLabel({ session }: { session: Session }) {
+export function WorkProjectLabel({ session, registered }: { session: Session; registered?: string }) {
   const organization = useProjectNames();
-  const name = session.temporary ? '临时会话' : projectName(organization, session.workspace);
+  const name = session.temporary ? '临时会话' : (!organization.projectNames[session.workspace] && registered) || projectName(organization, session.workspace);
   return <span className="work-project-name" title={session.temporary ? name : session.workspace}>{name}</span>;
 }
 

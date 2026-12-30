@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import type { View } from '../shared';
 
 type MetricsStats = NonNullable<View['metrics']> & {
@@ -134,16 +135,42 @@ function ContextRing({ percent }: { percent: number }) {
   );
 }
 
+// Only the space between the attachment and model controls is available.
+// Measure the full line even while hidden, so resizing can restore it.
+export function ComposerMetrics({ view }: { view: View }) {
+  const slot = useRef<HTMLDivElement>(null);
+  const m = view.metrics;
+  const hasReading = !!m && (!!m.missingTotals || [m.rounds, m.steps, m.tokensPerSecond, m.total].some(n => nonNegative(n) !== undefined));
+  useLayoutEffect(() => {
+    const box = slot.current;
+    const line = box?.firstElementChild;
+    if (!box || !line) return;
+    const fit = () => box.toggleAttribute('data-fits', line.getBoundingClientRect().width + 20 <= box.clientWidth);
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(box);
+    observer.observe(line);
+    return () => observer.disconnect();
+  }, [hasReading]);
+  return hasReading ? (
+    <div className="pi-composer-metrics" ref={slot}>
+      <MetricsInline view={view} showContext={false} showCache={false} />
+    </div>
+  ) : null;
+}
+
 export function MetricsInline({
   view,
   showUsage = true,
   showContext = true,
   detail = false,
+  showCache = true,
 }: {
   view: View;
   showUsage?: boolean;
   showContext?: boolean;
   detail?: boolean;
+  showCache?: boolean;
 }) {
   const metrics: MetricsStats | undefined = view.metrics;
   const rounds = nonNegative(metrics?.rounds);
@@ -168,7 +195,7 @@ export function MetricsInline({
   const totalParts = [
     total !== undefined ? (metrics?.missingTotals ? '已核实 ' : '') + compactTokens(total) + ' tok'
       : metrics?.missingTotals ? '用量未知' : undefined,
-    cacheHit !== undefined ? `会话缓存命中 ${percentText(cacheHit)}` : metrics?.missingCache ? '会话缓存命中 未知' : undefined,
+    !showCache ? undefined : cacheHit !== undefined ? `会话缓存命中 ${percentText(cacheHit)}` : metrics?.missingCache ? '会话缓存命中 未知' : undefined,
   ].filter(isText);
   const usageTotal = showUsage && totalParts.length > 0 ? totalParts.join(' · ') : undefined;
 

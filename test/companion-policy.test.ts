@@ -361,3 +361,19 @@ test('legacy intensity and daily cap restore conservatively without discarding g
   seed('no-consent', {mode: 'active', dailyLimit: 1, proactiveConsent: undefined});
   assert.equal(policy.get('no-consent').proactive, false);
 });
+
+test('newly connected model gets one scoped default without reviving explicit revocations', () => {
+  using db = new DatabaseSync(':memory:');
+  const policy = new CompanionPolicy(db);
+  const grants = policy.get(owner).grants;
+  policy.applyEnrollment(owner,[identity]);
+  assert.deepEqual(policy.get(owner).modelGrants,{});
+  policy.enrollNew([identity]);
+  policy.applyEnrollment(owner,[identity]);
+  assert.deepEqual(policy.get(owner).modelGrants[identity].slice().sort(), ['apps','chat','context','memory','vision']);
+  assert.deepEqual(policy.get(owner).grants,grants);
+  policy.model(owner,identity,[]);
+  const restored = new CompanionPolicy(db);
+  restored.enrollNew([identity]);restored.applyEnrollment(owner,[identity]);
+  assert.deepEqual(restored.get(owner).modelGrants,{});
+});

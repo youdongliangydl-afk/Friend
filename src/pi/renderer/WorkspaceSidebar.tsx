@@ -1,3 +1,4 @@
+import { isSideChat } from '../side-chat';
 import { AssistantWorkNav, type AssistantWorkController } from './AssistantWorkProject';
 import { NavigationGlyph, SidebarChrome } from './SidebarChrome';
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
@@ -13,9 +14,8 @@ import {
   type ProductMode,
 } from './product-workspace-mode';
 import { personalPages, type PersonalDestination } from './useCompanion';
-import { newChatWorkspace, sidebarStatus, sidebarTime } from './sidebar-row';
+import { sidebarStatus, sidebarTime } from './sidebar-row';
 import { SidebarMenu } from './SidebarMenu';
-import { SessionCopyMenu } from './SessionCopyMenu';
 import { useSidebarOrganizer } from './SidebarOrganizer';
 import { projectName as organizationProjectName, projectPathHints } from './sidebar-organization';
 import { WorkNavigationActions } from './WorkNavigationActions';
@@ -38,6 +38,7 @@ import {
   previousProjectName,
   projectDestinations,
   sessionDrop,
+  temporaryGroup,
   type SessionDrag,
   type SessionDrop,
   SessionPointer,
@@ -76,12 +77,10 @@ type Props = {
   onSettings: (target?: SettingsTarget) => void;
   onCollapse: () => void;
   onSearch: () => void;
-  onRename: (session: Session) => void;
   onFork: (session: Session) => void;
   onCopy: (session: Session, kind: 'id' | 'workspace' | 'export') => void;
-  onHandoff: (session: Session) => void;
   onSwitchProject: (session: Session) => void;
-  onMoveSession?: (session: Session, workspace: string) => Promise<void>;
+  onMoveSession?: (session: Session, workspace: string | null) => Promise<void>;
   onMarkRead: (id: string, replyId: string) => void;
   onMarkUnread: (id: string, replyId: string) => void;
 };
@@ -108,10 +107,8 @@ export function WorkspaceSidebar({
   onSettings,
   onCollapse,
   onSearch,
-  onRename,
   onFork,
   onCopy,
-  onHandoff,
   onSwitchProject,
   onMoveSession,
   onMarkRead,
@@ -120,6 +117,7 @@ export function WorkspaceSidebar({
   const [archived, setArchived] = useState(false),
     [expansion, setExpansion] = useState<Record<string, { open: boolean; selection?: string }>>({});
   const [menu, setMenu] = useState<string>();
+  const [editing, setEditing] = useState<string>();
   const [notice, setNotice] = useState<string>();
   const organizer = useSidebarOrganizer({
     sessions: snapshot.sessions,
@@ -134,7 +132,7 @@ export function WorkspaceSidebar({
   }, [notice]);
   const rowMenu = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (!menu || menu === 'assistant') return;
+    if (!menu) return;
     const node = rowMenu.current;
     const row = node?.closest<HTMLElement>('.pi-session-row');
     if (!node || !row) return;
@@ -166,6 +164,7 @@ export function WorkspaceSidebar({
       node!.style.top = top + 'px';
     }
     place();
+    node.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true });
     const observer = new ResizeObserver(place);
     observer.observe(node);
     window.addEventListener('resize', place);
@@ -226,12 +225,12 @@ export function WorkspaceSidebar({
     function close(e: MouseEvent) {
       if (
         !(e.target instanceof Element) ||
-        !e.target.closest('.pi-session-menu-trigger,.pi-assistant-menu-trigger,.pi-row-popover')
+        !e.target.closest('.pi-row-popover')
       )
         setMenu(undefined);
     }
-    window.addEventListener('click', close);
-    return () => window.removeEventListener('click', close);
+    window.addEventListener('pointerdown', close);
+    return () => window.removeEventListener('pointerdown', close);
   }, [menu]);
   const browsing = !archived;
   const flat = !browsing || view.display === 'task';
@@ -269,7 +268,7 @@ export function WorkspaceSidebar({
   }
   const sessions = snapshot.sessions
     .filter((session) => {
-      if (session.kind === 'assistant') return false;
+      if (session.kind === 'assistant' || isSideChat(session)) return false;
       if (archived !== session.archived) return false;
       if (browsing && !prefs.showAssistantTasks && view.agent === 'all' && session.id !== selectedId) {
         const managed = matterOf(session);
@@ -326,6 +325,7 @@ export function WorkspaceSidebar({
   const flatRows = flat ? byOrder(sessions.filter(row => !pinnedIds.has(row.id)), 'flat') : [];
   const children = new Map<string, Session[]>();
   const projects = new Map<string, Session[]>();
+  if (!filtered && browsing) for (const item of snapshot.workProjects ?? []) projects.set(item.path, []);
   const recent = new Map<string, number>();
   const matters = new Map<string, { title: string; sessions: Session[] }>();
   for (const session of sessions) {
@@ -362,9 +362,9 @@ export function WorkspaceSidebar({
     group.push(session);
     projects.set(project, group);
   }
-  const org = organizer.state;
+  const org = {...organizer.state, projectNames:{...organizer.state.projectNames}};
+  for (const item of snapshot.workProjects ?? []) org.projectNames[item.path] ??= item.name;
   const current = snapshot.sessions.find(session => session.id === selectedId);
-  const currentProject = newChatWorkspace(current);
   const projectHeading = useRef<HTMLDivElement>(null);
   const listScroll = useRef(0);
   const hidden = !modeSwitch;
@@ -389,23 +389,25 @@ export function WorkspaceSidebar({
     const live = visible.get(drag.id);
     return mode === 'work' && !!live && rowLists.get(live.id)?.key === drag.list &&
       !transferring.has(live.id) && canDragSession(live, assigned(live)) &&
-      live.workspace === drag.workspace && live.pinned === drag.pinned && live.permission === drag.permission &&
+      live.workspace === drag.workspace && live.temporary === drag.temporary && live.pinned === drag.pinned && live.permission === drag.permission &&
       live.previousWorkspace === drag.previousWorkspace;
   };
   const projectScope = (session: Session) => onMoveSession ? {
-    destinations: projectDestinations(sessions, assigned),
+    destinations: new Set([...projectDestinations(sessions, assigned), ...(snapshot.workProjects ?? []).filter(p=>!snapshot.sessions.some(s=>s.workspace===p.path && !s.archived)).map(p=>p.path)]),
+    temporaryGroup: !!session.temporary || projectKeys.includes(temporaryGroup),
     scheduled: !!snapshot.chatSchedules?.some(rule => rule.sessionId === session.id),
   } : undefined;
   const [moving, setMoving] = useState<SessionDrag>();
   const [dropKey, setDropKey] = useState<string>();
   const [transferring, setTransferring] = useState<ReadonlySet<string>>(new Set());
-  const [transfer, setTransfer] = useState<{ source: SessionDrag; destination?: string }>();
   const [pendingDrop, setPendingDrop] = useState<{
     source: SessionDrag; destination: string; selection?: string;
   }>();
   const confirmDrop = useRef<HTMLDialogElement>(null);
   const zones = useRef(new WeakMap<Element, SessionDrop>());
   const pointer = useRef<SessionPointer | undefined>(undefined);
+  const ghost = useRef<HTMLDivElement>(null);
+  const dragOffset = useRef<{x:number; y:number; width:number} | undefined>(undefined);
   const suppressClick = useRef<string | undefined>(undefined);
   const source = moving && visible.get(moving.id);
   const eligible = !!moving && hasSource(moving);
@@ -419,6 +421,8 @@ export function WorkspaceSidebar({
     if (drag?.active) suppressClick.current = drag.source.id;
     drag?.cancel();
     pointer.current = undefined;
+    dragOffset.current = undefined;
+    ghost.current?.style.removeProperty('transform');
     setMoving(undefined);
     setDropKey(undefined);
   }
@@ -435,12 +439,12 @@ export function WorkspaceSidebar({
       window.removeEventListener('keydown', escape, true);
     };
   }, []);
-  useEffect(() => setTransfer(undefined), [menu, selectedId, mode]);
+  useEffect(() => { setMenu(undefined); setEditing(undefined); }, [mode, archived]);
 
   function dragSource(session: Session): SessionDrag {
     return {
       id: session.id, workspace: session.workspace, pinned: session.pinned, permission: session.permission,
-      previousWorkspace: session.previousWorkspace, list: rowLists.get(session.id)?.key,
+      temporary: session.temporary, previousWorkspace: session.previousWorkspace, list: rowLists.get(session.id)?.key,
     };
   }
 
@@ -460,6 +464,8 @@ export function WorkspaceSidebar({
       event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || dragging.current) return;
     const drag = dragSource(session);
     if (!hasSource(drag)) return;
+    const bounds = event.currentTarget.parentElement!.getBoundingClientRect();
+    dragOffset.current = { x: event.clientX - bounds.left, y: event.clientY - bounds.top, width: bounds.width };
     pointer.current = new SessionPointer(event.pointerId, drag, selectedId, event.clientX, event.clientY);
     try {
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -547,6 +553,11 @@ export function WorkspaceSidebar({
     if (!current.move(event.pointerId, event.clientX, event.clientY, hit?.key)) return;
     event.preventDefault();
     setMenu(undefined);
+    const offset = dragOffset.current;
+    if (offset && ghost.current) {
+      ghost.current.style.width = offset.width + 'px';
+      ghost.current.style.transform = 'translate3d(' + (event.clientX - offset.x) + 'px,' + (event.clientY - offset.y) + 'px,0)';
+    }
     setMoving(current.source);
     setDropKey(hit?.key);
   }
@@ -556,7 +567,7 @@ export function WorkspaceSidebar({
     const session = visible.get(pendingDrop.source.id)!;
     const target = { kind: 'project' as const, workspace: pendingDrop.destination };
     const result = sessionDrop(pendingDrop.source, session, assigned(session), target, projectScope(session));
-    return result?.type === 'moveProject' ? session : undefined;
+    return result?.type === 'moveProject' || result?.type === 'switchProject' ? session : undefined;
   }
   const candidate = confirmedTarget();
   useLayoutEffect(() => {
@@ -586,12 +597,12 @@ export function WorkspaceSidebar({
     }
     if (outcome === 'confirm-project') {
       suppressClick.current = session.id;
-      if (action.type !== 'moveProject') return;
+      if (action.type !== 'moveProject' && action.type !== 'switchProject') return;
       setMenu(undefined);
       setPendingDrop({ source: current.source, destination: action.workspace, selection: selectedId });
       return;
     }
-    if (action.type === 'moveProject') {
+    if (action.type === 'moveProject' || action.type === 'switchProject') {
       void moveSession(session, action.workspace);
     } else if (action.type === 'update') {
       patch(session, 'pinned');
@@ -606,8 +617,8 @@ export function WorkspaceSidebar({
     if (!onMoveSession || transferring.has(session.id)) return;
     setTransferring(previous => new Set(previous).add(session.id));
     try {
-      // The host validates both roots. Never reuse the menu's single-project switch.
-      await onMoveSession(session, workspace);
+      // Temporary groups are not real project paths or dual-root grants.
+      await onMoveSession(session, workspace === temporaryGroup ? null : workspace);
       expandDestination(workspace);
     } catch (error) {
       setNotice((error instanceof Error && error.message.trim()) ||
@@ -623,8 +634,8 @@ export function WorkspaceSidebar({
 
   const hoveredProject = dropKey?.startsWith('project:') ? dropKey.slice('project:'.length) : undefined;
   const unpin = source?.pinned && hoveredProject === (source.temporary ? '__forest-temporary__' : source.workspace);
-  const destination = !unpin && hoveredProject && source && projectScope(source)?.destinations.has(hoveredProject)
-    ? organizationProjectName(org, hoveredProject) : undefined;
+  const destination = !unpin && hoveredProject && source
+    ? hoveredProject === temporaryGroup ? '临时会话' : organizationProjectName(org, hoveredProject) : undefined;
   const dropHint = !eligible ? undefined : unpin ? '取消置顶，回到原项目' :
     destination ? '移至「' + destination + '」，保留会话记录' :
     dropKey === 'pin' ? '松开置顶' :
@@ -640,10 +651,11 @@ export function WorkspaceSidebar({
       ''
     );
   }
-  const manual = view.sort === 'manual' && !filtered && projectKeys.length > 1;
+  const manual = browsing && !flat && !filtered && projectKeys.length > 1;
   function moveProject(from: string, to: string) {
-    if (!manual || from === to) return;
-    changeView({ ...view, order: reorder(projectKeys, from, to) });
+    if (!manual || from === to || !projectKeys.includes(from) || !projectKeys.includes(to) ||
+        pinnedProjects.has(from) !== pinnedProjects.has(to)) return;
+    changeView({ ...view, sort: 'manual', order: reorder(projectKeys, from, to) });
   }
   function pending(session: Session) {
     if (projectExecutions.has(session.id)) return false;
@@ -710,59 +722,23 @@ export function WorkspaceSidebar({
       }
     }).catch(() => {});
   }
-  const handoffEnabled = prefs.handoffEnabled !== false;
-  async function openFolder(session: Session) {
-    setMenu(undefined);
-    try {
-      await window.friendPi.open(session.id, '.');
-    } catch {
-      setNotice('无法打开文件夹');
-    }
-  }
-  const projectLabel = (path: string) =>
+  const projectLabel = (path: string) => path === temporaryGroup ? '临时会话' :
     [organizationProjectName(org, path), pathHints.get(path)].filter(Boolean).join(' · ');
-  function projectControl(session: Session) {
-    const travel = transfer?.source.id === session.id ? transfer : undefined;
-    const basis = travel?.source ?? dragSource(session);
-    const scope = projectScope(session);
-    const choices = scope && hasSource(basis) ? [...scope.destinations].filter(workspace =>
-      sessionDrop(basis, session, assigned(session), { kind: 'project', workspace }, scope)?.type === 'moveProject') : [];
-    const selected = choices.find(path => path === travel?.destination);
-    return (
-      <>
-        <div className="pi-session-project-row">
-          <button type="button" aria-label="项目" onClick={() => {
-            setMenu(undefined);
-            onSwitchProject(session);
-          }}>
-            <Icon name="folder" size={15} />
-            项目
-          </button>
-          {!!choices.length && (
-            <button type="button" aria-expanded={!!travel} aria-label="移动会话到其他项目"
-              title="移动会话，同时保留两个项目的读写范围"
-              onClick={() => setTransfer(travel ? undefined : { source: basis })}>
-              <span aria-hidden="true">{travel ? '⌃' : '⌄'}</span>
-            </button>
-          )}
-        </div>
-        {!!choices.length && travel && (
-          <div className="pi-session-project-choice">
-            <select aria-label="目标项目" value={selected ?? ''} onChange={event =>
-              setTransfer({ source: basis, destination: event.target.value })}>
-              <option value="" disabled>选择目标项目</option>
-              {choices.map(path => <option value={path} key={path}>{projectLabel(path)}</option>)}
-            </select>
-            <small>可读写原项目和目标项目，跨项目操作需审批。</small>
-            <button type="button" disabled={!selected} onClick={() => {
-              if (!selected || !hasSource(basis)) return;
-              setMenu(undefined);
-              void moveSession(session, selected);
-            }}>确认移动</button>
-          </div>
-        )}
-      </>
-    );
+  function startRename(session: Session) {
+    setMenu(undefined);
+    setEditing(session.id);
+  }
+
+  function finishRename(session: Session, input: HTMLInputElement, cancel = false) {
+    // Enter can cause a blur in the same frame. Commit at most once.
+    if (input.dataset.finished) return;
+    input.dataset.finished = 'true';
+    setEditing(undefined);
+    const title = input.value.trim();
+    if (cancel || !title || title === session.title) return;
+    void act({ type: 'update', id: session.id, patch: { title } }).catch(error => {
+      setNotice(error instanceof Error ? error.message : '未能重命名会话，请重试。');
+    });
   }
 
   function renderRow(session: Session) {
@@ -772,24 +748,11 @@ export function WorkspaceSidebar({
     const task = matterTask(session);
     const review = task?.sessionId === session.id && task.status === 'review';
     const projectExecution = projectExecutions.has(session.id);
-    const independent =
-      !session.archived &&
-      !session.isChild &&
-      session.kind === 'chat' &&
-      !session.taskId &&
-      !task &&
-      !!session.workspace &&
-      session.workspace !== '__forest-temporary__';
     const transferringRow = transferring.has(session.id);
     const draggable = mode === 'work' && !transferringRow && canDragSession(session, assigned(session));
-    const previous = menu === session.id ? previousProjectName(session, assigned(session)) : undefined;
-    const switchable = independent && !session.managed && !session.takeover && !session.delegationRoot;
-    const canHandoff =
-      independent &&
-      !!session.lastReplyId &&
-      session.status === 'idle' &&
-      handoffEnabled &&
-      childSessions.length === 0;
+    const previous = previousProjectName(session, assigned(session));
+    const pinLabel = session.pinned ? '取消置顶' : '置顶';
+    const archiveLabel = session.archived ? '恢复会话' : '归档';
     const followUp = sidebarStatus(session, currentView) ||
       (review ? '待核验' : pending(session) ? '待确认' : projectExecution ? '助理跟进' : '');
     const waiting = session.quota || pending(session) || session.status === 'waiting' || session.status === 'interrupted';
@@ -818,20 +781,58 @@ export function WorkspaceSidebar({
           className={'pi-session-row' + (selectedId === session.id ? ' is-active' : '')}
           data-session-id={session.id}
           onContextMenu={(event) => {
+            if (editing === session.id) return;
             event.preventDefault();
             setMenu(session.id);
           }}
         >
+          {editing === session.id ? (
+            <input className="pi-session-rename" aria-label="会话名称" autoFocus
+              defaultValue={session.title} onFocus={event => event.currentTarget.select()}
+              onBlur={event => finishRename(session, event.currentTarget)}
+              onKeyDown={event => {
+                event.stopPropagation();
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                if (event.key !== 'Escape' && event.key !== 'Enter') return;
+                event.preventDefault();
+                const row = event.currentTarget.parentElement;
+                finishRename(session, event.currentTarget, event.key === 'Escape');
+                requestAnimationFrame(() => row?.querySelector('button')?.focus({ preventScroll: true }));
+              }} />
+          ) : (<>
           <button
-            title={session.title}
+            title={previous ? `${session.title} · 还可读写：${previous}` : session.title}
             data-session-drag={draggable || undefined}
             draggable={false}
             aria-busy={transferringRow || undefined}
             aria-label={session.title || '新会话'}
             aria-description={[meta, followUp, unread(session) && '未读', scheduled.has(session.id) && '已启用定时任务',
               draggable && '拖动或按 Option 加上下箭头调整顺序。拖到置顶区或其他可用项目。'].filter(Boolean).join(' · ')}
-            aria-keyshortcuts={draggable ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+            aria-expanded={menu === session.id}
+            aria-keyshortcuts={draggable ? 'F2 Shift+F10 Alt+ArrowUp Alt+ArrowDown Alt+Shift+M Alt+Shift+U' : 'F2 Shift+F10'}
             onKeyDown={event => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+                event.preventDefault();
+                setMenu(session.id);
+                return;
+              }
+              if (event.key === 'F2' && !transferringRow) {
+                event.preventDefault();
+                startRename(session);
+                return;
+              }
+              if (event.altKey && event.shiftKey && !event.metaKey && !event.ctrlKey) {
+                if (event.code === 'KeyM' && draggable) {
+                  event.preventDefault();
+                  onSwitchProject(session);
+                }
+                if (event.code === 'KeyU' && session.status === 'idle' && session.lastReplyId) {
+                  event.preventDefault();
+                  (unread(session) ? onMarkRead : onMarkUnread)(session.id, session.lastReplyId);
+                }
+                return;
+              }
               if (!draggable || !event.altKey || event.metaKey || event.ctrlKey || event.shiftKey ||
                 event.nativeEvent.isComposing || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
               event.preventDefault();
@@ -841,7 +842,11 @@ export function WorkspaceSidebar({
             onDragStart={event => event.preventDefault()}
             onPointerDown={event => beginMove(event, session)}
             onLostPointerCapture={event => { if (event.pointerId === pointer.current?.pointer) endMove(); }}
+            onDoubleClick={event => {
+              if (event.button === 0 && !transferringRow) startRename(session);
+            }}
             onClick={event => {
+              if (event.detail > 1) return;
               if (event.detail && suppressClick.current === session.id) {
                 suppressClick.current = undefined;
                 event.preventDefault();
@@ -894,147 +899,44 @@ export function WorkspaceSidebar({
               <span className="pi-group-arrow">{childOpen ? '⌄' : '›'}</span>
             </button>
           )}
-          <button
-            className="pi-session-menu-trigger"
-            title="会话操作"
-            aria-label="会话操作"
-            aria-expanded={menu === session.id}
-            onClick={() => setMenu(menu === session.id ? undefined : session.id)}
-          >
-            <NavigationGlyph name="more" />
-          </button>
-          {menu === session.id && (
-            <div className="pi-popover pi-row-popover" ref={rowMenu}>
-              <div className="pi-row-quick-actions" role="group" aria-label="常用操作">
-                <button title={hint('复制会话链接', 'copyId')}
-                  onClick={() => { setMenu(undefined); onCopy(session, 'id'); }}>
-                  <NavigationGlyph name="link" size={17} />复制会话链接
-                </button>
-                <button onClick={() => { setMenu(undefined); onRename(session); }}>
-                  <Icon name="compose" size={17} />重命名
-                </button>
-                <button onClick={() => patch(session, 'pinned')}>
-                  <Icon name="pin" size={17} />{session.pinned ? '取消置顶' : '置顶'}
-                </button>
-              </div>
-              <hr />
-              {switchable && projectControl(session)}
-              {draggable && (listIds?.length ?? 0) > 1 && (
-                <>
-                  <button disabled={rowIndex <= 0} onClick={() => nudge(true)}>
-                    <NavigationGlyph name="up" />向上移动<kbd>⌥ ↑</kbd>
-                  </button>
-                  <button disabled={rowIndex >= (listIds?.length ?? 0) - 1} onClick={() => nudge(false)}>
-                    <NavigationGlyph name="down" />向下移动<kbd>⌥ ↓</kbd>
-                  </button>
-                </>
-              )}
-              {(switchable || (listIds?.length ?? 0) > 1) && <hr />}
-              {session.status === 'idle' &&
-                session.lastReplyId &&
-                (unread(session) ? (
-                  <button
-                    onClick={() => {
-                      onMarkRead(session.id, session.lastReplyId!);
-                      setMenu(undefined);
-                    }}
-                  >
-                    <Icon name="check" size={15} />
-                    标为已读
-                  </button>
-                ) : (
-                  <button
-                    onClick={() => {
-                      onMarkUnread(session.id, session.lastReplyId!);
-                      setMenu(undefined);
-                    }}
-                  >
-                    <Icon name="chat" size={15} />
-                    标记为未读
-                  </button>
-                ))}
-              {session.quota?.state === 'confirm' && (
-                <button
-                  disabled={!session.quota.token}
-                  onClick={() => {
-                    setMenu(undefined);
-                    void act({ type: 'quotaConfirm', ids: [session.id], tokens: [session.quota!.token!] }).catch(() => {});
-                  }}
-                >
-                  <Icon name="check" size={15} />
-                  确认继续
-                </button>
-              )}
-              {session.quota && (
-                <button
-                  disabled={!session.quota.token}
-                  onClick={() => {
-                    setMenu(undefined);
-                    void act({ type: 'quota', id: session.id, op: 'cancel', token: session.quota?.token }).catch(() => {});
-                  }}
-                >
-                  <Icon name="history" size={15} />
-                  取消自动继续
-                </button>
-              )}
-              {!projectExecution && (
-                <button
-                  onClick={() => {
-                    onFork(session);
-                    setMenu(undefined);
-                  }}
-                >
-                  <Icon name="swarm" size={15} />
-                  复制为分支
-                </button>
-              )}
-              {session.kind === 'chat' && !session.taskId && (
-                <button
-                  onClick={() => {
-                    onSchedule(session);
-                    setMenu(undefined);
-                  }}
-                >
-                  <Icon name="schedule" size={15} />
-                  定时任务
-                </button>
-              )}
-              <SessionCopyMenu
-                prefs={prefs}
-                copy={(kind) => {
-                  setMenu(undefined);
-                  onCopy(session, kind);
-                }}
-              />
-              {previous && (
-                <div className="pi-previous-project">
-                  还可读写 · <bdi>{previous}</bdi>
-                </div>
-              )}
-              {canHandoff && (
-                <button
-                  onClick={() => {
-                    setMenu(undefined);
-                    onHandoff(session);
-                  }}
-                >
-                  <Icon name="swarm" size={15} />
-                  在其他项目继续
-                </button>
-              )}
-              <button onClick={() => openFolder(session)}>
-                <Icon name="folder" size={15} />
-                在文件夹中显示
+          <div className="pi-session-quick-actions">
+            <button type="button" title={pinLabel} aria-label={pinLabel} aria-pressed={session.pinned}
+              disabled={transferringRow} onClick={() => patch(session, 'pinned')}>
+              <Icon name="pin" size={15} />
+            </button>
+            {!session.taskId && (
+              <button type="button" title={archiveLabel} aria-label={archiveLabel}
+                disabled={transferringRow || ['running', 'starting', 'waiting'].includes(session.status)}
+                onClick={() => patch(session, 'archived')}>
+                <Icon name="archive" size={15} />
               </button>
-              {!session.taskId && <hr />}
-              {!session.taskId && (
-                <button onClick={() => patch(session, 'archived')}>
-                  <Icon name="archive" size={15} />
-                  {session.archived ? '恢复会话' : '归档'}
-                </button>
-              )}
+            )}
+          </div>
+          {menu === session.id && (
+            <div className="pi-popover pi-row-popover" ref={rowMenu} role="group" aria-label="会话操作"
+              onKeyDown={event => {
+                if (event.key === 'Escape') {
+                  event.preventDefault();
+                  setMenu(undefined);
+                  event.currentTarget.parentElement?.querySelector('button')?.focus({ preventScroll: true });
+                }
+              }}>
+              <button disabled={projectExecution} onClick={() => { setMenu(undefined); onFork(session); }}>
+                <Icon name="copy" size={15} />复制会话
+              </button>
+              <button title={hint('复制会话链接', 'copyId')} onClick={() => { setMenu(undefined); onCopy(session, 'id'); }}>
+                <NavigationGlyph name="link" size={15} />复制会话链接
+              </button>
+              <button disabled={session.kind !== 'chat' || !!session.taskId}
+                onClick={() => { setMenu(undefined); onSchedule(session); }}>
+                <Icon name="schedule" size={15} />设置定时任务
+              </button>
+              <button onClick={() => { setMenu(undefined); onCopy(session, 'export'); }}>
+                <Icon name="file" size={15} />导出为MarkDown
+              </button>
             </div>
           )}
+          </>)}
         </div>
         {childOpen && childSessions.length > 0 && (
           <ul className="pi-session-list pi-child-list">{childSessions.map(renderRow)}</ul>
@@ -1054,7 +956,27 @@ export function WorkspaceSidebar({
     const sessionId = temporary ? '' : projectSessionId(workspace, group);
     return (
       <div className="pi-project" key={key}
-        {...dropZone({ kind: 'project', workspace })}>
+        {...dropZone({ kind: 'project', workspace })}
+        data-project-position={target === workspace && dragging.current
+          ? (projectKeys.indexOf(dragging.current) < index ? 'after' : 'before') : undefined}
+        onDragOver={event => {
+          const from = dragging.current;
+          if (!manual || !from || from === workspace || pinnedProjects.has(from) !== pinnedProjects.has(workspace)) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'move';
+          setTarget(workspace);
+        }}
+        onDragLeave={event => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+            setTarget(current => current === workspace ? undefined : current);
+        }}
+        onDrop={event => {
+          if (!dragging.current) return;
+          event.preventDefault();
+          moveProject(dragging.current, workspace);
+          setTarget(undefined);
+          dragging.current = undefined;
+        }}>
         <div
           className={'pi-project-title' + (target === workspace ? ' pi-sort-target' : '')}
           onContextMenu={
@@ -1067,25 +989,10 @@ export function WorkspaceSidebar({
                   organizer.project(workspace, sessionId, event.currentTarget);
                 }
           }
-          onDragOver={(event) => {
-            if (!manual || !dragging.current) return;
-            event.preventDefault();
-            event.dataTransfer.dropEffect = 'move';
-            setTarget(workspace);
-          }}
-          onDragLeave={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setTarget(undefined);
-          }}
-          onDrop={(event) => {
-            if (!dragging.current) return;
-            event.preventDefault();
-            moveProject(dragging.current, workspace);
-            setTarget(undefined);
-            dragging.current = undefined;
-          }}
         >
           <button
             title={(temporary ? '临时会话' : workspace) + (manual ? ' · 拖动或按 ⌥ ↑ / ↓ 排序' : '')}
+            aria-keyshortcuts={manual ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
             draggable={manual}
             onDragStart={(event) => {
               dragging.current = workspace;
@@ -1204,7 +1111,7 @@ export function WorkspaceSidebar({
       <SidebarChrome onCollapse={onCollapse} title={hint('收起侧栏', 'leftPanel')}>{modeSwitch}</SidebarChrome>
       <WorkNavigationActions
         snapshot={snapshot} selectedId={selectedId} onSelect={select} hint={hint}
-        onNew={() => onNew(currentProject)} onSearch={onSearch} onResources={onResources} onSchedules={onSchedules}
+        onNew={() => onNew()} onNewProject={() => onNew(undefined, true)} onSearch={onSearch} onResources={onResources} onSchedules={onSchedules}
       />
       <div className="pi-sidebar-main" onScroll={event => {
         if (event.currentTarget.clientHeight > 0) listScroll.current = event.currentTarget.scrollTop;
@@ -1273,7 +1180,7 @@ export function WorkspaceSidebar({
           </button>
         )}
         {browsing && assistantWork?.enabled && <AssistantWorkNav controller={assistantWork} />}
-        {sessions.length === 0 && (!browsing || !assistantWork?.enabled || filtered) && (
+        {sessions.length === 0 && (flat || !projectKeys.length) && (!browsing || !assistantWork?.enabled || filtered) && (
           <p className="pi-project-empty">
             {archived ? '暂无归档会话' : filtered ? '没有符合筛选条件的会话' : '暂无会话'}
           </p>
@@ -1289,13 +1196,17 @@ export function WorkspaceSidebar({
         )}
         {browsing && assistantWork?.enabled && <AssistantWorkNav controller={assistantWork} recent />}
       </div>
+      <div className="pi-moving-session" ref={ghost} aria-hidden="true" hidden={!eligible}>
+        {eligible && (source?.title || '新会话')}
+      </div>
       {organizer.dialogs}
       {pendingDrop && candidate && (
         <dialog ref={confirmDrop} className="pi-confirm-project-drop" aria-label="确认移动会话"
           onCancel={event => { event.preventDefault(); setPendingDrop(undefined); }}>
           <h2>移动会话到「<bdi>{projectLabel(pendingDrop.destination)}</bdi>」？</h2>
-          <p>将「<bdi>{candidate.title}</bdi>」从「<bdi>{projectLabel(candidate.workspace)}</bdi>」移至目标项目。</p>
-          <p>此会话可读写原项目和目标项目，跨项目操作需审批。</p>
+          <p>将「<bdi>{candidate.title}</bdi>」从「<bdi>{candidate.temporary ? '临时会话' : projectLabel(candidate.workspace)}</bdi>」移至目标项目。</p>
+          <p>{candidate.temporary || pendingDrop.destination === temporaryGroup || !snapshot.sessions.some(s=>!s.archived && s.workspace===pendingDrop.destination)
+            ? '会话记录保留，文件不会移动。' : '此会话可读写原项目和目标项目，跨项目操作需审批。'}</p>
           <footer>
             <button type="button" className="pi-button" onClick={() => setPendingDrop(undefined)}>取消</button>
             <button type="button" className="pi-button pi-primary" onClick={() => {
@@ -1318,7 +1229,8 @@ export function WorkspaceSidebar({
         {dropHint && (
           <div className="pi-session-drop-feedback" role="status">
             <strong>{dropHint}</strong>
-            {destination && <span>两项目可读写，跨项目操作需审批</span>}
+            {destination && <span>{source?.temporary || hoveredProject === temporaryGroup
+              ? '文件不会移动' : '两项目可读写，跨项目操作需审批'}</span>}
           </div>
         )}
         <button

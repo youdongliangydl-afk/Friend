@@ -1,9 +1,8 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { SessionMetrics, View } from '../shared';
-import { compactTokens, DatabaseIcon, GaugeIcon, cachePercentText, speedText } from './SessionMetrics';
+import { compactTokens, DatabaseIcon, GaugeIcon, speedText } from './SessionMetrics';
 import './work-usage.css';
 
-type Cache = { read: number; input: number; samples: number; missing: number };
 type Reading = 'time' | 'tokens';
 
 function nonnegative(value?: number) {
@@ -20,32 +19,30 @@ export function timeText(ms?: number) {
   return Math.floor(seconds / 60) + ' 分 ' + seconds % 60 + ' 秒';
 }
 
-function readings(metrics: SessionMetrics, cache?: Cache) {
+function readings(metrics: SessionMetrics) {
   const counts = [
     nonnegative(metrics.rounds) !== undefined && metrics.rounds + ' 轮',
     nonnegative(metrics.steps) !== undefined && metrics.steps + ' 步',
   ].filter(Boolean).join(' ');
   const rate = nonnegative(metrics.tokensPerSecond);
   const speed = rate !== undefined ? speedText(rate) + ' tok/s' : undefined;
-  const cacheRate = cachePercentText(cache);
   const total = Number.isSafeInteger(metrics.total) ? nonnegative(metrics.total) : undefined;
-  return { counts, speed, cacheRate, total };
+  return { counts, speed, total };
 }
 
-export function WorkUsage({ view }: { view: View & { contextUsage?: { cache?: Cache } } }) {
+export function WorkUsage({ view }: { view: View }) {
   const [active, setActive] = useState<Reading>();
   const [pinned, setPinned] = useState<Reading>();
   const current = active ?? pinned;
   const { metrics: m = {} } = view;
-  const cache = view.contextUsage?.cache;
   const root = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLElement>(null);
   const uid = useId();
-  const { counts, speed, cacheRate, total } = readings(m, cache);
+  const { counts, speed, total } = readings(m);
   const elapsed = view.session.status === 'idle' && nonnegative(m.turnMs) !== undefined
     ? '本轮用时 ' + timeText(m.turnMs) : undefined;
   const showTime = !!(counts || elapsed || speed);
-  const showTokens = total !== undefined || !!cacheRate || !!m.missingTotals;
+  const showTokens = total !== undefined || !!m.missingTotals;
   const amount = total === undefined ? '用量未知' : (m.missingTotals ? '已核实 ' : '') + compactTokens(total) + ' tok';
   const heading = m.missingTotals ? '会话已核实 Token 用量' : '会话累计 Token 用量';
   const visible = current && (current === 'time' ? showTime : showTokens) ? current : undefined;
@@ -119,12 +116,9 @@ export function WorkUsage({ view }: { view: View & { contextUsage?: { cache?: Ca
         {elapsed && counts && <span className="usage-counts">· {counts}</span>}
         {speed && (elapsed || counts) && <span className="usage-rate">· {speed}</span>}
       </>)}
-      {showTokens && target('tokens', [heading, tokens(total),
-        cacheRate ? '主模型缓存命中率 ' + cacheRate : m.missingCache && '主模型缓存命中率未知']
-        .filter(Boolean).join(' · '), <>
+      {showTokens && target('tokens', [heading, tokens(total)].join(' · '), <>
         <DatabaseIcon />
         <span>{amount}</span>
-        {cacheRate && <span className="usage-cache">· 缓存命中 {cacheRate}</span>}
       </>)}
       {visible && (
         <section ref={panel} popover="manual" id={uid} role="tooltip" className="work-usage-card">
@@ -144,7 +138,6 @@ export function WorkUsage({ view }: { view: View & { contextUsage?: { cache?: Ca
               {!!m.cacheWriteTotal && <div>缓存写入<b>{tokens(m.cacheWriteTotal)}</b></div>}
               <div>输出<b>{tokens(m.outputTotal)}</b></div>
             </>}
-            <div>当前主模型缓存命中率<b>{cacheRate || '未知'}</b></div>
           </>}
         </section>
       )}

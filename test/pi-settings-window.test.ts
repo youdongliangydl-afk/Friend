@@ -16,18 +16,29 @@ const { sections, settingsNavigation, suggestionQuery, searchableFields } = awai
 const { SuggestionSettings } = await import('../src/pi/renderer/SuggestionSettings');
 const { ShortcutSettings } = await import('../src/pi/renderer/ShortcutSettings');
 const { WakeShortcut } = await import('../src/pi/renderer/WakeShortcut');
+const {imported,arkFlashModel}=await import('../src/pi/renderer/AccountServices');
 css.deregister();
+
+test('Ark Flash preset only applies to a matching provider and identifier',()=>{
+  const route={provider:'ark',region:'北京',label:'火山方舟',api:'openai-completions' as const,baseUrl:'https://ark.cn-beijing.volces.com/api/v3'};
+  const row=imported({id:'deepseek-v4-flash'},route);
+  assert.equal(row.contextWindow,1048576);assert.equal(row.maxOutputTokens,32768);
+  assert.equal(arkFlashModel('deepseek-v4-pro',route),false);
+  assert.equal(arkFlashModel('deepseek-v4-flash',{...route,baseUrl:'https://example.invalid/v1'}),false);
+  assert.equal(imported({id:'deepseek-v4-flash',denied:true},route).denied,true);
+  assert.equal(desktopPrefs({desktop:{showContext:false}}).showContext,true);
+});
 
 test('The primary settings groups retain every real destination and distinguish data actions', () => {
   const nav = settingsNavigation(sections);
-  assert.deepEqual(nav.slice(0, 15).map(row => row.label), [
+  assert.deepEqual(nav.slice(0, 14).map(row => row.label), [
     '对话与输入', '外观', '提醒与免打扰', '快捷键',
     '主动工作', '资料来源', '电脑感知',
-    '模型设置', '数据授权', '协作角色', 'MCP 工具',
+    '模型设置', '协作角色', 'MCP 工具',
     '归档会话', '存储空间', '导出与迁移', '清除个人数据',
   ]);
   assert.equal(new Set(nav.map(row => row.label)).size, nav.length);
-  assert.deepEqual(new Set(nav.map(row => row.section)), new Set(sections.map(([, section]) => section)));
+  assert.deepEqual(new Set(nav.map(row => row.section)), new Set(sections.map(([, section]) => section).filter(s=>s!=='外部模型')));
   assert.deepEqual(nav.filter(row => row.section === '数据管理').map(row => row.anchor), ['导出与迁移', '清除个人数据']);
   const reduced = settingsNavigation(sections.filter(([, name]) => name !== '数据管理' && name !== '主动工作'));
   assert.equal(reduced.some(row => row.section === '数据管理' || row.section === '主动工作'), false);

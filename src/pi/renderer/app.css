@@ -299,19 +299,6 @@ a {
 .pi-session-row button:hover {
   background: transparent;
 }
-.pi-session-row .pi-session-menu-trigger {
-  opacity: 0;
-  margin-right: 3px;
-  padding: 4px;
-}
-.pi-session-row:hover .pi-session-menu-trigger,
-.pi-session-row:focus-within .pi-session-menu-trigger,
-.pi-session-row.is-active .pi-session-menu-trigger {
-  opacity: 1;
-}
-.pi-session-row .pi-session-menu-trigger:hover {
-  background: var(--pi-accent-hover);
-}
 .pi-status-dot {
   display: inline-block;
   width: 7px;

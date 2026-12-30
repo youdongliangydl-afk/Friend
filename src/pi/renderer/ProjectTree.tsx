@@ -5,15 +5,49 @@ export type TreeState = { visible: boolean; folders: Set<string> };
 type Props = {
   id: string;
   current: string;
+  revisionId?: string;
   memory: TreeState;
   select: (path: string) => void;
   onMemoryChange?: () => void;
 };
 
 // Load just the directory the user expands, via the same workspace boundary as @file.
-export function ProjectTree({ id, current, memory, select, onMemoryChange }: Props) {
+export function ProjectTree({ id, current, memory, select, onMemoryChange, revisionId }: Props) {
+  const [query, search] = useState('');
+  const [matches, setMatches] = useState<string[]>();
+  const [partial, setPartial] = useState(false);
+  const q=query.trim().toLowerCase();
   const [expanded, change] = useState(memory.folders);
   const [revision, refresh] = useState(0);
+  useEffect(()=>{
+    const next=new Set(memory.folders);
+    let dir='';
+    for (const part of current.split('/').slice(0,-1)) { dir+=part+'/'; next.add(dir); }
+    memory.folders=next;
+    change(next);
+  },[current,memory]);
+  useEffect(()=>{
+    let live=true;
+    setMatches(undefined);setPartial(false);
+    if(!q)return;
+    const timer=setTimeout(async()=>{
+      const queue=[''], result:string[]=[];
+      let incomplete=false;
+      for(let n=0;live && queue.length && n<80 && result.length<100;n++){
+        const dir=queue.shift()!;
+        try {
+          for(const path of await window.friendPi.list(id,dir)){
+            if(!live)return;
+            if(path.endsWith('/')){
+              if(!/(^|\/)(node_modules|\.git|vendor|dist)\/$/.test(path))queue.push(path);
+            }else if(path.toLowerCase().includes(q))result.push(path);
+          }
+        }catch{incomplete=true;}
+      }
+      if(live){setPartial(incomplete||!!queue.length||result.length>100);setMatches(result.slice(0,100));}
+    },180);
+    return ()=>{live=false;clearTimeout(timer);};
+  },[id,q,revision,revisionId]);
   const toggle = (dir: string) => {
     const next = new Set(expanded);
     if (!next.delete(dir)) next.add(dir);
@@ -24,12 +58,16 @@ export function ProjectTree({ id, current, memory, select, onMemoryChange }: Pro
   return (
     <aside className="pwb-tree" aria-label="文件树">
       <div>
-        <strong>项目文件</strong>
+        <input type="search" placeholder="搜索" aria-label="搜索项目文件" value={query}
+          onChange={e=>search(e.target.value)} onKeyDown={e=>{if(e.key==='Escape' && query){e.stopPropagation();search('');}}}/>
         <button onClick={() => refresh((r) => r + 1)} aria-label="刷新文件树" title="刷新文件树">
           <Icon name="history" size={16} />
         </button>
       </div>
-      <Folder
+      {q ? <>{!matches ? <small>搜索中…</small> : matches.length ? <ul>{matches.map(path=><li key={path}>
+        <button title={path} aria-current={current===path?'page':undefined} onClick={()=>select(path)}><Icon name="file" size={15}/><span>{path}</span></button>
+      </li>)}</ul> : <small>没有匹配文件</small>}{partial&&<small>仅搜索了部分文件</small>}</> : <Folder
+        key={revisionId}
         id={id}
         current={current}
         dir=""
@@ -37,7 +75,7 @@ export function ProjectTree({ id, current, memory, select, onMemoryChange }: Pro
         expanded={expanded}
         toggle={toggle}
         select={select}
-      />
+      />}
     </aside>
   );
 }

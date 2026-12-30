@@ -79,6 +79,7 @@ export function createPiSettings(
   options: {
     safeStorage?: CredentialStorage;
     env?: NodeJS.ProcessEnv;
+    localArk?: OpenAIConfig;
     open?: (url:string)=>Promise<void>;
     renewed?: (id:string)=>void;
     expired?: (profileIds:string[])=>void;
@@ -91,7 +92,7 @@ export function createPiSettings(
   const modelServices = createModelProfiles({
     dataDir: dir,
     safeStorage: options.safeStorage ?? electron.safeStorage,
-    defaultModel: configFromEnv(options.env),
+    defaultModel: options.localArk ?? configFromEnv(options.env),
     modelProxy: () => readPreferences(file).desktop?.modelProxy ?? '',
   });
 
@@ -170,6 +171,7 @@ export function createPiSettings(
           ),
           ...(advanced && { provider }),
           ...(providerName && { providerName }),
+          ...(source==='environment' && options.localArk && {modelLabel:'DeepSeek-V4.1-Flash · 300万 TPM',providerName:'Ark'}),
           ...((advanced || status !== 'untested' || source === 'environment') && { status }),
           ...(testedAt && { testedAt }),
           ...(testError && { testError }),
@@ -212,10 +214,9 @@ export function createPiSettings(
         const before = readPreferences(file),
           patch = validatePreferences(action.patch);
         const next = { ...before, ...patch };
-        for (const id of [patch.desktop?.advisorProfileId, patch.desktop?.compressionProfileId]) {
-          if (id && !get().profiles.some((p) => p.id === id && !p.locked))
-            throw Error('模型暂不可用，请在模型设置中检查配置或重新测试。');
-        }
+        const advisorId = patch.desktop?.advisorProfileId;
+        if (advisorId && !get().profiles.some(p => p.id === advisorId && !p.locked))
+          throw Error('模型暂不可用，请在模型设置中检查配置或重新测试。');
         if (patch.desktop) next.desktop = { ...before.desktop, ...patch.desktop };
         writePreferences(dir, file, next);
         if (patch.desktop) for (const listener of desktopListeners) listener(patch.desktop);

@@ -94,8 +94,6 @@ export class PiEngine {
   private readonly advisor?: AdvisorRuntime;
   private readonly usage?: ProviderUsage;
   private readonly delivery?: DeliveryReview;
-  private readonly compression?: Init['compression'];
-  private readonly authorizeCompression?: PiEngine['authorizeModel'];
   private readonly sandboxEnabled: boolean;
   private readonly ptcRecovery: boolean;
   private readonly delegatedBatch: boolean;
@@ -146,6 +144,7 @@ export class PiEngine {
   private firstOutput?: { timestamp: number; elapsed: number };
   private readonly sid: string;
   private readonly sessionCreated?: number;
+  private readonly cacheAfter?: string;
   private readonly delegatedReads?: readonly string[];
   private readonly system: () => string | undefined;
   private workMode: NonNullable<Init['workMode']>;
@@ -160,12 +159,12 @@ export class PiEngine {
   private readonly plans?: WorkPlans;
   private readonly emit: Emit;
   private readonly loopGuard?: AssistantToolLoopGuard;
-  private compactionThreshold: Init['compactionThreshold'];
 
   private constructor(init: Init, send: Emit) {
     this.sid = init.id;
     this.windowBinding = contextBinding(init.config);
     this.sessionCreated = init.sessionCreated;
+    this.cacheAfter = init.cacheAfter;
     this.delegatedReads = init.readFiles;
     this.transcriptCwd = init.transcriptCwd;
     this.workMode = init.workMode ?? 'normal';
@@ -174,7 +173,6 @@ export class PiEngine {
     this.supportsImages = init.config.supportsImages !== false;
     this.disabledTools = new Set((init.disabledTools ?? []).filter((name) => typeof name === 'string'));
     this.loopGuard = init.kind === 'assistant' ? new AssistantToolLoopGuard() : undefined;
-    this.compactionThreshold = init.compactionThreshold;
     if (!['normal', 'plan', 'goal'].includes(this.workMode)) throw new Error('会话模式无效');
     const mode =
       (init.kind === 'chat' ||
@@ -225,7 +223,6 @@ export class PiEngine {
       return [base, guidance, batch].filter(Boolean).join('\n');
     };
     this.secrets = sessionSecrets(init);
-    this.compression = init.compression;
     const mcp = (this.mcp = servers.length ? new McpManager(servers) : undefined);
     const skills = (this.projectInstructions ? (init.skills ?? []) : []).filter(
       (s) => s.enabled && isSkillName(s.name) && isSkillRef(s) && s.instructions?.trim(),
@@ -268,9 +265,6 @@ export class PiEngine {
           }
         };
       };
-    }
-    if (init.compressionGuard) {
-      this.authorizeCompression = config => signal => this.checkModelData(config, ['chat'], signal);
     }
     if (init.usageReceipts) this.usage = new ProviderUsage(event => this.emit({ type: 'modelUsage', event }));
     if (this.projectInstructions && init.kind === 'chat' && init.advisor) {
@@ -585,16 +579,13 @@ export class PiEngine {
         ...(engine.delivery ? [engine.delivery.extension] : []),
         ...(engine.loopGuard ? [assistantToolLoopExtension(engine.loopGuard)] : []),
       ],
-      engine.compression,
       engine.sandboxEnabled,
       engine.captureQuota,
-      engine.compactionThreshold,
       engine.projectInstructions,
       engine.ptcRecovery,
       engine.usage,
       () => engine.taskContext,
       engine.authorizeModel,
-      engine.authorizeCompression,
       engine.authorizeReference,
       engine.projection.beforeStream,
     );
@@ -607,7 +598,6 @@ export class PiEngine {
       inputReceipts: true,
       effectReceipts: init.durableEffects,
       companionModelGuard: init.companionModelGuard,
-      compressionGuard: init.compressionGuard,
       file: manager.getSessionFile()!,
       piSessionId: manager.getSessionId(),
       messages,
@@ -625,7 +615,8 @@ export class PiEngine {
     const model = this.session.model;
     const binding = this.windowBinding;
     const measured = contextUsage(branch,
-      model && binding?.model === model.id && binding.limit === model.contextWindow ? binding : undefined);
+      model && binding?.model === model.id && binding.limit === model.contextWindow ? binding : undefined,
+      this.cacheAfter);
     let images: { count: number; bytes: number } | undefined;
     try {
       const projected = contextImageMediaUsage(manager.buildSessionProjection().messages);
@@ -1804,7 +1795,6 @@ export class PiEngine {
           piSessionId: copy.getSessionId(),
         });
       } else if (cmd.type === 'model') {
-        if (cmd.compactionThreshold !== undefined) this.compactionThreshold = cmd.compactionThreshold;
         addModelSecrets(this.secrets, cmd.config);
         const replacement = await connectSession(
           manager,
@@ -1817,16 +1807,13 @@ export class PiEngine {
             ...(this.delivery ? [this.delivery.extension] : []),
             ...(this.loopGuard ? [assistantToolLoopExtension(this.loopGuard)] : []),
           ],
-          this.compression,
           this.sandboxEnabled,
           this.captureQuota,
-          this.compactionThreshold,
           this.projectInstructions,
           this.ptcRecovery,
           this.usage,
           () => this.taskContext,
           this.authorizeModel,
-          this.authorizeCompression,
           this.authorizeReference,
           this.projection.beforeStream,
         );

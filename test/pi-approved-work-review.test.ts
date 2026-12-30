@@ -171,7 +171,8 @@ test('timing uses valid completed steps and top-level durations, and keeps token
   assert.match(html, /本轮用时 467 毫秒.*1 轮 2 步.*tok\/s.*74 tok/s);
   assert.doesNotMatch(html, /缓存命中|上下文/);
   const zero = { ...v, contextUsage: { cache: { input: 33, read: 0, samples: 1, missing: 0 } } };
-  assert.match(renderToStaticMarkup(h(WorkUsage, { view: zero })), /缓存命中 0%/);
+  // Cache is shown only by the context ring, not repeated in WorkUsage.
+  assert.equal(renderToStaticMarkup(h(WorkUsage, { view: zero })), html);
   assert.equal(renderToStaticMarkup(h(WorkUsage, { view: chat() })), '');
 });
 

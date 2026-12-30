@@ -91,13 +91,13 @@ export function latestCompaction(entries: readonly SessionEntry[]): CompactionIn
 }
 
 export function readHistoryView(
-  file: string, dataDir: string, workspace: string, piSessionId?: string, binding?: ContextBinding,
+  file: string, dataDir: string, workspace: string, piSessionId?: string, binding?: ContextBinding, cacheAfter?: string,
 ) {
   const { branch, entries } = readTranscript(file, dataDir, workspace, piSessionId);
   const messages = branch.flatMap((entry) => (entry.type === 'message' ? (displayMessage(entry) ?? []) : []));
   return {
     messages, metrics: sessionMetrics(entries, branch), compaction: latestCompaction(branch),
-    contextUsage: contextUsage(branch, binding),
+    contextUsage: contextUsage(branch, binding, cacheAfter),
   };
 }
 

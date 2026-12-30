@@ -40,22 +40,12 @@ export const commandId = (command: ComposerCommand) => command.group + ':' + com
 
 // The order on screen and the keyboard cursor share the very same list.
 // A skill and a command with identical names remain distinct.
-export function matchCommands(commands: ComposerCommand[], query: string, recent: readonly string[] = []) {
+export function matchCommands(commands: ComposerCommand[], query: string) {
   const rows = commands.filter(command =>
     [command.key, command.label, ...(command.aliases ?? []), command.description ?? '', (command.group === '技能' ? '' : help[command.key] ?? '')]
       .some(name => name.toLowerCase().includes(query)));
-  const skills = rows.filter(command => command.group === '技能');
-  const tools = rows.filter(command => command.group !== '技能');
-  const mixed: ComposerCommand[] = [];
-  for (let i = 0; i < Math.max(skills.length, tools.length); i++) {
-    if (tools[i]) mixed.push(tools[i]);
-    if (skills[i]) mixed.push(skills[i]);
-  }
-  const rank = (row: ComposerCommand) => {
-    const index = recent.indexOf(commandId(row));
-    return index < 0 ? recent.length : index;
-  };
-  return mixed.sort((a,b) => rank(a) - rank(b));
+  return rows.sort((a, b) => a.key.localeCompare(b.key, 'en', { sensitivity: 'base' }) ||
+    Number(a.group === '技能') - Number(b.group === '技能'));
 }
 
 export function stagedCommand(draft: string, selected: string | undefined, commands: ComposerCommand[], at = 0) {
@@ -167,7 +157,6 @@ export function ComposerCommands({
   skillQuery,
   onSkillQuery,
   usage,
-  hasRecent,
 }: {
   commands: ComposerCommand[];
   slash?: boolean;
@@ -176,7 +165,6 @@ export function ComposerCommands({
   skillQuery?: string;
   onSkillQuery?: (query: string) => void;
   usage?: ReactNode;
-  hasRecent?: boolean;
 }) {
   const active = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -216,7 +204,7 @@ export function ComposerCommands({
   );
   if (slash) return (
     <MenuFrame slash label="命令选择">
-      <div className="pi-picker-title">{hasRecent ? '最近使用与其他命令' : '命令与技能'}</div>
+      <div className="pi-picker-title">命令与技能</div>
       {commands.map(row)}
       {!commands.length && <span className="pi-picker-empty">没有匹配项，换个关键词试试</span>}
       <div className="pi-command-help">↑ ↓ 选择　回车填入　Esc 关闭</div>
@@ -224,10 +212,13 @@ export function ComposerCommands({
   );
   const files = commands.filter(c => c.group === '添加文件');
   const common = commands.filter(c => c.group === '命令' && !c.slashOnly &&
-    !['normal', 'mcp', 'agents'].includes(c.key));
-  const ways = common.filter(c => ['plan', 'side', 'personal-goal'].includes(c.key));
+    !['normal', 'mcp', 'agents', 'new', 'reload-instructions', 'export', 'handoff', 'fork', 'delegate'].includes(c.key));
+  const ways = ['goal', 'plan', 'personal-goal'].flatMap(key => common.filter(c => c.key === key));
   const list = [...common.filter(c => !ways.includes(c)), ...commands.filter(c => c.group === '技能')];
-  const filtered = matchCommands(list, skillQuery?.trim().toLowerCase() ?? '');
+  const order = ['compact', 'side'];
+  const rank = (c: ComposerCommand) => c.group === '技能' ? order.length + 1 :
+    order.includes(c.key) ? order.indexOf(c.key) : order.length;
+  const filtered = matchCommands(list, skillQuery?.trim().toLowerCase() ?? '').sort((a,b) => rank(a) - rank(b));
   return (
     <MenuFrame label="添加附件与工作模式">
       <div className="pi-command-files" role="group" aria-label="文件与引用">{files.map(row)}</div>

@@ -867,13 +867,14 @@
   min-width: 0;
 }
 .pwb-tree {
-  background: var(--pi-sidebar);
-  width: clamp(124px, 29%, 218px);
+  order: 2;
+  background: var(--pi-paper);
+  width: clamp(142px, 26%, 218px);
   flex: none;
   overflow: auto;
-  padding: 8px;
-  border-right: 1px solid var(--pi-line);
-  font-size: 12px;
+  padding: 8px 5px;
+  border-left: 1px solid var(--pi-line);
+  font-size: 13px;
   scrollbar-width: thin;
 }
 .pwb-tree > div {
@@ -883,9 +884,13 @@
   padding: 2px 3px;
   color: var(--pi-secondary);
 }
-.pwb-tree strong {
-  font-weight: 500;
-}
+.pwb-tree input { min-width:0; width:100%; padding:6px 8px; border:1px solid var(--pi-line); border-radius:7px; color:var(--pi-ink); background:var(--pi-paper); font-size:13px; }
+.pwb-tree > div { gap:3px; margin-bottom:7px; }
+.pwb-tree > div button { flex:none; padding:4px; }
+.pwb-tree li button svg { flex:none; color:var(--pi-secondary); }
+.pwb-tree li button[title$='.md'] svg { color:var(--pi-brand); }
+.pwb-tree li button:hover { background:var(--pi-surface); }
+.pwb-tree li button { min-height:29px; border-radius:6px; }
 .pwb-tree ul {
   list-style: none;
   margin: 0;
@@ -936,7 +941,8 @@
   .pwb-tree {
     width: 100%;
     max-height: 32%;
-    border-right: 0;
+    order: -1;
+    border-left: 0;
     border-bottom: 1px solid var(--pi-line);
   }
 }

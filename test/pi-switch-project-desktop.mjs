@@ -112,11 +112,8 @@ async function activate(id) {
   await row.locator('button').first().click();
   await composer().waitFor();
 }
-async function openProjectDialogFromTopMenu() {
-  await page.getByRole('button', { name: '当前会话操作', exact: true }).click();
-  const menu = page.locator('.pi-session-actions-menu');
-  await menu.waitFor();
-  await menu.getByRole('button', { name: '项目', exact: true }).click();
+async function openProjectDialogFromKeyboard() {
+  await page.locator('.pi-session-row.is-active > button').first().press('Alt+Shift+m');
   await dialog().waitFor();
 }
 async function expectRejected(label, fn) {
@@ -232,7 +229,7 @@ try {
   const requestsBeforeSwitch = server.requests.length;
 
   // Open ProjectDialog from the top "..." menu, choose B, and confirm.
-  await openProjectDialogFromTopMenu();
+  await openProjectDialogFromKeyboard();
   const optionB = dialog().locator(`[role="option"][title="${cssAttr(projectB)}"]`);
   await optionB.waitFor();
   const bOptionCount = await dialog()
@@ -401,13 +398,10 @@ try {
     'stale from and unauthorized switchProject targets are rejected without state or file changes',
   );
 
-  // Right-click "项目" -> ProjectDialog -> remove from project into an independent temporary directory.
+  // Focused row shortcut -> ProjectDialog -> remove from project into an independent temporary directory.
   const row = page.locator(`.pi-session-row[data-session-id="${aId}"]`);
   await row.scrollIntoViewIfNeeded();
-  await row.click({ button: 'right' });
-  const rowPopover = page.locator('.pi-row-popover');
-  await rowPopover.waitFor();
-  await rowPopover.getByRole('button', { name: '项目', exact: true }).click();
+  await row.locator('button').first().press('Alt+Shift+m');
   await dialog().waitFor();
   const removeButton = dialog().getByRole('button', { name: '从项目移除', exact: true });
   await removeButton.waitFor();
@@ -451,7 +445,7 @@ try {
 
   // Reopen the project dialog from the header after removal: the temporary marker and
   // 「本机独立工作区」 subtitle must be visible while the workspace UUID/path stays hidden.
-  await openProjectDialogFromTopMenu();
+  await openProjectDialogFromKeyboard();
   await dialog().waitFor();
   const visibleText = await page.evaluate(() => {
     const texts = [];

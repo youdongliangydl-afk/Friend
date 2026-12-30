@@ -26,6 +26,8 @@ export interface TerminalPanelProps {
   sessionId: string;
   open: boolean;
   hidden: boolean;
+  placement?: 'bottom'|'right';
+  onMove?: () => void;
   onHide: () => void;
   onClose: () => void;
 }
@@ -49,7 +51,7 @@ export function TerminalPanel({
   sessionId,
   open,
   hidden,
-  onHide,
+  onHide, placement, onMove,
   onClose,
   codeFont,
   codeSize,
@@ -213,6 +215,7 @@ export function TerminalPanel({
                 : '连接失败'}
         </span>
         <div className="pi-terminal-actions">
+          {onMove && <button type="button" onClick={onMove}>{placement==='bottom'?'右侧显示':'底部显示'}</button>}
           {(state === 'exited' || state === 'error') && (
             <button onClick={() => setGeneration((value) => value + 1)}>重新启动</button>
           )}

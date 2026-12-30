@@ -1,3 +1,4 @@
+import { isSideChat } from '../side-chat';
 import type { Session, Snapshot, View } from '../shared';
 
 /**
@@ -272,6 +273,7 @@ export function resolveWorkSession(
   sessions: Session[],
   candidates: { requested?: string; last?: string },
 ): string | undefined {
+  sessions = sessions.filter(s => !isSideChat(s));
   const visible = new Set(enterableWorkSessions(sessions).map((session) => session.id));
   for (const id of [candidates.requested, candidates.last]) if (id && visible.has(id)) return id;
   return (

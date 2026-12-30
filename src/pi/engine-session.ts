@@ -1,15 +1,10 @@
 import { existsSync, lstatSync, mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { randomUUID } from 'node:crypto';
 import { InMemoryCredentialStore, lazyStream } from '@earendil-works/pi-ai';
 import type { SimpleStreamOptions, TranscriptContext } from '@earendil-works/pi-ai';
-import { getCurrentSystemMessage } from '@earendil-works/pi-ai/utils/transcript';
 import {
   createAgentSession,
   CURRENT_SESSION_VERSION,
-  buildSessionProjection,
-  compact,
-  estimateTokens,
   ModelRuntime,
   SessionManager,
   SettingsManager,
@@ -225,94 +220,19 @@ const companionCompaction: ExtensionFactory = pi => {
   });
 };
 
-function compressionExtension(config: OpenAIConfig, usage?: ProviderUsage, authorize?: ModelAuthorization): ExtensionFactory {
-  return (pi) => {
-    pi.on('session_before_compact', async (event, ctx) => {
-      const { preparation, customInstructions, signal } = event;
-      if (signal.aborted) return { cancel: true };
-      try {
-        const { modelRuntime, model, thinkingLevel } =
-          await connectModelRuntime(config, undefined, usage, 'compression', undefined, authorize);
-        try {
-          signal.throwIfAborted();
-          const compaction = await compact(
-            preparation,
-            model,
-            undefined,
-            undefined,
-            customInstructions,
-            signal,
-            thinkingLevel,
-            async (requestModel, context, options) => {
-              // Test the actual normalized summary prompt, including Pi's instructions
-              // and the previous summary. No changes to the native cut point or history.
-              const inputTokens = context.messages.reduce((sum, message) => sum + estimateTokens(message), 0);
-              if (inputTokens + requestModel.maxTokens > requestModel.contextWindow) {
-                throw new Error('压缩输入超过所选模型上下文');
-              }
-              const stream = modelRuntime.streamSimple(requestModel, context, {
-                ...options,
-                timeoutMs: config.timeoutMs ?? 90_000,
-                maxRetries: 0,
-              });
-              const response = await stream.result();
-              if (
-                response.stopReason !== 'stop' ||
-                !response.content.some((block) => block.type === 'text' && block.text.trim())
-              ) {
-                throw new Error('压缩响应未生成有效摘要');
-              }
-              return stream;
-            },
-          );
-          signal.throwIfAborted();
-          // Preview the same compaction entry Pi will append. A larger summary model
-          // may return more text than the selected chat model can accommodate.
-          const branch = event.branchEntries;
-          const systemMessage = getCurrentSystemMessage(ctx.sessionManager.buildSessionProjection().messages);
-          const messages = buildSessionProjection([
-            ...branch,
-            {
-              type: 'compaction',
-              id: randomUUID(),
-              parentId: branch.at(-1)?.id ?? null,
-              timestamp: new Date().toISOString(),
-              ...compaction,
-              systemMessage,
-            },
-          ]).messages;
-          const tokens = messages.reduce((sum, message) => sum + estimateTokens(message), 0);
-          const primary = ctx.model;
-          if (!primary || tokens + primary.maxTokens > primary.contextWindow) return {};
-          return { compaction };
-        } finally {
-          await modelRuntime.dispose();
-        }
-      } catch {
-        // Let the SDK run its primary model on the same native preparation.
-        // A user cancellation is terminal; never initiate a fallback request.
-        return signal.aborted ? { cancel: true } : {};
-      }
-    });
-  };
-}
-
 export async function connectSession(
   manager: SessionManager,
   config: OpenAIConfig,
   tools: ToolDefinition[],
   system: () => string | undefined,
   extensions: ExtensionFactory[] = [],
-  compression?: OpenAIConfig,
   sandboxEnabled?: boolean,
   captureQuota?: (at: number | undefined) => void,
-  compactionThreshold: Init['compactionThreshold'] = 'auto',
   projectInstructions = true,
   ptcRecovery = false,
   usage?: ProviderUsage,
   injected?: () => InjectedFacts | undefined,
   authorize?: ModelAuthorization,
-  authorizeCompression: ModelAuthorization | undefined = authorize,
   authorizeReference?: ModelAuthorization,
   beforeStream?: BeforeStream,
 ) {
@@ -334,18 +254,14 @@ export async function connectSession(
         retry: { enabled: true, maxRetries: 2, baseDelayMs: 800, provider: { maxRetries: 0 } },
         compaction: {
           enabled: true,
-          ...compactionTiming(contextWindow, maxTokens, compactionThreshold),
+          ...compactionTiming(contextWindow, maxTokens),
         },
       },
       { projectTrusted: false },
     );
     // Native Pi compaction uses a standalone summary prompt with cacheRetention "none".
-    // Auto uses the selected chat model; prior cache hits cannot prove this summary can reuse one.
-    const factories = [
-      ...extensions,
-      ...(authorize || authorizeCompression ? [companionCompaction] : []),
-      ...(compression ? [compressionExtension(compression, usage, authorizeCompression)] : []),
-    ];
+    // The native summary always uses this session's current main model.
+    const factories = [...extensions, ...(authorize ? [companionCompaction] : [])];
     if (sandboxEnabled) factories.push(friendCodemodeExtension(ptcRecovery));
     resourceLoader = await resources(system, factories, manager.getCwd(), projectInstructions);
     const created = await createAgentSession({

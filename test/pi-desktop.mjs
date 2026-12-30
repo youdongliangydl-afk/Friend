@@ -732,15 +732,15 @@ try {
   });
   await step('09 归档、过滤、恢复原会话', async () => {
     await row(b.id).hover();
-    await row(b.id).getByRole('button', { name: '会话操作', exact: true }).click();
-    await button('归档').click();
+    await row(b.id).hover();
+    await row(b.id).getByRole('button', { name: '归档', exact: true }).click();
     await eventually(async () => (await view(b.id)).session.archived, '归档状态未持久化');
     await row(b.id).waitFor({ state: 'hidden' });
     await button('查看归档').click();
     await row(b.id).waitFor();
     await row(b.id).hover();
-    await row(b.id).getByRole('button', { name: '会话操作', exact: true }).click();
-    await button('恢复会话').click();
+    await row(b.id).hover();
+    await row(b.id).getByRole('button', { name: '恢复会话', exact: true }).click();
     await eventually(async () => !(await view(b.id)).session.archived, '原会话未恢复');
     await button('回到会话').click();
     await row(b.id).waitFor();
@@ -1178,8 +1178,8 @@ try {
     await send(prompts.scheduleStart);
     await waitAnswer(session.id, '会话已准备进行独立日程和终端检查。');
     const requestsBefore = endpoint.requests.length;
-    await page.locator('.pi-titlebar').getByRole('button', { name: '当前会话操作', exact: true }).click();
-    await page.locator('.pi-titlebar').getByRole('button', { name: '定时任务', exact: true }).click();
+    await page.locator('.pi-session-row.is-active > button').first().click({ button: 'right' });
+    await page.locator('.pi-row-popover').getByRole('button', { name: '设置定时任务', exact: true }).click();
     const schedule = () => page.getByRole('dialog', { name: '会话定时任务', exact: true });
     await schedule().getByLabel('发送内容').fill(prompts.scheduledText);
     await schedule().getByLabel('执行时间').fill('23:59');

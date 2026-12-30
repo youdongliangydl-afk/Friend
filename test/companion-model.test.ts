@@ -271,15 +271,15 @@ test('工具调用后撤销应用范围，本轮停止向模型发结果且后�
   assert.doesNotMatch(JSON.stringify(requests()[1]), /private-tool-output/);
 });
 
-for (const mode of ['allowed', 'revoked', 'route-changed', 'denied'] as const) {
-  test('独立 Work 压缩仅向当前获准的目标发送摘要请求 · ' + mode, async t => {
-    const { host, settings, profile, requests, pause, pending } = fixture(t);
+for (const mode of ['allowed', 'denied'] as const) {
+  test('旧版压缩授权不能改变 Work 摘要的目标模型 · ' + mode, async t => {
+    const { host, settings, profile, requests } = fixture(t);
     Object.assign(profile, { contextWindow: 32768, maxOutputTokens: 1024 });
     const summary = { ...profile, id: 'summary', model: 'summary-model', active: false,
       baseUrl: 'https://summary.invalid/v1', contextWindow: 32768, maxOutputTokens: 1024 };
     settings.profiles.push(summary);
-    settings.desktop = { compressionProfileId: summary.id, compactionThreshold: 69 };
-    let allowed = mode !== 'denied';
+    Object.assign(settings, { desktop: { compressionProfileId: summary.id, compactionThreshold: 69 } });
+    const allowed = mode !== 'denied';
     host.companionAllows = (_s, id, classes) => allowed && id === summary.id && classes.join() === 'chat';
     const work = host.catalog.create(settings);
     for (const entry of ['original', 'recent']) {
@@ -288,22 +288,14 @@ for (const mode of ['allowed', 'revoked', 'route-changed', 'denied'] as const) {
       assert.equal(work.status,'idle',work.error);
     }
     assert.equal(requests().length, 2);
-    if (mode === 'revoked' || mode === 'route-changed') writeFileSync(pause, '');
     host.compact(work.id);
-    if (existsSync(pause)) {
-      await until(() => existsSync(pending));
-      assert.deepEqual(JSON.parse(readFileSync(pending, 'utf8')), ['chat']);
-      if (mode === 'revoked') allowed = false;
-      else summary.baseUrl = 'https://changed.invalid/v1';
-      rmSync(pause);
-    }
     await until(() => work.status === 'idle' || work.status === 'failed');
     assert.equal(work.status, 'idle', work.error);
     const summaries = requests().slice(2);
     assert.ok(summaries.length);
     for (const request of summaries) {
       assert.match(JSON.stringify(request), /context summarization assistant/);
-      assert.equal(request.model, mode === 'allowed' ? summary.model : profile.model);
+      assert.equal(request.model, profile.model);
       assert.equal(request.tools, undefined);
     }
   });
@@ -356,14 +348,14 @@ test('Work 发给子进程之后、模型实际请求前来源失效，不发生
   assert.doesNotMatch(readFileSync(work.file!, 'utf8'), /仅本轮的合成正文/);
 });
 
-test('修改阈值不打断 Personal 正在核对的请求，下一次空闲发送使用新阈值', async t => {
+test('旧版低阈值既不中断 Personal 授权也不触发下一轮提前压缩', async t => {
   const { host, settings, profile, personal, allows, pause, pending, requests } = fixture(t, undefined, 5000);
   Object.assign(profile, { contextWindow: 32768, maxOutputTokens: 1024 });
   allows.add('chat');
   writeFileSync(pause, '');
   host.send({ type: 'send', id: personal.id, text: 'initial' + ' text'.repeat(4300) });
   await until(() => existsSync(pending));
-  settings.desktop = { compactionThreshold: 10 };
+  Object.assign(settings, { desktop: { compactionThreshold: 10 } });
   rmSync(pause);
   await until(() => personal.status === 'idle' || personal.status === 'failed');
   assert.equal(personal.status, 'idle', personal.error);
@@ -371,5 +363,5 @@ test('修改阈值不打断 Personal 正在核对的请求，下一次空闲发�
   host.send({ type: 'send', id: personal.id, text: 'continue' + ' tail'.repeat(1300) });
   await until(() => personal.status === 'idle' || personal.status === 'failed');
   assert.equal(personal.status, 'idle', personal.error);
-  assert.ok(requests().slice(1).some(body => JSON.stringify(body).includes('context summarization assistant')));
+  assert.equal(requests().length,2);
 });

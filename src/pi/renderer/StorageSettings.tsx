@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { canArchiveStorageSession, type Session } from '../shared';
 import type { StorageCategory, StorageReport } from '../storage';
 import { Icon } from '../../renderer/Icons';
@@ -7,15 +8,16 @@ import './storage-settings.css';
 
 const categories: { id: StorageCategory; name: string; hint: string; effect?: string; color: string }[] = [
   { id: 'conversations', name: '对话记录', hint: '历史消息、分支和会话资料', color: 'var(--pi-brand)' },
-  { id: 'cache', name: '附件与图片缓存', hint: '附件暂存、历史截图与粘贴内容', color: '#b19bc9',
+  { id: 'cache', name: '附件与图片缓存', hint: '附件暂存、历史截图与粘贴内容', color: '#9170ea',
     effect: '可能包含待发送内容。清理后无法恢复未另存的副本。' },
-  { id: 'files', name: '我的文件', hint: '临时工作区和事项资料副本', color: '#57a899',
+  { id: 'files', name: '我的文件', hint: '临时工作区和事项资料副本', color: '#12afa3',
     effect: '删除前请备份唯一的成果副本。' },
-  { id: 'browser', name: '浏览器与预览缓存', hint: '浏览偏好及应用网页数据', color: '#d3a25a',
+  { id: 'browser', name: '浏览器与预览缓存', hint: '浏览偏好及应用网页数据', color: '#638bc1',
     effect: '清理后再次预览可能需要联网。' },
-  { id: 'other', name: '其他', hint: '应用设置、索引和数据库', color: '#a0a5ae',
+  { id: 'other', name: '其他', hint: '应用设置、索引和数据库', color: '#8795aa',
     effect: '手动删除可能导致数据丢失。' },
 ];
+const categoryIcons = { conversations: 'chat', files: 'folder', cache: 'file', browser: 'globe', other: 'context' } as const;
 const day = 86_400_000;
 
 function size(bytes: number): string {
@@ -50,13 +52,14 @@ export function StorageSettings({
   archiveSession,
   getStorage,
   openStorageFolder,
-  onExport,
+  headerSlot, onExport,
 }: {
   sessions: Session[];
   onOpenSession: (id: string) => void;
   archiveSession: (id: string) => Promise<unknown>;
   getStorage: () => Promise<StorageReport>;
   openStorageFolder: () => Promise<unknown>;
+  headerSlot?: HTMLElement | null;
   onExport?: () => void;
 }) {
   const [report, setReport] = useState<StorageReport>();
@@ -157,20 +160,20 @@ export function StorageSettings({
     if (!report || s.created > report.calculatedAt) return '待统计';
     return size(report.sessionBytes[s.id] ?? 0);
   }
-
+  const folder = <button type="button" className="pref-folder" onClick={() => void openFolder()}>
+    <Icon name="folder" size={16}/> 打开文件夹
+  </button>;
   return (
     <div className="pi-storage-settings">
+      {headerSlot ? createPortal(folder, headerSlot) : folder}
       <section className="pi-storage-overview pref-block" data-pref-anchor="存储占用" aria-label="存储占用">
         <div className="pi-storage-summary">
           <div className="pi-storage-summary-value" aria-label="存储总占用">
-            <span>本机占用 · 不含外部项目原文件</span>
+            <span title="不含外部项目原文件">已使用</span>
             <strong title={report ? `${report.totalBytes} B` : undefined}>
               {report ? size(report.totalBytes) : '—'}
             </strong>
           </div>
-          <button className="pi-button" disabled={loading || cleaning} onClick={rescan}>
-            {loading ? '统计中…' : '重新统计'}
-          </button>
         </div>
         <div className="pi-storage-bar" aria-label="存储占用比例">
           {report &&
@@ -188,27 +191,6 @@ export function StorageSettings({
                 }}
               />
             ))}
-        </div>
-        {report && <div className="pi-storage-legend">
-          {sorted.filter(item => report.categories[item.id]).map(item => (
-            <button type="button" key={item.id} disabled={cleaning}
-              aria-pressed={expanded === item.id} onClick={() => toggle(item.id)}>
-              <span className="pi-storage-dot" style={{ background: item.color }} />
-              {item.name} {size(report.categories[item.id])}
-            </button>
-          ))}
-        </div>}
-        <div className="pi-storage-caption">
-          <span>
-            {report
-              ? `计算时间 ${date(report.calculatedAt)}`
-              : scanError
-                ? '统计尚未完成'
-                : '正在读取本地数据目录'}
-          </span>
-          <button className="pi-storage-text-button" onClick={() => void openFolder()}>
-            <Icon name="folder" size={15} /> 打开文件夹
-          </button>
         </div>
         {scanError && (
           <p className="pi-storage-warning" role="alert">
@@ -245,15 +227,12 @@ export function StorageSettings({
               <button type="button" className="pi-storage-row" data-storage-category={item.id}
                 aria-label={item.id === 'conversations' ? action : item.name + ' · ' + action}
                 aria-expanded={visible} disabled={cleaning} onClick={() => toggle(item.id)}>
-                <span aria-hidden="true" className="pi-storage-dot" style={{ background: item.color }} />
-                <span className="pi-storage-row-name">
-                  <strong>{item.name}</strong>
-                  <small>{item.hint}</small>
-                </span>
+                <span className="storage-glyph" style={{color:item.color}}><Icon name={categoryIcons[item.id]} size={19}/></span>
+                <span className="pi-storage-row-name" title={item.hint}>{item.name}</span>
                 <span className="pi-storage-size" title={report ? `${report.categories[item.id]} B` : undefined}>
                   {report ? size(report.categories[item.id]) : '—'}
                 </span>
-                <span className="pi-storage-action">{action}</span>
+                <Icon name="forward" size={15}/>
               </button>
               {visible && <div className="pi-storage-breakdown" ref={detail}>
                 {report?.details[item.id].map(part =>
@@ -282,6 +261,13 @@ export function StorageSettings({
               </div>}
             </div>;
           })}
+        </div>
+        <div className="pi-storage-caption">
+          <span title={report ? date(report.calculatedAt) : undefined}>{loading ? '统计中…' : report
+            ? `更新于 ${new Date(report.calculatedAt).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})}` : '尚未统计'}</span>
+          <button type="button" aria-label="重新统计" title="重新统计" disabled={loading || cleaning} onClick={rescan}>
+            <svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" fill="none" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6"/></svg>
+          </button>
         </div>
       </section>
       {notice && (

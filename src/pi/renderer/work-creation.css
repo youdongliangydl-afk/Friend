@@ -1,0 +1,20 @@
+.wc-dialog { width:min(420px,90vw); background:var(--pi-paper); color:var(--pi-ink); border:1px solid var(--pi-line); border-radius:18px; padding:24px; box-shadow:0 16px 70px #0002; font-size:14px }
+.wc-dialog::backdrop {background:#0003}
+.wc-dialog h2 {font-size:18px; margin:0 0 22px}
+.wc-dialog input {box-sizing:border-box; width:100%; padding:10px; color:inherit; background:transparent; border:1px solid var(--pi-line); border-radius:9px; margin:8px 0 18px}
+.wc-dialog :is(section,footer), .wc-path, .wc-files {display:flex; align-items:center; gap:8px}
+.wc-dialog section {justify-content:space-between}
+.wc-dialog :is(section,.wc-path) button {color:var(--pi-brand); font-size:13px; flex:none}
+.wc-path {font-size:13px; margin-top:10px; color:var(--pi-secondary)}
+.wc-path span {overflow-wrap:anywhere; flex:1}
+.wc-dialog footer {margin-top:24px; justify-content:flex-end}
+.wc-dialog [role=alert] {margin-top:12px; color:var(--pi-danger,#bf4141)}
+.wc-start .pi-compose-input textarea {field-sizing:content; min-height:68px; max-height:32vh; overflow:auto}
+.wc-start .wc-select {display:flex; align-items:center; gap:5px; position:relative; color:var(--pi-secondary); padding:4px 6px; border-radius:7px}
+.wc-start .wc-select:hover,.wc-files button {background:color-mix(in srgb,currentColor 6%,transparent)}
+.wc-files {flex-wrap:wrap; max-height:110px; overflow:auto}
+.wc-files button {padding:6px 9px; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; border-radius:8px}
+.wc-start .wc-select select {font:inherit; font-size:13px; color:inherit; border:none; background:transparent; max-width:min(160px,28cqw); field-sizing:content; text-overflow:ellipsis; cursor:pointer}
+.wc-start .pi-input-tools {justify-content:space-between}
+@container (width < 440px) { .wc-start .wc-select select {max-width:82px} }
+@container (width < 345px) { .wc-start .wc-select select {opacity:0;position:absolute;inset:0;width:100%} .wc-start .wc-select:focus-within {outline:2px solid var(--pi-brand)} }

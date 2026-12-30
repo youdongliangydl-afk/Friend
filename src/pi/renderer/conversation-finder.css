@@ -294,7 +294,12 @@
 }
 .pi-finder-close { grid-column: 3; grid-row: 1 }
 .pi-conversation-finder-bar:focus-within {
-  border-color: color-mix(in srgb, var(--pi-brand) 54%, var(--pi-line));
+  border-color: var(--pi-brand);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--pi-brand) 13%, transparent);
+}
+:root[data-appearance-style] .pi-app .pi-conversation-finder-bar input:focus-visible {
+  outline: none;
+  box-shadow: none;
 }
 .pi-conversation-finder-bar :is(button, select):focus-visible {
   outline: 2px solid var(--pi-brand);

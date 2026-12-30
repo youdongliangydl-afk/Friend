@@ -39,6 +39,7 @@ import { ApplicationBindings } from './WakeShortcut';
 import { CompanionUnavailable } from './CompanionShell';
 import { SuggestionSettings } from './SuggestionSettings';
 import './settings-window.css';
+import './settings-compact.css';
 
 type Props = {
   capabilities?: import('../capability-types').CapabilitySummary[];
@@ -98,7 +99,6 @@ const primaryNavigation: NavigationRow[] = [
   { group: '个人助理', section: '应用与服务', label: '资料来源', icon: 'folder' },
   { group: '个人助理', section: '电脑感知', label: '电脑感知', icon: 'eye' },
   { group: '模型与工具', section: '模型', label: '模型设置', icon: 'smart' },
-  { group: '模型与工具', section: '外部模型', label: '数据授权', icon: 'shield' },
   { group: '模型与工具', section: 'Agents', label: '协作角色', icon: 'agent' },
   { group: '模型与工具', section: 'MCP', label: 'MCP 工具', icon: 'swarm' },
   { group: '数据管理', section: '已归档任务', label: '归档会话', icon: 'archive' },
@@ -110,7 +110,7 @@ const primaryNavigation: NavigationRow[] = [
 export function settingsNavigation(available: readonly (typeof sections)[number][], accounts = false): NavigationRow[] {
   const primary = primaryNavigation.filter(row => available.some(([, section]) => section === row.section))
     .map(row=>accounts&&row.section==='模型'?{...row,label:'模型服务'}:row);
-  return primary.concat(available.filter(([, name]) => !primary.some(row => row.section === name))
+  return primary.concat(available.filter(([, name]) => name !== '外部模型' && !primary.some(row => row.section === name))
     .map(([, section, icon]) => ({ group: '更多设置', section, label: section, icon })));
 }
 
@@ -171,9 +171,6 @@ export const searchableFields: SearchResult[] = [
   { section: '通用', label: '保持唤醒', terms: '电源 休眠 睡眠 定时' },
   { section: '通用', label: '启动时打开', terms: '上次会话 个人助理 新建任务 首页' },
   { section: '通用', label: '恢复工作台', terms: '启动 文件 标签页 目录' },
-  { section: '模型', label: '压缩模型', terms: '模型设置 高级设置 跟随主模型 模型回退 compression' },
-  { section: '模型', label: '自动压缩阈值', terms: '模型设置 高级设置 Auto 自定义 上下文压缩 提前自动压缩 compaction threshold' },
-  { section: '模型', label: '手动压缩', terms: '模型设置 高级设置 上下文溢出保护' },
   {
     section: 'Agents',
     label: '会话模式',
@@ -241,9 +238,8 @@ export const searchableFields: SearchResult[] = [
     terms: '清空 解绑 移除 全部 键盘 快捷键 撤销 未绑定',
   },
   { section: '输入与快捷键', label: '跟进消息行为', terms: '纠偏 引导命令 排队命令 立即发送 Enter' },
-  { section: '输入与快捷键', label: '输入框使用纯文本模式', terms: 'Markdown 排版 预览 消息 链接' },
-  { section: '输入与快捷键', label: '转至新会话继续 (/handoff)', terms: 'handoff 转交 继续 新会话' },
-  { section: '输入与快捷键', label: '显示上下文占用', terms: 'tokens' },
+  { section: '输入与快捷键', label: '纯文本输入', terms: '输入框使用纯文本模式 Markdown 排版 预览 消息 链接' },
+  { section: '输入与快捷键', label: '转至新会话继续', terms: 'handoff 转交 继续 新会话' },
   { section: '输入与快捷键', label: '显示会话用量', terms: 'tokens' },
   { section: '文件预览', label: '在新标签页打开文件', terms: '固定 复用' },
   { section: '文件预览', label: '文件预览自动换行', terms: '源码' },
@@ -341,6 +337,7 @@ export function SettingsPanel({
     typeof target === 'object' && target.section === '助理工具' && macAnchor(target.anchor),
   );
   const [macLabels, setMacLabels] = useState<Record<string, string>>({});
+  const [headerSlot, setHeaderSlot] = useState<HTMLDivElement | null>(null);
   const navItems = useRef<HTMLDivElement>(null);
   const macRevision = useRef(0);
   const [section, go] = useState<Section>(
@@ -484,7 +481,6 @@ export function SettingsPanel({
       | 'keepAwake'
       | 'keepAlive'
       | 'menuBar'
-      | 'showContext'
       | 'showUsage'
       | 'wrapFiles'
       | 'separateFiles'
@@ -762,26 +758,20 @@ export function SettingsPanel({
   }, [section, normalizedQuery, showingRecent]);
 
   // Shared between 通用 and the dedicated pages so both render the same controls from one source.
-  const inputBoxFields = (
-    <>
+  const keyFields = (
       <ComposerKeySettings
         settings={settings}
         disabled={busy}
         save={composerKeys => void change({ composerKeys, sendKey: composerKeys.send === 'modEnter' ? 'modEnter' : 'enter' })}
         choose={defaultMode => void perform({ type: 'settings', patch: { defaultMode } })}
       />
-      {switcher(
-        'plainTextInput',
-        '输入框使用纯文本模式',
-      )}
-      {switcher(
-        'handoffEnabled',
-        '转至新会话继续 (/handoff)',
-      )}
-      {switcher('showContext', '显示上下文占用')}
-      {switcher('showUsage', '显示会话用量')}
-    </>
   );
+  const conversationFields = <>
+    {switcher('plainTextInput', '纯文本输入')}
+    {switcher('handoffEnabled', '转至新会话继续')}
+    {switcher('showUsage', '显示会话用量')}
+  </>;
+  const inputBoxFields = <>{keyFields}{conversationFields}</>;
   const filePreviewFields = (
     <>
       {switcher(
@@ -992,6 +982,7 @@ export function SettingsPanel({
       <main className="pi-settings-panel" aria-label="设置" data-section={displaySection}>
         <header className="pref-top">
           <h1>{listSearch ? '搜索结果' : activeRow?.label ?? displaySection}</h1>
+          <div className="pref-header-slot" ref={setHeaderSlot} hidden={!!normalizedQuery} />
           <button type="button" className="pref-back" onClick={onClose} aria-label="关闭设置" title="返回会话">×</button>
         </header>
         {listSearch && <div className="pref-scroll">{resultList}</div>}
@@ -1049,7 +1040,7 @@ export function SettingsPanel({
               )
             )}
             {section === '存储空间' && (
-              <StorageSettings
+              <StorageSettings headerSlot={headerSlot}
                 sessions={sessions}
                 onOpenSession={onOpenSession}
                 archiveSession={window.friendPi.storageArchive}
@@ -1089,11 +1080,10 @@ export function SettingsPanel({
               </div>
             )}
             {section === '模型' && (
-              settings.modelAccounts ? <AccountServices key={destination?.serial}
-                settings={settings} showAdvanced={!!destination?.anchor&&/压缩|代理|高级/.test(destination.anchor)}
+              settings.modelAccounts ? <AccountServices key={destination?.serial} headerSlot={headerSlot}
+                settings={settings}
                 permissions={companionAvailable ? id => navigate('外部模型', id ? 'grant-' + id : undefined) : undefined}
-                usage={switcher('showContext','显示上下文用量和缓存命中率')}
-                advanced={<ModelSettings settings={settings} currentSession={currentSession} access={companion?.view}
+                advanced={(serviceQuery, accountMatches) => <ModelSettings serviceQuery={serviceQuery} accountMatches={accountMatches} settings={settings} currentSession={currentSession} access={companion?.view}
                   reviewAccess={companionAvailable ? id => navigate('外部模型', id ? 'grant-' + id : undefined) : undefined}
                   act={act} searchAnchor={destination?.anchor} searchSerial={destination?.serial}/>}
               /> :
@@ -1109,6 +1099,18 @@ export function SettingsPanel({
             )}
             {section === '通用' && (
               <>
+                <div className="pref-chat-main">
+                  <section className="pref-block">{keyFields}</section>
+                  <Group title="对话">{conversationFields}</Group>
+                  <Group title="文件预览">
+                    <button className="pref-preview-link" type="button" onClick={() => navigate('文件预览')}>
+                      预览偏好 <Icon name="forward" size={16}/>
+                    </button>
+                  </Group>
+                </div>
+                <details className="pref-chat-more" key={destination?.serial} open={!!destination?.anchor}>
+                  <summary>更多通用设置</summary>
+                  <button type="button" className="pref-block-action" onClick={() => navigate('输入与快捷键', '启用应用快捷键')}>管理快捷键</button>
                 <SuggestionSettings prefs={prefs} busy={busy} change={change} />
                 <Group title="关闭窗口">
                   {switcher('keepAlive', '关闭主窗口后继续在后台运行')}
@@ -1263,21 +1265,6 @@ export function SettingsPanel({
                   </Field>
                   {switcher('groupChildren', '按任务分组')}
                 </Group>
-                <Group
-                  title="输入框"
-                  action={
-                    <button
-                      type="button"
-                      className="pref-block-action"
-                      onClick={() => navigate('输入与快捷键', '启用应用快捷键')}
-                    >
-                      管理快捷键
-                    </button>
-                  }
-                >
-                  {inputBoxFields}
-                </Group>
-                <Group title="文件预览">{filePreviewFields}</Group>
                 <CaptureSettings />
                 <Group title="关于">
                   <div className="pref-row" data-pref-anchor="Friend">
@@ -1289,6 +1276,7 @@ export function SettingsPanel({
                     </span>
                   </div>
                 </Group>
+                </details>
               </>
             )}
             {section === '外观' && <Appearance prefs={prefs} change={change} disabled={busy} />}

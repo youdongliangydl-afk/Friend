@@ -708,8 +708,8 @@ async function scenario(key) {
         '启动未产生一项待补跑',
       );
       await select(a);
-      await btn('当前会话操作').click();
-      await btn('定时任务', page.locator('.pi-session-actions-menu')).click();
+      await page.locator('.pi-session-row.is-active > button').first().click({ button: 'right' });
+      await page.locator('.pi-row-popover').getByRole('button', { name: '设置定时任务', exact: true }).click();
       await btn('补跑一次').waitFor();
       const saved = await snapshot('missed-' + label);
       const misses = saved.A.misses.filter((m) => m.resolved_at === null);

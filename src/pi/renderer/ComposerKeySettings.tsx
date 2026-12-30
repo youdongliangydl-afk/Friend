@@ -20,6 +20,12 @@ export function ComposerKeySettings({ settings, disabled, save, choose }: {
   };
   return (
     <>
+      <div className="pref-block-head pi-input-reset">
+        <h2>输入快捷键</h2>
+        <button type="button" className="pref-block-action" disabled={disabled || inputActions.every(key => keys[key] === defaultComposerKeys[key])}
+          onClick={() => save(defaultComposerKeys)}>恢复默认</button>
+      </div>
+      <div className="pref-block-rows pi-key-rows">
       <div className="pref-row pi-input-mode" data-pref-anchor="跟进消息行为">
         <span>
           跟进消息行为
@@ -39,9 +45,9 @@ export function ComposerKeySettings({ settings, disabled, save, choose }: {
           ))}
         </div>
       </div>
-      {inputActions.map(action => (
+      {(['send', 'newline', 'alternate'] as const).map(action => (
         <label key={action} className="pref-row pi-input-binding" data-pref-anchor={actions[action][0]}>
-          <span>{actions[action][0]}{actions[action][1] && <small>{actions[action][1]}</small>}</span>
+          <span title={actions[action][1]}>{actions[action][0]}</span>
           <select
             aria-label={actions[action][0]}
             disabled={disabled}
@@ -55,10 +61,6 @@ export function ComposerKeySettings({ settings, disabled, save, choose }: {
           </select>
         </label>
       ))}
-      <div className="pref-row pi-input-reset">
-        <span><small>已占用的组合将交换操作。</small></span>
-        <button type="button" disabled={disabled || inputActions.every(key => keys[key] === defaultComposerKeys[key])}
-          onClick={() => save(defaultComposerKeys)}>恢复输入快捷键</button>
       </div>
     </>
   );

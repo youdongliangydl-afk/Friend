@@ -1,3 +1,4 @@
+import { isSideChat } from './side-chat';
 import { withdrawalId } from './input-handoff';
 import { readDraft, restoreDraft, saveDraft, validateRestore } from './draft-restore';
 import { ReviewUsage, type ReviewUsageBinding } from './review-usage';
@@ -183,9 +184,6 @@ interface Runner {
   companionProfileId?: string;
   initialRequest?: string;
   companionRoutes?: Map<string, string>;
-  compressionId: string;
-  compactionThreshold: DesktopPreferences['compactionThreshold'];
-  workCompressionRoute?: string;
   companionContextChecks?: Map<string, () => boolean>;
   projectInstructions?: ProjectInstructionsStatus;
   reloadingInstructions?: boolean;
@@ -908,6 +906,7 @@ export class PiHost {
           this.transcriptWorkspace(s),
           s.piSessionId,
           this.historyWindow(s),
+          s.cacheAfter ?? s.sideHistoryEnd,
         );
         messages = history.messages;
         contextUsage = history.contextUsage;
@@ -1204,16 +1203,6 @@ export class PiHost {
     } catch { /* An expired or removed configuration cannot authorize the resident worker. */ }
     throw Error(companionRouteChanged);
   }
-  // A separate summary service receives history. Ordinary Work's direct model
-  // choice does not authorize that service to read it.
-  private compressionAllowed(s: StoredSession, profileId: string) {
-    if (!profileId || s.projectDiagnosis) return false;
-    try {
-      return !this.companionAllows || this.companionAllows(s, profileId, ['chat']) === true;
-    } catch {
-      return false;
-    }
-  }
   private open(s: StoredSession, initialRequest?: string): Runner {
     this.ensureOpen();
     this.preloadCandidate = undefined;
@@ -1241,15 +1230,10 @@ export class PiHost {
     if (s.projectTransfer && transferEligible(s) && !projectTransfer)
       throw Error('当前项目已变化。请重新选择项目后再继续。');
     const handoffPermissions = this.extension.handoffPermissions?.(s);
-    const compressionId = this.compressionAllowed(s, prefs.compressionProfileId) ? prefs.compressionProfileId : '';
     const generativeUI = !managedExecution && prefs.generativeUI;
     let existing = this.live.get(s.id);
     let predecessor: Promise<void> | undefined;
     if (existing && (existing.managedExecution !== managedExecution ||
-        // Apply a timing edit on the next idle turn. Invalidating a busy
-        // Personal runner would also cancel its pending authorization checks.
-        (!active(s) && (existing.compressionId !== compressionId ||
-          existing.compactionThreshold !== prefs.compactionThreshold)) ||
         existing.companionProfileId !== (companionRoute ? profile.id : undefined) ||
         existing.companionRoutes?.get(profile.id) !== companionRoute ||
         existing.handoffPermissions?.join() !== handoffPermissions?.join())) {
@@ -1321,11 +1305,7 @@ export class PiHost {
       !companionRoute && this.advisorAllowed(s) && workSkillSession(s);
     const includeMemory = !!this.curation && canRemember(this, s) && modeRemoteAllowed(mode?.id, 'remember') &&
       this.companionModelAllowed(s, profile.id, ['memory']);
-    const compression = this.extraModel(settings, compressionId);
-    const workCompressionRoute = !companionRoute && this.companionAllows && compression
-      ? companionModelRoute(compression, compressionId) : undefined;
     const companionRoutes = companionRoute ? new Map([[profile.id, companionRoute]]) : undefined;
-    if (companionRoutes && compression) companionRoutes.set(compressionId, companionModelRoute(compression, compressionId));
     const init: ToWorker = {
       type: 'init',
       durableEffects: true,
@@ -1341,15 +1321,12 @@ export class PiHost {
         interval: prefs.advisorMode === 'timer' ? prefs.advisorSeconds : prefs.advisorSteps,
         timeoutSeconds: prefs.advisorTimeoutSeconds,
       },
-      ...(workCompressionRoute && { compressionGuard: true as const }),
-      compression: compression
-        ? { ...compression, modelProfileId: compression.modelProfileId ?? compressionId } : compression,
-      compactionThreshold: prefs.compactionThreshold,
       agentMode: mode,
       allowTaskBatch: taskBatch,
       handoffPermissions,
       projectTransfer,
       sessionCreated: ordinary ? s.created : undefined,
+      cacheAfter: s.cacheAfter ?? s.sideHistoryEnd,
       readFiles: s.readFiles,
       projectDiagnosis: s.projectDiagnosis,
       isolatedShell: this.extension.unattended?.(s) === true,
@@ -1446,7 +1423,6 @@ export class PiHost {
       companionProfileId: companionRoute ? profile.id : undefined,
       initialRequest,
       companionRoutes,
-      compressionId, workCompressionRoute, compactionThreshold: prefs.compactionThreshold,
       projectInstructions: fullTools ? projectInstructionsStatus(s.workspace) : undefined,
       advisor: advisor && { model: advisor.model, mode: prefs.advisorMode },
       resourceSignature: signature,
@@ -1714,8 +1690,7 @@ export class PiHost {
       case 'ready': {
         // A stale preloaded or partially upgraded worker cannot safely execute
         // even the first queued turn. Keep all commands on the host side.
-        if (!e.inputReceipts || !e.effectReceipts || (r.companionRoutes && !e.companionModelGuard) ||
-            (r.workCompressionRoute && !e.compressionGuard))
+        if (!e.inputReceipts || !e.effectReceipts || (r.companionRoutes && !e.companionModelGuard))
           throw Error('执行进程不支持当前版本的消息与操作回执。请检查客户端版本后重试。');
         if (
           dirname(e.file) !== this.catalog.dir(s.id) ||
@@ -1786,13 +1761,7 @@ export class PiHost {
         const revision = r.revision;
         const verify = () => {
           if (!r.ready || r.stopping || r.invalidated || r.switching) throw Error(companionRouteChanged);
-          if (r.workCompressionRoute && e.profileId === r.compressionId && !e.contextRequestId) {
-            if (this.companionControlled(s) || !this.companionAllows || e.profileId !== r.compressionId ||
-                desktopPrefs(this.config.get()).compressionProfileId !== e.profileId ||
-                !this.compressionAllowed(s, e.profileId) || e.route !== r.workCompressionRoute ||
-                companionModelRoute(this.config.model(e.profileId), e.profileId) !== e.route)
-              throw Error(companionRouteChanged);
-          } else if (r.companionRoutes) {
+          if (r.companionRoutes) {
             if (!this.companionControlled(s) || s.profileId !== r.companionProfileId ||
                 r.companionRoutes.get(e.profileId) !== e.route) throw Error(companionRouteChanged);
             this.assertCompanionModel(s, e.profileId, companionData(['chat'], e.classes), e.route, e.contextRequestId);
@@ -3273,6 +3242,22 @@ export class PiHost {
     const mode = this.catalog.modes.forSession(source) ?? this.catalog.modes.get('standard');
     applyMode(target, mode, this.root);
   }
+  promoteSide(id: string, parentId: string) {
+    this.ensureOpen();
+    const s = this.catalog.get(id);
+    const parent = this.catalog.get(parentId);
+    if (!isSideChat(s) || s.parentId !== parent.id || s.workspace !== parent.workspace || !s.file ||
+        [s, parent].some(row => row.kind !== 'chat' || row.taskId || row.isChild || row.managed ||
+          row.privateAssignmentHistory || row.projectDiagnosis || this.extension.managed?.(row)) ||
+        s.archived || this.editing.has(id)) throw Error('当前侧边对话无法升级，请重新打开后重试。');
+    // Keep the original parent, Pi file, workspace and all permissions. Only
+    // change how this same session is presented, never clone its messages.
+    s.cacheAfter ??= s.sideHistoryEnd;
+    delete s.sideChat;
+    delete s.sideHistoryEnd;
+    if (s.title.startsWith('侧边 · ')) s.title = '分支 · ' + s.title.slice('侧边 · '.length);
+    this.save(s, true);
+  }
   async fork(id: string, entryId?: string, side = false) {
     const s = this.catalog.get(id);
     if (s.projectDiagnosis) throw Error('只读排查会话不能衍生执行会话。');
@@ -3288,6 +3273,7 @@ export class PiHost {
       workspace: s.workspace,
       parentId: s.id,
       profileId: s.profileId,
+      ...(side && { sideChat: true as const }),
       title: (side ? '侧边 · ' : '分支 · ') + s.title,
       agent: s.agent,
     });
@@ -4166,7 +4152,6 @@ export class PiHost {
               type: 'model',
               id: token,
               config: { ...config, modelProfileId: config.modelProfileId ?? p.id },
-              compactionThreshold: desktopPrefs(this.config.get()).compactionThreshold,
             });
           } catch (error) {
             clearTimeout(timer);
@@ -4453,8 +4438,7 @@ export class PiHost {
 
   busyWithProfiles(ids:string[]){
     return [...this.catalog.sessions.values()].filter(s=>{
-      const r=this.live.get(s.id);
-      return [s.profileId,s.advisorProfileId,r?.compressionId].some(id=>id&&ids.includes(id))&&this.pluginBusy(s.id);
+      return [s.profileId,s.advisorProfileId].some(id=>id&&ids.includes(id))&&this.pluginBusy(s.id);
     });
   }
 
@@ -4475,7 +4459,7 @@ export class PiHost {
       [...this.live].map(([id, r]) => {
         if(options.profiles){
           const s=this.catalog.get(id);
-          if(![s.profileId,s.advisorProfileId,r.compressionId].some(p=>p&&options.profiles!.includes(p)))return;
+          if(![s.profileId,s.advisorProfileId].some(p=>p&&options.profiles!.includes(p)))return;
         }
         if (options.advisorOnly && !r.advisor && !this.catalog.get(id).advisorProfileId) return;
         if (active(this.catalog.get(id))) {

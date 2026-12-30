@@ -163,15 +163,8 @@ test('MCP starts in overview and advanced model settings replace the experimenta
   const experiments = render(h(ExperimentsSettings, { prefs, profiles: [], busy: false, change: () => {} }));
   assert.doesNotMatch(experiments, /提前自动压缩|压缩模型/);
   const overviewModels = render(h(ModelSettings, { settings, act }));
-  assert.match(overviewModels, /高级设置/);
-  assert.doesNotMatch(overviewModels, /自动压缩阈值/);
-  const opened = render(h(ModelSettings, { settings, act, searchAnchor: '压缩模型' }));
-  assert.match(opened, /跟随主模型.*自动压缩阈值.*Auto.*自定义.*上下文溢出保护.*手动压缩/);
-  assert.doesNotMatch(opened, /自动压缩阈值滑杆|自动压缩阈值百分比/);
-  const custom = render(h(ModelSettings, {
-    settings: { ...settings, desktop: { compactionThreshold: 69 } }, act, searchAnchor: '自动压缩阈值',
-  }));
-  assert.match(custom, /自动压缩阈值滑杆.*value="69".*自动压缩阈值百分比.*value="69"/);
+  assert.doesNotMatch(overviewModels, /上下文压缩|自动压缩阈值|手动压缩|压缩模型/);
+  assert.match(overviewModels, /模型请求代理/);
 });
 
 test('Night preview follows the edited night palette while preserving day settings', () => {
@@ -194,7 +187,7 @@ test('model services distinguish actual bindings, last connection results and wi
   ];
   const page = (allowed: boolean) => render(h(ModelSettings, {
     act,
-    settings: { ...settings, profiles, desktop: { advisorProfileId: 'advisor', compressionProfileId: 'summary' } },
+    settings: { ...settings, profiles, desktop: { advisorProfileId: 'advisor' } },
     access: {
       mainProfileId: 'chat',
       profiles: profiles.map(p => ({ ...p, label: p.model, identity: 'service-' + p.id })),
@@ -204,8 +197,6 @@ test('model services distinguish actual bindings, last connection results and wi
     searchAnchor: '压缩模型',
   }));
   const available = page(true);
-  assert.match(available, /主对话.*上次连接成功.*核对权限.*默认顾问.*连接失败.*上下文压缩.*连接待检查/);
-  assert.doesNotMatch(available, /暂时跟随主模型/);
-  const revoked = page(false);
-  assert.match(revoked, /压缩待核对.*当前选择不可用或未获授权，暂时跟随主模型/);
+  assert.match(available, /主对话.*上次连接成功.*核对权限.*默认顾问.*连接失败.*暂未使用.*连接待检查/);
+  for (const html of [available,page(false)]) assert.doesNotMatch(html, /压缩模型|压缩待核对|上下文压缩/);
 });

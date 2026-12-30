@@ -4,9 +4,30 @@
   user-select: none;
   -webkit-app-region: no-drag;
 }
-.pi-sidebar .pi-session-node[data-moving] > .pi-session-row {
-  opacity: .6;
+.pi-sidebar .pi-session-node[data-moving] > .pi-session-row { opacity: .32 }
+.pi-sidebar .pi-moving-session:not([hidden]) {
+  position: fixed;
+  inset: 0 auto auto 0;
+  z-index: 10000;
+  box-sizing: border-box;
+  pointer-events: none;
+  user-select: none;
+  height: 37px;
+  line-height: 35px;
+  padding-inline: 15px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--pi-brand);
+  background: var(--pi-paper);
+  border: 1px solid var(--pi-line);
+  border-radius: 9px;
+  box-shadow: 0 5px 18px #10284926;
+  opacity: .96;
 }
+.pi-sidebar[data-session-moving=true] button[data-session-drag] { cursor: grabbing }
 .pi-sidebar [data-drop-active='true'] {
   background: var(--pi-accent);
   border-radius: 8px;
@@ -93,43 +114,7 @@
   color: var(--pi-muted);
   font-size: 12px;
 }
-.pi-sidebar .pi-session-project-row {
-  display: flex;
-  gap: 2px;
-}
-.pi-sidebar .pi-session-project-row > button:first-child { flex: 1 }
-.pi-sidebar .pi-session-project-row > button + button {
-  width: 32px;
-  justify-content: center;
-}
-.pi-sidebar .pi-session-project-choice {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 6px;
-  padding: 6px;
-  color: var(--pi-secondary);
-  background: var(--pi-fill);
-  border-radius: 8px;
-  font-size: 12px;
-  white-space: normal;
-}
-.pi-sidebar .pi-session-project-choice select {
-  width: 100%;
-  min-width: 0;
-  text-overflow: ellipsis;
-  padding: 5px;
-  border: 1px solid var(--pi-line);
-  border-radius: 6px;
-  background: var(--pi-paper);
-  color: var(--pi-ink);
-}
-.pi-sidebar .pi-session-project-choice small { line-height: 1.5; font-size: 11px }
-.pi-sidebar .pi-session-project-choice button {
-  justify-content: center;
-  color: var(--pi-brand);
-  background: var(--pi-paper);
-}
-.pi-sidebar :is(.pi-pinned-heading, .pi-session-project-row button, .pi-session-project-choice > *):focus-visible {
+.pi-sidebar .pi-pinned-heading:focus-visible {
   outline: 2px solid var(--pi-brand);
   outline-offset: -2px;
 }

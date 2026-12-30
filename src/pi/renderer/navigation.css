@@ -249,18 +249,43 @@
     }
     .pi-session-progress[data-tone=waiting]::before { background: #dfa350 }
     .pi-session-progress[data-tone=failed]::before { background: var(--pi-danger) }
-    .pi-session-menu-trigger {
-      justify-content: center;
-      position: absolute;
-      top: 4px;
-      right: 2px;
-      margin: 0;
-      width: 28px;
-      height: 29px;
-      padding: 0;
+    .pi-session-rename {
+      flex: 1;
+      min-width: 0;
+      height: 31px;
+      margin-inline: 3px;
+      border-radius: 6px;
+      border: 1px solid var(--pi-brand);
+      background: var(--pi-paper);
+      color: var(--pi-ink);
+      padding: 3px 7px;
+      font: inherit;
+      font-size: 14px;
     }
-    &:has(.pi-child-toggle) .pi-session-menu-trigger { position: static; flex: none }
-    &:is(:hover,:focus-within,:has(.pi-row-popover)) .pi-session-meta { visibility: hidden; min-width: 22px }
+    .pi-session-quick-actions {
+      display: flex;
+      align-items: center;
+      flex: none;
+      width: 0;
+      opacity: 0;
+      pointer-events: none;
+      overflow: hidden;
+      button {
+        flex: none;
+        width: 26px;
+        height: 28px;
+        padding: 0;
+        justify-content: center;
+        color: var(--pi-secondary);
+        border-radius: 6px;
+        &:is(:hover,:focus-visible):enabled { color: var(--pi-brand); background: var(--pi-paper) }
+        &[aria-pressed=true] { color: var(--pi-brand) }
+      }
+    }
+    &:is(:hover,:has(>button:focus-visible),:has(.pi-session-quick-actions :focus-visible)):not(:has(.pi-row-popover)) {
+      .pi-session-quick-actions { width: auto; margin-right: 3px; opacity: 1; pointer-events: auto }
+      .pi-session-meta { display: none }
+    }
     &:has(.pi-child-toggle) .pi-session-meta { display: none }
   }
   .pi-pinned-list > li > .pi-session-row > button:first-child, .pi-flat-session-list .pi-session-row > button:first-child {
@@ -272,22 +297,14 @@
     font-weight: 600;
     &::before { content: none }
   }
-  .pi-session-row > .pi-row-popover { width: min(246px, calc(100vw - 16px)); padding: 6px; border-radius: 14px }
-  .pi-row-popover {
-    hr { margin: 5px; border: 0; border-top: 1px solid var(--pi-line) }
-    kbd { margin-left: auto; font: inherit; color: var(--pi-muted); font-size: 12px }
-    .pi-row-quick-actions { display: flex; gap: 2px }
-    .pi-row-quick-actions button {
-      flex: 1 0 auto;
-      flex-direction: column;
-      gap: 6px;
-      font-size: 12px;
-      border-radius: 8px;
-      padding: 10px 6px;
-      white-space: nowrap;
-      width: auto;
-    }
-    .pi-row-quick-actions button:hover { background: var(--pi-surface); color: var(--pi-brand) }
+  .pi-session-row > .pi-row-popover {
+    width: min(186px, calc(100vw - 16px));
+    padding: 5px;
+    border-radius: 11px;
+    color: var(--pi-ink);
+    font-weight: 400;
+    button { gap: 9px; padding: 8px 10px; border-radius: 6px }
+    button:hover:enabled { color: var(--pi-brand); background: var(--nav-hover) }
   }
   &[data-drop-active=true] .pi-sidebar-main > .pi-section-title { box-shadow: 0 2px var(--pi-brand) inset }
   .pi-section-title .pi-pinned-heading[data-drop-active=true], .pi-pinned-sessions[data-drop-active=true] {
@@ -317,8 +334,8 @@
     & + .pi-sidebar-settings { display: inline-flex }
   }
   @media (hover: none), (pointer: coarse) {
-    .pi-session-row .pi-session-menu-trigger { opacity: 1; min-height: 36px; top: 0 }
-    .pi-session-row .pi-session-meta { visibility: hidden; min-width: 26px }
+    .pi-session-row .pi-session-quick-actions { width: auto; opacity: 1; pointer-events: auto }
+    .pi-session-row .pi-session-meta { display: none }
   }
 }
 

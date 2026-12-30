@@ -116,6 +116,7 @@ const api: Bridge = {
   },
   pickFiles: (id) => invoke('pick', id),
   pickMatterProjects: () => invoke('pickMatterProjects'),
+  pickCreationFiles: () => invoke('pickCreationFiles'),
   pickHandoffProject: (purpose) => invoke('pickHandoffProject', purpose),
   matterPreview: (id, index) => invoke('matterPreview', id, index),
   loginItem: (enabled) => invoke('loginItem', enabled),

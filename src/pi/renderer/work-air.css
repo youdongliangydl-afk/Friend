@@ -411,14 +411,13 @@
 /* Show actions that would otherwise be available only on hover. */
 @media (hover: none), (pointer: coarse) {
   .pi-app[data-workspace-mode='work'] {
-    .pi-sidebar .pi-sidebar-main .pi-session-list .pi-session-row > .pi-session-menu-trigger,
     .pi-message-actions {
       opacity: 1;
     }
     .pi-message-actions {
       flex-wrap: wrap;
     }
-    .pi-sidebar .pi-session-menu-trigger,
+    .pi-sidebar .pi-session-quick-actions button,
     .pi-message-actions button,
     .pi-chat-tabs button,
     .file-reading-tools button,

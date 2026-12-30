@@ -141,8 +141,8 @@ async function chooseSession(id) {
 }
 async function setSchedule(id, prompt, at) {
   await chooseSession(id);
-  await page.locator('.pi-titlebar').getByRole('button', { name: '当前会话操作', exact: true }).click();
-  await page.locator('.pi-titlebar').getByRole('button', { name: '定时任务', exact: true }).click();
+  await page.locator('.pi-session-row.is-active > button').first().click({ button: 'right' });
+  await page.locator('.pi-row-popover').getByRole('button', { name: '设置定时任务', exact: true }).click();
   await dialog().getByLabel('发送内容').fill(prompt);
   await dialog().getByRole('button', { name: '仅一次', exact: true }).click();
   await dialog().getByLabel('执行日期和时间').fill(localInput(at));
@@ -159,8 +159,8 @@ async function setSchedule(id, prompt, at) {
 }
 async function showSchedule(id) {
   await chooseSession(id);
-  await page.locator('.pi-titlebar').getByRole('button', { name: '当前会话操作', exact: true }).click();
-  await page.locator('.pi-titlebar').getByRole('button', { name: '定时任务', exact: true }).click();
+  await page.locator('.pi-session-row.is-active > button').first().click({ button: 'right' });
+  await page.locator('.pi-row-popover').getByRole('button', { name: '设置定时任务', exact: true }).click();
   await dialog().waitFor();
 }
 async function waitRun(id, timeout = 25_000) {

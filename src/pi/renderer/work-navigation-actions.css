@@ -4,12 +4,16 @@
   margin-bottom: 18px;
   -webkit-app-region: no-drag;
 
-  .work-navigation-tools {
+  .work-navigation-create, .work-navigation-tools {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 4px;
-    margin-top: 8px;
+    align-items: center;
   }
+  .work-navigation-tools { margin-top: 8px; }
+  .work-navigation-create .pi-new-chat { grid-column: span 3; gap: 7px; padding-inline: 9px; white-space: nowrap }
+  .work-navigation-create .pi-new-chat kbd { margin-left: auto; letter-spacing: 0 }
+  .work-navigation-create .pi-new-project::after { right: 0 }
   .pi-terminal-overview, .pi-nav-button { min-width: 0 }
   .pi-nav-button {
     position: relative;

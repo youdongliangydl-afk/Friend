@@ -34,7 +34,7 @@ function position(trigger: HTMLElement, panel: HTMLElement) {
 type Props = {
   view: ContextMotionView;
   compactDisabled?: boolean;
-  actions?: { advanced: () => void; compact?: () => Promise<unknown> };
+  actions?: { compact?: () => Promise<unknown> };
 };
 
 export function ContextUsage({ view, compactDisabled, actions }: Props) {
@@ -157,10 +157,6 @@ export function ContextUsage({ view, compactDisabled, actions }: Props) {
               <ContextDetails usage={view.contextUsage} />
               {actions && <>
                 <div className="cu-actions">
-                  <button type="button" onClick={() => {
-                    panel.current?.hidePopover();
-                    actions.advanced();
-                  }}>压缩设置</button>
                   <button type="button" disabled={compactDisabled || compacting || !actions.compact}
                     aria-busy={compacting || undefined}
                     onClick={event => void compact(event.currentTarget)}>立即压缩</button>
