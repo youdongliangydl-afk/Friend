@@ -53,7 +53,7 @@ export function CompanionBudget({ view, disabled, save }: Props) {
             <button type="button" className="cmp-button cmp-quiet" disabled={disabled} onClick={() => setRemove(true)}>取消上限</button>}
         </form>
         {invalid && <p role="alert">请输入非负数，最多保留 6 位小数。</p>}
-        {dirty && !invalid && <p className="cmp-note">下方为修改预览，保存后生效。当前{saved === undefined ? '未设置上限' : '预算为 ' + millions(saved) + ' 百万 Token'}。</p>}
+        {dirty && !invalid && <p className="cmp-note">当前{saved === undefined ? '未设置上限' : '预算为 ' + millions(saved) + ' 百万 Token'}。</p>}
         {remove && <div className="cmp-inline-form">
           <span>取消后，主动工作不受月预算限制，可能产生额外费用。</span>
           <button className="cmp-button" type="button" disabled={disabled} onClick={() => setRemove(false)}>保留</button>
@@ -68,14 +68,13 @@ export function CompanionBudget({ view, disabled, save }: Props) {
           <span>剩余 <b>{total === undefined ? '不限' : millions(left)}</b>{total !== undefined && ' 百万 Token'}</span>
           <span>{day(reset)}重置</span>
         </div>
-        {reserved > 0 && <p className="cmp-note">进行中或尚无用量回执的请求会暂时占用额度，收到回执后按实际用量结算。</p>}
+        {reserved > 0 && <p className="cmp-note">待结算的用量已预留</p>}
         {left === 0 && <p className="cmp-budget-warning" role="status">
           {total === 0 ? '预算为 0，主动工作暂停。调高预算后可继续。'
             : used >= (total ?? Infinity) ? '本月预算已用完，主动工作暂停至下月或调高预算后。'
             : '剩余额度已预留，暂不开始新的主动工作。'}
         </p>}
       </div>
-      <p className="cmp-note">助理会根据你的需求自主分配投入、安排节奏。你明确交办的任务另计。</p>
     </section>
   );
 }

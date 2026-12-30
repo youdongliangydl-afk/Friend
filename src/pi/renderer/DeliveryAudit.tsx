@@ -196,9 +196,7 @@ export function DeliveryAudit({ documents, number, focus, search, locate }: {
       </form>
       {focus?.row && <p>选中 {focus.path} · {sourceLocation({ ...focus, row: focus.row })} · {columnName(focus.column ?? 1)} 列</p>}
       {gap && <p className="fr-warning" data-delivery-gap>{gap}</p>}
-      {trace ? <AuditResult trace={trace} documents={current} focus={focus} number={number} locate={locate} /> :
-        <p>点击正文或文件里的数字，也可以在这里输入。只核对本次交付保存的资料。</p>}
-      {!!documents.length && <p>核对仅限本次保存的版本和所列字段。同一数字可能有不同含义。</p>}
+      {trace && <AuditResult trace={trace} documents={current} focus={focus} number={number} locate={locate} />}
     </div>
   );
 }

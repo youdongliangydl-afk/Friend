@@ -378,7 +378,7 @@ export function ModelSettings({
                   { type: 'settings', patch: { desktop: { modelProxy: proxyInput.trim() } } },
                   () =>
                     setNotice({
-                      text: '模型请求代理已保存；之后的新连接、连接测试和获取型号列表会使用它。',
+                      text: '已保存代理',
                     }),
                 );
               }
@@ -391,17 +391,13 @@ export function ModelSettings({
               void perform(
                 { type: 'settings', patch: { desktop: { modelProxy: proxyInput.trim() } } },
                 () =>
-                  setNotice({ text: '模型请求代理已保存；之后的新连接、连接测试和获取型号列表会使用它。' }),
+                  setNotice({ text: '已保存代理' }),
               )
             }
           >
             保存代理
           </button>
         </div>
-        <small>
-          留空直连。只作用于模型请求、连接测试和获取型号列表；localhost、127.0.0.1、::1
-          始终直连。之后的新连接生效。
-        </small>
       </div>
 
       {settings.profiles.length > 0 && (
@@ -429,7 +425,6 @@ export function ModelSettings({
               </button>
             )}
           </label>
-          <p>开关控制模型菜单显示。默认、环境及当前绑定型号始终显示。</p>
         </div>
       )}
       {presentationError && (
@@ -441,7 +436,6 @@ export function ModelSettings({
       {!settings.profiles.length && (
         <div className="pi-settings-empty pi-model-empty">
           <strong>连接你的第一个模型</strong>
-          <p>填写服务商的 API 地址、模型 ID 和 API Key，测试成功后保存。</p>
           <button className="pi-button pi-primary" data-model-origin="configure" onClick={() => openModel()} disabled={busy}>
             配置模型
           </button>
@@ -603,14 +597,8 @@ export function ModelSettings({
                       {providerLabel(profile) !== providerLabel(first) && (
                         <span className="pi-model-original-id">{providerLabel(profile)}</span>
                       )}
-                      <div
-                        className="pi-settings-hint"
-                        title="本地配置会传给原生 Pi；文本连接测试不验证服务商实际上限、思考、图片输入或工具调用。"
-                      >
-                        配置声明：上下文 {formatTokenLimit(profile.contextWindow ?? defaultContextWindow)}{' '}
-                        Token · {compactThinkingLabel(profile)} · 图片
-                        {profile.supportsImages === false ? '不允许发送' : '允许发送'}；实际未验证 ·
-                        工具调用：实际未验证
+                      <div className="pi-settings-hint">
+                        {formatTokenLimit(profile.contextWindow ?? defaultContextWindow)} Token · {compactThinkingLabel(profile)} · {profile.supportsImages === false ? '仅文本' : '允许图片'}
                       </div>
                       <div className="pi-settings-profile-status">
                         {profile.active && <span className="pi-settings-tag">默认</span>}
@@ -641,7 +629,7 @@ export function ModelSettings({
                     ) : !profile.unlocking && testStatus === 'failed' && (
                       <p className="pi-settings-notice is-error" role="alert">
                         {legacyReason || '连接测试失败。'}{' '}
-                        请按提示检查相关配置、账户或网络／代理，修正后点击「测试连接」重试。
+                        请检查配置和网络后重试。
                       </p>
                     )}
                     <div className="pi-settings-profile-actions">
@@ -776,9 +764,6 @@ export function ModelSettings({
                                 </time>
                               </span>
                             )}
-                            <span className="pi-model-detail-note">
-                              仅验证文本流式连接与文本返回；上下文、思考、图片输入和工具调用的实际支持未验证。
-                            </span>
                           </dd>
                         </div>
                         <div>
@@ -787,7 +772,6 @@ export function ModelSettings({
                             {profile.contextWindow !== undefined
                               ? `${formatTokenLimit(profile.contextWindow)} Token`
                               : `默认 ${formatTokenLimit(defaultContextWindow)} Token`}
-                            <span className="pi-model-detail-note">本地有效配置；服务商实际上限未验证</span>
                           </dd>
                         </div>
                         <div>
@@ -802,14 +786,13 @@ export function ModelSettings({
                           <dt>图片输入</dt>
                           <dd>
                             {profile.supportsImages === false ? '仅文本' : '允许发送图片'}
-                            <span className="pi-model-detail-note">仅为本地配置，不验证服务商是否支持</span>
                           </dd>
                         </div>
                       </dl>
                     )}
                     {profile.id === 'environment' && canImport && importing && (
                       <div className="pi-model-import">
-                        <p>测试当前环境模型，成功后将密钥加密保存在本机，并将它设为默认模型。</p>
+                        <p>测试通过后导入并设为默认模型？</p>
                         <div className="pi-settings-form-actions">
                           <button className="pi-button" disabled={busy} onClick={() => setImporting(false)}>
                             取消
@@ -1177,7 +1160,7 @@ export function ModelEditor({
                 onChange={(event) => setField('provider', event.target.value)}
               />
               <small className="pi-model-field-hint">
-                修改标识会切换连接并清空密钥和请求头。只改显示名称时无需修改标识。
+                修改标识将清空密钥和请求头。
               </small>
             </label>
             <div className="me-endpoint">
@@ -1276,7 +1259,7 @@ export function ModelEditor({
                 onChange={(event) => setField('headersText', event.target.value)}
               />
               <small className="pi-model-field-hint">
-                每行一条，随连接测试、获取模型和对话发送。请求头以明文保存，请勿填写密钥。
+                请求头随请求发送并明文保存，请勿填写密钥。
               </small>
             </label>
           </div>
@@ -1378,7 +1361,7 @@ export function ModelEditor({
                     setForm((previous) => ({ ...previous, ...patch }));
                   }}
                 />
-                <label className="me-field me-images" title="允许发送图片。连接测试不会验证图片能力。">
+                <label className="me-field me-images">
                   支持的附件
                   <span>
                     <input
@@ -1441,12 +1424,6 @@ export function ModelEditor({
         <div className="me-footer">
           <ModelNotice notice={notice} />
           <div className="me-save">
-            <p className="pi-settings-hint model-scope">
-              <span><Icon name="shield" size={15} />{firstConnection
-                ? '连接成功后，密钥加密保存在本机。'
-                : '文本连接测试通过后才保存，密钥由系统加密。'}</span>
-              {firstConnection ? '只测试文本连接，图片和工具调用尚未验证。' : '测试不验证图片输入和工具调用。'}
-            </p>
             <div className="pi-settings-form-actions">
               <button className="pi-button" type="button" onClick={() => { setNotice(undefined); closeModel(); }} disabled={busy}>
                 {firstConnection ? '稍后设置' : '取消'}

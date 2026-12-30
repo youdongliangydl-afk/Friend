@@ -66,7 +66,7 @@ export function CardDraftTray({ links, error, disabled }: {
                   </button>}
                 </div>
               </div>
-            ) : <small>草稿尚未发送，原数据未改。</small>}
+            ) : <small>草稿</small>}
           </div>
         );
       })}

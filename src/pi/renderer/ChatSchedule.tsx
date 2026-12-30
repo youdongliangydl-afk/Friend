@@ -189,7 +189,6 @@ function ScheduleEditor({ session, schedules, act, onClose }: Props) {
           </span>
           <div>
             <h2>会话定时任务</h2>
-            <p>在原会话中按计划发送消息</p>
           </div>
           <button
             autoFocus

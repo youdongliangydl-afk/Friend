@@ -286,7 +286,8 @@ test('suggestion search exposes independent switches, while countdown stays opt-
   const filtered = render(h(SuggestionSettings, {
     prefs: { ...prefs, nextSentence: false, nextStepCard: false }, busy: false, change: noop, onlySuggestions: true,
   }));
-  assert.match(filtered, /已停止生成建议/);
+  assert.doesNotMatch(filtered, /已停止生成建议|checked=""/);
+  assert.match(filtered, /下一句建议.*下一步建议卡片/s);
   assert.doesNotMatch(filtered, /自动代答/);
   assert.equal(filtered.match(/role="switch"/g)?.length, 2);
 });

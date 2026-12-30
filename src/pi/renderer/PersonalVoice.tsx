@@ -245,7 +245,7 @@ function Meter({call,big}:{call:CallModel;big:boolean}){
 }
 
 export function VoiceButton({call,disabled}:{call:CallModel;disabled:boolean}){
-  return !call.active&&!call.notice?<button className="pv-dial" type="button" aria-label="语音通话" title="持续交流，听写草稿不会随通话发送" disabled={disabled} onClick={call.start}><Glyph icon="wave"/><span>语音通话</span></button>:null;
+  return !call.active&&!call.notice?<button className="pv-dial" type="button" aria-label="语音通话" disabled={disabled} onClick={call.start}><Glyph icon="wave"/><span>语音通话</span></button>:null;
 }
 type Prompt = {
   model?:string;
@@ -327,12 +327,11 @@ function VoiceContent({call,floating}:{call:CallModel;floating:boolean}){
     {big&&!busy&&!muted&&<Meter call={call} big/>}
     {call.opening ? <div className="pv-lookup" role="status"><span>{call.opening.title}</span>
       <button type="button" onClick={call.opening.cancel}>取消打开</button></div> :
-      <VoiceCaption key={state.mode} speaking={speaking} transcribing={state.mode==='transcribing'}
-      text={error||state.subtitle||(speaking?'正在朗读…':muted?'麦克风已关。':'随时开口，或继续打字。')}/>}
-    {big&&!muted&&!busy&&<small className="pv-interrupt-hint">随时可以插话</small>}
+      (error || state.subtitle || speaking || muted) && <VoiceCaption key={state.mode} speaking={speaking} transcribing={state.mode==='transcribing'}
+      text={error||state.subtitle||(speaking?'正在朗读…':'麦克风已关。')}/>}
     {big && controls}
     {(manual||call.retry)&&<div className="pv-check"><b>请在屏幕上核对 · 尚未执行</b><p>{manual||call.retry}</p>
-      <small>转成草稿后，请核对对象与范围，再决定是否发送。口头同意不会提交。</small>
+      <small>发送前请核对对象与范围。</small>
       <div><button type="button" onClick={()=>{call.dismiss();void call.call('discard')}}>取消操作</button>
       <button type="button" className="pv-primary" onClick={()=>void call.draft()}>转为文字草稿</button></div></div>}
   </section>;

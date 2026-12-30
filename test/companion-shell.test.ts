@@ -103,7 +103,7 @@ test('adoption and alerts project one durable entry apiece in the original conve
     entry: entries[index], run: async () => never(), onView: never,
   }));
   assert.match(render(0), /data-message-id="companion-alert-b".*紧急提醒 · 未读.*标为已读/s);
-  assert.match(render(1), /已采用，已加入「我的事项」。.*查看事项.*展览路线.*查看保留的成果/s);
+  assert.match(render(1), /已加入我的事项.*查看事项.*adoption-document.*展览路线/s);
   assert.match(render(1), /&lt;script&gt;/);
   assert.doesNotMatch(render(1), /<script|private-work|<textarea/);
   assert.match(render(2), /进展提醒/);

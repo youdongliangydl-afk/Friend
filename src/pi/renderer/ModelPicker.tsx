@@ -595,13 +595,11 @@ function PickerPanel({
           <PickerStrength key={current.id} profile={current} choice={mainChoice} disabled={!!locked || !effectiveId}
             commit={choice => void adjust(choice, current)} />
         </>}
-        {followed && <p className="pmp-hint">新任务会跟随默认模型和思考设置。选定具体型号可单独调整。</p>}
         {current?.unlocking ? <p className="pmp-hint" role="status">正在恢复模型连接。</p>
           : current?.locked && <p className="pmp-hint">连接不可用。请测试连接、编辑配置或选择其他型号。</p>}
         {disabled && <p className="pmp-hint">当前操作结束后可以切换。</p>}
         {advisor && (
           <button type="button" disabled={busy} className="pi-advisor-entry pmp-action" aria-haspopup="dialog"
-            title="让更强的模型担任顾问，审阅主模型的工作并给出建议"
             onClick={() => change(mode === 'advisor' ? 'quick' : 'advisor')}>
             <Icon name="agent" size={16} />顾问
             <small title={reviewName}>{reviewName || '未启用'}</small><Chevron />

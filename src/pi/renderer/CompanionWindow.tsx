@@ -580,8 +580,7 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
         </div>
       </> : notice ? <VoicePrompt className="companion-overlay-notice" label="开始语音通话" cancel={() => setNotice(false)} start={() => void startCall()} startLabel="开始通话">
         <strong>与个人助理持续通话</strong>
-        <p>在本机转写。每说完一句，文字会发给当前模型，回复会朗读。操作电脑和对外发送需分别确认。挂断后前台许可失效。</p>
-        {(draft || files.length > 0) && <p>未发文字和附件保留在草稿中。</p>}
+        <p>每句话将发送给当前模型并朗读回复。挂断后前台权限失效。</p>
         {reference && <><OverlayReference key={reference.id} reference={reference} remove={() => action('remove')} />
           <label><input type="checkbox" checked={includeReference}
             onChange={event => setIncludeReference(event.currentTarget.checked)} />首句带上本次引用</label></>}

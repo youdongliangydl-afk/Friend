@@ -434,7 +434,6 @@ export function ShortcutSettings({ prefs, disabled: busy, change, searchSerial, 
         >
           <span className="shortcut-name">
             {commonLabel || action.label}
-            {(!showCommon || !commonLabel) && <small>{action.hint}</small>}
           </span>
           <span className="shortcut-edit">{editing ? '完成' : '编辑 ↵'}</span>
           {!editing && (
@@ -577,7 +576,6 @@ export function ShortcutSettings({ prefs, disabled: busy, change, searchSerial, 
         else setUnboundOnly(false);
       }}
     >
-      <p className="pref-intro">点击已有快捷键后按下新的组合键。保存前，原绑定仍然有效。</p>
       {showCommon && <div className="pref-block-rows shortcut-common">
         {wakeControl}
         {common.map(renderShortcut)}
@@ -792,7 +790,7 @@ export function ShortcutSettings({ prefs, disabled: busy, change, searchSerial, 
         <Group title="输入偏好">
           <label className="pref-row" data-pref-anchor="启用应用快捷键">
             <span>
-              启用应用快捷键<small>仅在 Friend 窗口内生效，可随时停用并保留自定义设置。</small>
+              启用应用快捷键<small>仅在 Friend 窗口生效</small>
             </span>
             <input
               type="checkbox"

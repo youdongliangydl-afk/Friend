@@ -3421,7 +3421,6 @@ function App() {
             return (
               <button type="button" className="pi-quoted-task"
                 title="只查看事项，不改变当前引用"
-                aria-description="在右侧查看事项，保留当前引用"
                 onClick={() => browseMatter(target?.key)}>
                 <Icon name="reply" size={14} />
                 {target ? matterLabel(target) : '暂时无法查看这件事'}

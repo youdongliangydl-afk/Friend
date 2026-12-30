@@ -2427,7 +2427,6 @@ export function Conversation({
                 <div>
                   <FriendMark size={54} />
                   <h1>开始新的会话</h1>
-                  <p>发送消息、引用文件，或打开项目。</p>
                   {view.session.workspace && (
                     <div
                       className="pi-current-workspace"

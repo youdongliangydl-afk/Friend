@@ -372,7 +372,6 @@ export function MatterRail(props: Props) {
             <button type="button" aria-label={search ? '关闭搜索' : '搜索事项'} aria-expanded={search}
               onClick={() => { setSearch(!search); setQuery(''); }}><Icon name="search" size={16}/></button>
           </div>
-          {props.standalone && <p className="personal-matters-lead">跟进交办、长期目标和已采用的成果。</p>}
           {search && <label className="pa-search"><Icon name="search" />
             <input autoFocus type="search" maxLength={200} value={query} onChange={event => setQuery(event.target.value)}
               onKeyDown={event => {
@@ -398,7 +397,7 @@ export function MatterRail(props: Props) {
           </section>}
           {!hasItems && !fallback.length && (query ? <p className="pa-empty">没有匹配的事项</p> :
             <div className="pa-empty"><Icon name="chat" size={24} />
-              <h3>还没有事项</h3><p>在主对话告诉我你想做什么。</p>
+              <h3>还没有事项</h3>
             </div>)}
           {props.onHistory && <button type="button" className="personal-matter-link personal-history-entry" onClick={props.onHistory}>
             <span className="companion-art"><Icon name="history" size={18}/></span>

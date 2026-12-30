@@ -143,7 +143,6 @@ export function WatchPicker({
       >
         选择最近会话
       </button>
-      <span className="watch-picker-privacy">只显示会话名称、类型和 ID，不读取消息正文</span>
       {open && (
         <section className="watch-picker-panel" aria-label="最近会话选择器">
           <div className="watch-picker-filters">
@@ -195,7 +194,6 @@ export function WatchPicker({
               </button>
             </div>
           </div>
-          <p className="watch-picker-hint">↑↓ 移动，Enter 选择，Esc 关闭</p>
           {loading && (
             <p className="watch-picker-status" role="status">
               正在加载最近会话…
@@ -238,13 +236,13 @@ export function WatchPicker({
             </ul>
           )}
           {!loading && !error && chats.length === 0 && (
-            <p className="watch-picker-status">暂无最近会话，可继续手动输入 ID。</p>
+            <p className="watch-picker-status">暂无最近会话</p>
           )}
           {!loading && !error && chats.length > 0 && filteredChats.length === 0 && (
-            <p className="watch-picker-status">没有匹配的会话，请调整名称、ID 或类型。</p>
+            <p className="watch-picker-status">没有匹配的会话</p>
           )}
           {!loading && !error && more && (
-            <p className="watch-picker-more">仅显示部分最近会话，其他会话可手动输入 ID。</p>
+            <p className="watch-picker-more">仅显示部分会话</p>
           )}
         </section>
       )}

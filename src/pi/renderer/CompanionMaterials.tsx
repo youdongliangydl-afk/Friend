@@ -138,7 +138,7 @@ function Picker({ view, run, onSelect, onManual, onSettings, model, modelLabel, 
         <label>
           <input type="checkbox" disabled={pending} checked={busyOnly} aria-label="只看忙闲时间"
             onChange={event => setBusyOnly(event.target.checked)} />
-          <span>只看忙闲时间<small>取消勾选可引用其他来源的文字摘录。系统日历始终只提供时段。</small></span>
+          <span>只看忙闲时间<small>系统日历仅提供忙闲时段。</small></span>
         </label>
       </> : expired ? <p role="alert">预览已过期，请重新选来源。</p>
         : preview.items.length === 0 ? <p role="status">{busyOnly

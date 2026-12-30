@@ -199,7 +199,7 @@
   display: grid;
   justify-items: start;
   justify-content: stretch;
-  grid-template-rows: auto auto 1fr auto;
+  grid-template-rows: auto 1fr auto;
   gap: 8px;
   padding: 18px;
   border-radius: 14px;
@@ -211,14 +211,12 @@
 .companion-data-tiles :is(svg, span),
 .companion-data-row-actions > span { color: var(--pi-brand); }
 .companion-data-tiles strong { font-size: 15px; font-weight: 570; }
-.companion-data-tiles small,
 .companion-data-scope small,
 .companion-data-row-actions > span {
   font-size: 12px;
   font-weight: 400;
   line-height: 1.6;
 }
-.companion-data-tiles small,
 .companion-data-scope small { color: var(--pi-secondary); }
 .companion-data-tiles + .companion-data-notice { margin-top: 12px; }
 .companion-data-consequences {

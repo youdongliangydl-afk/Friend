@@ -335,7 +335,7 @@ function Thread({ controller, index, item, execution, place }: FileProps & Contr
         <div className="pi-assistant-work-line">
           <Status label={execution.statusLabel} /><time>{dateOf(execution.updated)}</time>
         </div>
-        {truncated && <p className="pi-assistant-work-note">仅显示最近可以查看的部分记录</p>}
+        {truncated && <p className="pi-assistant-work-note">仅显示最近记录</p>}
         {messages.map((message) => (
           <article key={message.id}>
             <Icon name={message.role === 'user' ? 'smart' : 'workbench'} />

@@ -151,7 +151,7 @@ export function createModelAccounts(o:Options) {
   function commit(change:(s:Store)=>Store,check:()=>void=()=>{},flushUsage=false){
     const transaction=writes.then(async()=>{
       await ready;
-      if(locked||(closed&&!flushUsage)) throw Error('无法解锁本机账号，已保留原资料。');
+      if(locked||(closed&&!flushUsage)) throw Error('无法解锁账号，请检查系统密钥存储。');
       check();
       const next=change(data);
       const tmp=file+'.'+randomUUID();
@@ -168,7 +168,7 @@ export function createModelAccounts(o:Options) {
       } catch(error) {
         rmSync(tmp,{force:true});
         if(error instanceof Busy || (error as Error).message===stale) throw error;
-        throw Error('系统密钥存储或本机文件不可用，未更改原连接。');
+        throw Error('系统密钥存储或本机文件不可用，请重试。');
       }
       data=next; schedule(); o.changed();
     });
@@ -319,14 +319,14 @@ export function createModelAccounts(o:Options) {
     if(a.op==='mmx-progress')return {challenge:drafts.get(a.attempt)?.challenge};
     if(a.op==='cancel'){cancel(a.attempt);return {state:'cancelled'};}
     await ready;
-    if(locked||closed) throw Error('无法解锁本机账号，已保留原资料。');
+    if(locked||closed) throw Error('无法解锁账号，请检查系统密钥存储。');
     if(a.op==='default'){
       const {mode,profileId}=a;
       await commit(s=>{
         if(!['personal','work'].includes(mode)|| (profileId!==null&&!profiles(o.legacy()).some(p=>p.id===profileId&&!p.locked))) throw Error(stale);
         return {...s,defaults:{...s.defaults,[mode]:profileId}};
       });
-      return {message:'主模型选择已更新，现有对话不自动转交。'};
+      return {message:'主模型已更新'};
     }
     if('accountId' in a){
       const e=data.entries.find(e=>e.info.accountId===a.accountId);
@@ -359,7 +359,7 @@ export function createModelAccounts(o:Options) {
         try {await(o.revoke??revokeChatGPT)(auth.grant);}
         catch {return {message:'本机已断开。服务端撤销未确认，请到服务商的账号页面核对。'};}
       }
-      return {message:'Personal 与 Work 已断开此连接，本机资料已保留。'};
+      return {message:'已断开连接'};
     }
     if(a.op==='begin'){
       const plan=a.method==='chatgpt';
@@ -455,7 +455,7 @@ export function createModelAccounts(o:Options) {
         const m=clean(d,a.model);
         const failure=await(o.probe??testConnection)(profileConfig(d.info,m,auth),d.controller.signal,o.proxy());
         if(draft(a.attempt).auth!==auth)throw Error(stale);
-        if(!failure){d.rejected=false;d.probes.add(fingerprint(m));return {state:'verified',message:'文本连接已验证，不代表图片和工具可用。'};}
+        if(!failure){d.rejected=false;d.probes.add(fingerprint(m));return {state:'verified',message:'文本连接成功'};}
         d.probes.delete(fingerprint(m));
         const code=typeof failure==='object'?failure.httpStatus:0;
         if(code===401)await expireManaged(d,auth);
@@ -504,7 +504,7 @@ export function createModelAccounts(o:Options) {
       },check);
       cancel(a.attempt);
       if(!editing&&d.previous?.auth?.mmx)await mmxLogout(binding(d.previous));
-      return {account:info,message:'已保存连接，现有对话和授权不会自动转交。'};
+      return {account:info,message:'连接已保存'};
     }finally{d.pending=false;}
   }
   // An M Plan 200 is emitted only after a complete, validated message.

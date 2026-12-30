@@ -19,6 +19,7 @@ export function PickerStrength({ profile, choice, disabled, advisor, commit }: P
   const { levels, effective, stale, index, value, title, hue } = effortPreview(profile, choice, trial);
   const graded = usesLevels(profile);
   const adjustable = graded && levels.length > 1;
+  if(!adjustable&&!stale&&!choice&&(graded||!levels.length))return null;
   const position = adjustable ? 100 * value / (levels.length - 1) + '%' : '0%';
   function end(input: HTMLInputElement) {
     if (!dragging.current) return;
@@ -78,7 +79,7 @@ export function PickerStrength({ profile, choice, disabled, advisor, commit }: P
           {levels.map(v => <button key={v} type="button" disabled={disabled} aria-pressed={effective === v}
             onClick={() => commit(v)}>{flags[v]}</button>)}
         </div>
-      ) : <p>{graded && levels.length ? '当前配置只允许 ' + title + '。' : '此模型由服务商控制思考方式。'}</p>}
+      ) : null}
     </section>
   );
 }

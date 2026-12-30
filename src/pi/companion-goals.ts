@@ -399,7 +399,7 @@ export class CompanionGoals {
           : requiredText(cmd.progress, 4000, '请输入 1 至 4000 字的实际进展。'), at, stage);
         if (count === target) {
           goal.state = 'completed';
-          goal.next = '目标已完成，已有成果仍可查看。';
+          goal.next = '目标已完成。';
           goal.lastNote = '已达到你确认的目标次数，停止后续跟进。';
           delete saved.notice;
         } else {
@@ -418,15 +418,15 @@ export class CompanionGoals {
         }
         delete saved.replan;
         if (goal.followup === 'once') goal.state = 'paused';
-        goal.lastNote = goal.followup === 'once' ? '单次跟进已停止，已有成果保留。'
-          : goal.followup === 'progress' ? '本轮跟进已停止。下次更新实际进展后再跟进。'
-          : '本轮跟进已停止。目标及已有成果保留，下次按计划继续。';
+        goal.lastNote = goal.followup === 'once' ? '已停止单次跟进。'
+          : goal.followup === 'progress' ? '本轮已停止，更新进展后继续。'
+          : '本轮已停止，下次按计划继续。';
         break;
       }
       case 'pause':
         if (goal.state === 'paused') return goal;
         goal.state = 'paused';
-        goal.lastNote = '整个目标已暂停。恢复后会重新检查仍有价值的跟进。';
+        goal.lastNote = '整个目标已暂停。';
         break;
       case 'resume':
         if (goal.state === 'active') return goal;
@@ -441,13 +441,13 @@ export class CompanionGoals {
         goal.state = 'active';
         goal.lastNote = goal.followup === 'once' ? '已确认跟进一次。'
           : goal.followup === 'progress' ? '已恢复跟进，仅在你更新实际进展时处理。'
-          : '已恢复跟进，会合并还值得补做的回顾。';
+          : '已恢复跟进。';
         delete saved.hold;
         delete saved.notice;
         break;
       case 'cancel':
         goal.state = 'cancelled';
-        goal.next = '已有成果仍可查看。';
+        goal.next = '目标已取消。';
         goal.lastNote = '已取消整个目标，后续跟进已停止。';
         delete saved.notice;
         break;
@@ -473,7 +473,7 @@ export class CompanionGoals {
           if (!goal.calendarSchedule) saved.replan = true;
         } else {
           goal.state = 'completed';
-          goal.next = '目标已完成，已有成果仍可查看。';
+          goal.next = '目标已完成。';
           goal.lastNote = '已按你报告的实际结果结束跟进。';
           delete saved.notice;
         }
@@ -499,7 +499,7 @@ export class CompanionGoals {
         goal.deadline = nextDeadline;
         goal.cadenceDays = cadenceDays;
         goal.followup = mode;
-        goal.lastNote = '已更新你确认的目标安排。下次跟进会复核阶段计划。';
+        goal.lastNote = '已更新目标安排。';
         if (saved.hold === 'deadline' && !overdue(goal, at)) {
           delete saved.notice;
           delete saved.hold;

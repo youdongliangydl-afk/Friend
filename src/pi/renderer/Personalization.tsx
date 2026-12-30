@@ -38,11 +38,10 @@ export function Personalization({ settings, act }: { settings: Settings; act: ty
     <>
       <form className="personalization" onSubmit={save}>
         <p className="personalization-intro">
-          这些内容应用于此设备的所有 Pi 会话、助理和子任务，并提交给当前模型。请勿填写密码等敏感信息。
+          将随所有会话发送给当前模型，请勿填写敏感信息。
         </p>
         <label className="personalization-field" data-pref-anchor="自定义指令">
           <span>自定义指令</span>
-          <small>告诉 Pi 你希望它如何回应。</small>
           <textarea
             value={instructions}
             maxLength={4000}
@@ -73,7 +72,6 @@ export function Personalization({ settings, act }: { settings: Settings; act: ty
       <section className="personalization-memory-link" data-pref-anchor="记忆">
         <div data-pref-anchor="关于你">
           <h2>记忆</h2>
-          <p>在「关于你」查看来源、修改记忆和管理禁记主题。</p>
         </div>
         <button type="button" className="pi-button"
           onClick={() => window.dispatchEvent(new Event('friend:about'))}>打开关于你</button>

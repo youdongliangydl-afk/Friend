@@ -202,22 +202,10 @@
 }
 .pi-model-form .me-save {
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-end;
   align-items: center;
   gap: 10px;
 }
-.pi-model-form .me-save .model-scope {
-  margin: 0;
-  color: var(--pi-secondary);
-  font-size: 12px;
-  line-height: 1.65;
-}
-.pi-model-form .model-scope > span {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
-.pi-model-form .model-scope svg { flex: none; }
 .pi-model-form .me-save .pi-settings-form-actions { flex: none; }
 .pi-model-form .me-save .pi-button {
   min-height: 38px;

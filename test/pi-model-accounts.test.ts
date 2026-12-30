@@ -139,7 +139,7 @@ test('替换在保存成功前不失效；忙时不能提交；撤销跨重启�
   assert.equal((await f.save('swap', busy)).state, 'busy');
   unchanged();
   f.fail(true);
-  await assert.rejects(f.save('swap'), /未更改原连接/);
+  await assert.rejects(f.save('swap'), /系统密钥存储或本机文件不可用/);
   unchanged();
   f.fail(false);
   const { account: next } = await f.save('swap'), nextId = next?.profiles[0]?.id;

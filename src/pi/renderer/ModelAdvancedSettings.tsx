@@ -87,7 +87,7 @@ export function ModelServices({ settings, aliases, currentSession, access, revie
       </div>
       {!access && <p className="pi-settings-hint">请先在 Personal 启用个人助理并载入数据授权，再核对模型权限。</p>}
       {check && <div className="pref-block-rows model-service-list">
-        <p className="pi-settings-hint">选择要检查的模型。仅发送文本测试请求，不包含对话或附件。</p>
+        <p className="pi-settings-hint">测试将向所选模型发送文本。</p>
         {settings.profiles.map(profile => (
           <div key={profile.id} className="pref-row">
             <span>{displayName(profile, aliases)} · {modelProvider(profile)}<small>{connection(profile)}</small></span>
@@ -193,7 +193,7 @@ export function ModelAdvancedSettings({
           </select>
         </label>
         {pending && <div className="model-review" role="group" aria-label="更换压缩模型">
-          <p>待压缩的对话将交给 {binding(target, access)?.label ?? target?.model ?? '所选服务'} 处理，仅限已授权资料。服务不可用时回退到主模型。</p>
+          <p>待压缩的对话将交给 {binding(target, access)?.label ?? target?.model ?? '所选服务'} 处理，仅限已授权资料。服务不可用时改用主模型。</p>
           {!allowed && <p role="alert">请先核对该服务的「对话与附件」授权，再重新选择。</p>}
           <div>
             <button type="button" className="pi-button" disabled={busy} onClick={() => setPending(undefined)}>取消</button>
@@ -205,7 +205,6 @@ export function ModelAdvancedSettings({
         </div>}
         <div className="pref-row" data-pref-anchor="自动压缩阈值">
           <span>自动压缩阈值
-            <small>{threshold === 'auto' ? '由系统自动判断时机。' : '窗口占用达到指定比例时压缩，可能减少保留的近期原文。'}</small>
           </span>
           <div className="model-segments" role="group" aria-label="自动压缩阈值">
             <button type="button" aria-pressed={threshold === 'auto'} disabled={busy}
@@ -217,13 +216,13 @@ export function ModelAdvancedSettings({
         {threshold !== 'auto' && <ThresholdEditor threshold={threshold} busy={busy}
           save={percent => { setCustom(percent); save({ compactionThreshold: percent }); }} />}
         <div className="pref-row" data-pref-anchor="上下文溢出保护">
-          <span>上下文溢出保护<small>始终开启。为回复预留空间时，可能早于自定义阈值压缩。</small></span>
+          <span>上下文溢出保护<small>已启用</small></span>
           <button type="button" className="pi-button" disabled={busy || !idle || !!pending} data-pref-anchor="手动压缩"
             title={idle ? '压缩当前对话' : '请先打开空闲的对话'} onClick={() => setConfirm(confirmation)}>手动压缩</button>
         </div>
         {session && confirm === confirmation && <div className="model-review" role="group" aria-label="压缩当前对话">
           <p>压缩「{session.title}」？待压缩的对话将交给 {destination} 处理，仅限已授权资料。
-            {summary && '服务不可用时回退到主模型。'}原始记录会保留。</p>
+            {summary && '服务不可用时改用主模型。'}</p>
           <div>
             <button type="button" className="pi-button" disabled={busy} onClick={() => setConfirm(undefined)}>取消</button>
             <button type="button" className="pi-button pi-primary" disabled={busy || !idle}

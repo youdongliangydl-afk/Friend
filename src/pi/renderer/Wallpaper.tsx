@@ -132,7 +132,6 @@ export function Wallpaper({ disabled }: { disabled: boolean }) {
                 />
                 <span>{image.y}</span>
               </label>
-              <p className="wallpaper-hint">拖动预览或调节滑杆，可调整构图。</p>
             </div>
           </div>
         ) : (

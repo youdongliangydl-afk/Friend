@@ -57,7 +57,7 @@ export function AgentsSettings({
   const usable = agentModelAvailable(model) && !model.unlocking && (!draft.choice || choices.includes(draft.choice));
   const modelHint = model?.unlocking
     ? '正在恢复模型连接。'
-    : '请在模型设置中添加模型、测试连接或编辑配置。';
+    : '请在模型设置中检查连接。';
   const saveable = !!draft.name.trim() && !!draft.prompt.trim() && (!draft.profileId || usable);
   const ordered = [...agents].sort((left, right) => Number(right.pinned) - Number(left.pinned));
   const bound = roleSessions(sessions, draft.id);
@@ -131,7 +131,6 @@ export function AgentsSettings({
   return (
     <div className="pref-agents agent-overview" aria-label="Agent 模板设置">
       {!editing && <div className="pref-agents-list">
-        <p className="pref-intro">在适用项目的会话里，可以邀请这些角色协作。点击角色名编辑指令和模型。</p>
         <div className="pref-agents-heading">
           <h2 data-pref-anchor="职责与范围">职责与范围</h2>
           <button
@@ -163,7 +162,7 @@ export function AgentsSettings({
                   <span>
                     <strong>{info.name}</strong> {info.subtitle}
                     {agent.pinned && <Icon name="pin" size={13} />}
-                    <small><span>{info.description}</span><b title={agent.workspace}> · {scopeLabel(agent.workspace)}</b></small>
+                    <small><b title={agent.workspace}>{scopeLabel(agent.workspace)}</b></small>
                   </span>
                   <i aria-hidden="true">›</i>
                 </button>
@@ -174,8 +173,8 @@ export function AgentsSettings({
             );
           })}
         </div>
-        <p className="pi-settings-hint">启用角色不会扩大资料权限。{onSources &&
-          <button type="button" className="pref-block-action" onClick={onSources}>管理来源</button>}</p>
+        {onSources &&
+          <button type="button" className="pref-block-action" onClick={onSources}>管理来源</button>}
         {persisted && (
           <div className="agent-overview-actions">
             <span>
@@ -249,7 +248,7 @@ export function AgentsSettings({
               {projectMissing && <option disabled value={draft.workspace}>{scopeLabel(draft.workspace)}（未打开）</option>}
               {projects.map(path => <option key={path} title={path} value={path}>{scopeLabel(path)}</option>)}
             </select>
-            <small className="pi-settings-hint">范围和开关仅影响新邀请。保留已有会话的角色与权限。{!projects.length && '先在 Work 中打开项目即可指定范围。'}</small>
+            <small className="pi-settings-hint">仅新邀请</small>
           </label>
           <label>
             模型
@@ -328,7 +327,6 @@ export function AgentsSettings({
                       type="button"
                       className="pref-agent-session"
                       disabled={busy}
-                      title="回到这条会话，不会新建会话"
                       onClick={() => onOpenSession(session.id)}
                     >
                       <span>{session.title}</span>
@@ -338,11 +336,8 @@ export function AgentsSettings({
                 ))}
               </ul>
             ) : (
-              <p className="pi-settings-hint">这个角色还没有可继续的独立会话。</p>
+              <p className="pi-settings-hint">暂无独立会话</p>
             )}
-            <p className="pi-settings-hint">
-              「发起新对话」每次都会新建一条独立会话；继续已有会话只会回到所选会话。
-            </p>
             {bound.temporary.length > 0 && (
               <>
                 <h3>临时分工</h3>
@@ -356,11 +351,9 @@ export function AgentsSettings({
                     </li>
                   ))}
                 </ul>
-                <p className="pi-settings-hint">这些只是某一次分工的执行会话，角色不是它们的主 Agent。</p>
               </>
             )}
           </details>
-          <small className="pi-settings-hint">模板对新建会话生效。工具操作仍遵守当前会话的权限设置。</small>
           {notice && (
             <p
               className={'pi-settings-notice' + (notice.error ? ' is-error' : '')}
@@ -439,7 +432,6 @@ export function AgentsSettings({
                 className="pi-button pi-primary"
                 type="button"
                 aria-label="和他对话"
-                title="发起新对话：每次新建一条独立的角色主会话"
                 disabled={busy || !saveable || !usable || draft.disabled || projectMissing}
                 onClick={() => void openDraft()}
               >

@@ -4,11 +4,11 @@ import type { CompanionAlert } from './companion-contract';
 /** No titles, participant names, model content or links cross into Notification Center. */
 export function urgentNotice({ conflict }: CompanionAlert, now = Date.now()) {
   if (!conflict) return {
-    title: 'Friend · 紧急提醒', body: '有一件时间紧迫的事需要你确认。打开主对话查看。',
+    title: 'Friend · 紧急提醒', body: '有紧急事项待确认',
   };
   const minutes = Math.ceil((Math.max(...conflict.slots.map(s => s.start)) - now) / 60_000);
   const when = minutes > 0 && minutes <= 60 ? minutes + ' 分钟后' : '';
-  return { title: 'Friend', body: when + '有两项安排重叠。点按查看冲突时段。' };
+  return { title: 'Friend', body: when + '有两项安排重叠。' };
 }
 
 export function currentNotice(event: CompanionAlert, alerts: CompanionAlert[], now = Date.now()) {
@@ -30,7 +30,7 @@ export async function closeDecision(prefs: ClosePreferences, host: CloseHost, ex
   if (explain) {
     const result = await host.prompt({
       message: keepAlive ? '关闭后仍在后台运行' : '关闭后退出 Friend',
-      detail: '保留后台时，任务和提醒会继续运行。点菜单栏中的 Friend 图标即可回来。完全退出会停止本机任务和提醒。可在设置中更改。',
+      detail: '完全退出会停止本机任务和提醒。',
       checkboxLabel: '关闭主窗口后保留后台', checkboxChecked: keepAlive,
       buttons: ['知道了', '退出并停止任务…', '取消'], defaultId: 0, cancelId: 2, noLink: true,
     });

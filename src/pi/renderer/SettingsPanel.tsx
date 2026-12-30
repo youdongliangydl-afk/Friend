@@ -495,7 +495,7 @@ export function SettingsPanel({
       | 'handoffEnabled'
       | 'academicSearch',
     name: string,
-    hint: string,
+    hint?: string,
   ) => (
     <Field name={name} hint={hint}>
       <input
@@ -773,15 +773,13 @@ export function SettingsPanel({
       {switcher(
         'plainTextInput',
         '输入框使用纯文本模式',
-        '开启后，你的草稿和已发送消息保留 Markdown 原文，普通网页链接仍可点击。',
       )}
       {switcher(
         'handoffEnabled',
         '转至新会话继续 (/handoff)',
-        '允许通过 /handoff 将当前会话上下文转至一个新会话继续。',
       )}
-      {switcher('showContext', '显示上下文占用', '外圈显示最近一次有效主请求占会话配置窗口的比例。环心显示当前分支同一主模型和服务的缓存命中率，按已报告的输入量加权。')}
-      {switcher('showUsage', '显示会话用量', '显示轮次、步数、生成速度、累计 Token 与缓存命中率。')}
+      {switcher('showContext', '显示上下文占用')}
+      {switcher('showUsage', '显示会话用量')}
     </>
   );
   const filePreviewFields = (
@@ -789,10 +787,9 @@ export function SettingsPanel({
       {switcher(
         'separateFiles',
         '在新标签页打开文件',
-        '关闭后复用未固定的文件标签。右键点击文件标签可固定。',
       )}
-      {switcher('wrapFiles', '文件预览自动换行', '关闭后可横向滚动查看源码。')}
-      {switcher('markdownPreview', 'Markdown 默认排版阅读', '关闭后默认显示源码，仍可在预览中切换。')}
+      {switcher('wrapFiles', '文件预览自动换行')}
+      {switcher('markdownPreview', 'Markdown 默认排版阅读')}
     </>
   );
 
@@ -807,7 +804,7 @@ export function SettingsPanel({
       {showingRecent && <div className="pref-group">最近访问</div>}
       {!orderedResults.length && (
         <p className="pi-settings-hint" role="status">
-          没有找到相关设置，试试「建议」「预算」或「压缩」。
+          没有匹配的设置
         </p>
       )}
       {orderedResults.map((result, i) => (
@@ -1095,7 +1092,7 @@ export function SettingsPanel({
               settings.modelAccounts ? <AccountServices key={destination?.serial}
                 settings={settings} showAdvanced={!!destination?.anchor&&/压缩|代理|高级/.test(destination.anchor)}
                 permissions={companionAvailable ? id => navigate('外部模型', id ? 'grant-' + id : undefined) : undefined}
-                usage={switcher('showContext','显示上下文用量和缓存命中率','按当前会话和模型统计，缺少回执时保留未知状态。')}
+                usage={switcher('showContext','显示上下文用量和缓存命中率')}
                 advanced={<ModelSettings settings={settings} currentSession={currentSession} access={companion?.view}
                   reviewAccess={companionAvailable ? id => navigate('外部模型', id ? 'grant-' + id : undefined) : undefined}
                   act={act} searchAnchor={destination?.anchor} searchSerial={destination?.serial}/>}
@@ -1114,15 +1111,15 @@ export function SettingsPanel({
               <>
                 <SuggestionSettings prefs={prefs} busy={busy} change={change} />
                 <Group title="关闭窗口">
-                  {switcher('keepAlive', '关闭主窗口后继续在后台运行', '可从菜单栏重新打开 Friend 或完全退出。')}
+                  {switcher('keepAlive', '关闭主窗口后继续在后台运行')}
                 </Group>
                 <div data-pref-anchor="模式" className="pref-block">
                   <h2>模式</h2>
                   <div className="pref-modes" role="group" aria-label="显示模式">
                     {(
                       [
-                        ['development', '编程开发', '显示工具名称、用量和文件变更', 'source'],
-                        ['daily', '日常工作', '收起技术细节，优先展示交付资料', 'chat'],
+                        ['development', '编程开发', '工具、用量与文件变更', 'source'],
+                        ['daily', '日常工作', '优先显示交付资料', 'chat'],
                       ] as const
                     ).map(([value, label, help, icon]) => (
                       <button
@@ -1142,14 +1139,14 @@ export function SettingsPanel({
                   </div>
                 </div>
                 <Group title="应用">
-                  {switcher('menuBar', '显示在菜单栏', '快速打开会话、助理和设置，查看运行和待处理任务数。')}
+                  {switcher('menuBar', '显示在菜单栏')}
                   {login !== 'unsupported' && (
                     <Field
                       name="开机自启动"
                       hint={
                         login === 'approval'
                           ? '等待 macOS 确认，请检查登录项。'
-                          : '登录 Mac 时自动打开 Friend。'
+                          : undefined
                       }
                     >
                       <input
@@ -1174,7 +1171,7 @@ export function SettingsPanel({
                   {switcher(
                     'keepAwake',
                     '保持唤醒',
-                    '接通电源且有运行中的任务或启用的日程时，阻止自动睡眠。仍可熄屏，合盖或手动睡眠会暂停任务。',
+                    '接通电源且有运行中任务或已启用日程时生效。合盖或手动睡眠将暂停任务。',
                   )}
                   <Field name="启动时打开">
                     <select
@@ -1195,19 +1192,18 @@ export function SettingsPanel({
                   {switcher(
                     'restoreWorkbench',
                     '恢复工作台',
-                    '重启后保留普通会话的标签、文件树和阅读方式。网页不会自动加载。',
                   )}
                 </Group>
                 <Group title="Agent 对话">
                   {switcher(
                     'autoResumeQuota',
                     '额度重置后自动继续',
-                    '模型返回恢复时间后，到时按顺序继续一次。取消或发送新消息会停止等待。重启时有多个会话等待，会先请你确认。',
+                    '恢复后继续一次。取消或发送新消息会停止等待。',
                   )}
-                  {switcher('expandTools', '默认展开执行过程', '显示工具调用和执行记录，可逐轮收起。')}
+                  {switcher('expandTools', '默认展开执行过程')}
                   <Field
                     name="子 Agent 并发上限"
-                    hint="同一根会话的所有层级共享并发名额。降低上限会保留正在执行的任务。"
+                    hint="各层级共享名额，降低上限仅影响新任务。"
                   >
                     <select
                       aria-label="子 Agent 并发上限"
@@ -1226,7 +1222,7 @@ export function SettingsPanel({
                   </Field>
                   <Field
                     name="子 Agent 委派层数"
-                    hint="默认只允许根会话派发。选择 2 或 3 层后，子 Agent 可继续派发。"
+                    hint="2 层及以上允许子 Agent 继续派发。"
                   >
                     <select
                       aria-label="子 Agent 委派层数"
@@ -1246,9 +1242,9 @@ export function SettingsPanel({
                   {switcher(
                     'teamEnabled',
                     '共享任务板',
-                    '为各根会话独立开启任务板。仅同一委派树内可认领和更新任务，在工作台的进度中查看。',
+                    '仅同一任务下的会话共享',
                   )}
-                  <Field name="普通会话默认权限" hint="仅作用于新建的普通会话。助理仍自动处理已启用的工具。">
+                  <Field name="普通会话默认权限" hint="仅新建普通会话">
                     <select
                       aria-label="普通会话默认权限"
                       disabled={busy}
@@ -1265,7 +1261,7 @@ export function SettingsPanel({
                       <option value="allPermissions">完全授权</option>
                     </select>
                   </Field>
-                  {switcher('groupChildren', '按任务分组', '在侧栏把委派的会话收进所属事项或主会话。')}
+                  {switcher('groupChildren', '按任务分组')}
                 </Group>
                 <Group
                   title="输入框"
@@ -1319,7 +1315,6 @@ export function SettingsPanel({
                 <div className="pi-settings-section-heading">
                   <div>
                     <h2>联网</h2>
-                    <p>选择搜索服务，供会话与助理检索公开信息。</p>
                   </div>
                 </div>
                 <form className="pi-settings-form is-plain" onSubmit={saveWeb}>
@@ -1370,7 +1365,6 @@ export function SettingsPanel({
                   {switcher(
                     'academicSearch',
                     '学术检索',
-                    '允许会话调用专用学术检索工具查询 arXiv、Crossref 等公开论文索引。关闭后普通网页搜索与网页读取仍可使用。',
                   )}
                 </div>
               </section>
@@ -1390,7 +1384,6 @@ export function SettingsPanel({
               <section className="pi-settings-section" aria-label="MCP">
                 <div className="pi-settings-section-heading">
                   <div>
-                    <p className="pref-intro">通过 MCP 连接外部工具，让 Friend 按需查询资料或执行操作。</p>
                   </div>
                   {mcpServers.length > 0 && (
                     <button

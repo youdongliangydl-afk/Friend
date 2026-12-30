@@ -1,3 +1,7 @@
+export const sessionInterrupted = '会话进程意外中断。请核对最后一次操作。';
+// The previous text is persisted on disk and identifies resumable read-only reviews.
+export const interruptionMessages = [sessionInterrupted, '会话进程意外中断。请先核对最后一次操作，未确认的消息不会自动重发。'] as const;
+
 export const recoveryReviewTools: ReadonlySet<string> = new Set(['task_inspect', 'task_review']);
 
 export type ReviewInterruptionCause =

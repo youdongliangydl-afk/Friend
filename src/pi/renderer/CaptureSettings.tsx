@@ -40,7 +40,6 @@ export function CaptureSettings({onClean}: {onClean?: () => void}) {
         <div className="pref-row">
           <span>
             图片缓存{info && <em>{bytes(info.bytes)}</em>}
-            <small>历史截图、粘贴图片与长文本缓存保留 30 天，最多 2 GB。草稿中的内容和已发送的快照会保留。</small>
           </span>
           <div className="pi-capture-actions">
             <button

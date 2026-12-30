@@ -363,8 +363,7 @@ export function MemorySettings({ profile, preferences, onChat, excluded, setExcl
       <header className="memory-header">
         <div>
           <h2>关于你</h2>
-          <p>{tab === 'notes' ? '查看记忆是怎么来的，也可以随时改正。' :
-            tab === 'preferences' ? '你明确指定的规则优先于助理的观察。' : '解除限制后，已删除的记忆不会自动恢复。'}</p>
+          {tab === 'forbidden' && <p>解除限制后，已删除的记忆不会恢复。</p>}
         </div>
         {tab === 'preferences' && <button type="button" className="pi-button" disabled={busy} onClick={onChat}>
           <Icon name="chat" size={16} /> 在主对话调整
@@ -429,13 +428,13 @@ export function MemorySettings({ profile, preferences, onChat, excluded, setExcl
             </div>}
           {activeNotes.length === 0 ? <p className="memory-hint" role="status">
             {tab === 'preferences' ? '暂时没有观察到的偏好。' :
-              data.notes.length ? '没有匹配的记忆。' : '还没有记忆。你可以补充一条，或在主对话中告诉我。'}
+              data.notes.length ? '没有匹配的记忆。' : '暂无记忆'}
           </p> : activeNotes.map(note => (
             <NoteRow key={note.id} note={note} expanded={expanded === note.id} disabled={busy || editing}
               changeExpanded={() => setExpanded(current => current === note.id ? undefined : note.id)}
               editor={manage?.note.id === note.id && manage.note.version === note.version ? editor : undefined}
               onConfirm={() => void act({op:'edit', id:note.id, version:note.version, text:note.text, confirmInference:true},
-                '已确认准确，可在「记忆」查看。', finishManage)}
+                '已确认', finishManage)}
               onManage={() => {
                 setManage({ note, text: note.text });
                 setExpanded(undefined);
@@ -478,7 +477,6 @@ export function MemorySettings({ profile, preferences, onChat, excluded, setExcl
             </article>
           ))}
           {data.forbidden.length === 0 && <p className="memory-state">还没有禁记主题。</p>}
-          <p className="memory-notice">在设置的「电脑感知」和「应用与服务」中可以停止读取相关资料。</p>
         </div>
       )}
     </section>

@@ -210,7 +210,7 @@ export function VerificationReceipt({ report }: { report: PersonalDeliveryReport
     </div>}
     {nextStep && <div className="pa-review-row"><b>下一步</b><p>{nextStep}</p></div>}
     {state === 'missing' && supplement && <div className="pa-supplement">
-      <span>在主对话补充缺少的信息或附件，已有材料无需重发。</span>
+      <span>请在主对话补充资料。</span>
       <button type="button" onClick={supplement}>现在补充 <Icon name="forward" size={13}/></button>
     </div>}
     {!!(materials.length || notes.length || linked.length) && <VerificationMaterials key={report.id} count={materials.length}
@@ -273,7 +273,7 @@ function Figure({ entry, children }: {
           {children}
         </details>
       </> : <>
-        {figure && <p data-delivery-gap>只显示文件里的数字。现有资料不足以确认它的计算方式。</p>}
+        {figure && <p data-delivery-gap>缺少计算依据</p>}
         {children}
       </>}
     </div>

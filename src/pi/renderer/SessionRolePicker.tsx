@@ -36,7 +36,7 @@ export function SessionRolePicker({ session, view, settings, act }: Props) {
   const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
   if (!roleAssignable(session)) {
     return session.agent ? (
-      <span className="pi-role-label" title={'当前会话使用创建时的 ' + session.agent.name + ' 提示词'}>
+      <span className="pi-role-label">
         {session.agent.name}
       </span>
     ) : null;
@@ -67,8 +67,8 @@ export function SessionRolePicker({ session, view, settings, act }: Props) {
     <span className="pi-role-picker">
       <select
         aria-label="会话主 Agent"
-        title={reason ?? '会话角色从下一轮生效，权限和审批规则不变'}
-        aria-description={reason ?? '切换角色不改变权限和审批规则。恢复通用助理时使用默认模型。'}
+        title={reason}
+        aria-description={reason}
         value={current}
         disabled={disabled}
         onChange={(event) => void change(event.target.value)}

@@ -22,9 +22,10 @@ function call(overrides: Partial<CallModel> = {}): CallModel {
   };
 }
 
-test('focus keeps its caption and interruption hint ahead of one accessible action group', () => {
+test('focus keeps its caption ahead of one accessible action group', () => {
   const html = renderToStaticMarkup(createElement(VoiceBar, { call: call({ focus: true }) }));
-  assert.match(html, /pv-large.*核对完成。.*随时可以插话.*pv-actions.*只停播.*静音.*收起专注.*结束通话/s);
+  assert.doesNotMatch(html, /随时可以插话|pv-interrupt-hint/);
+  assert.match(html, /pv-large.*核对完成。.*pv-actions.*只停播.*静音.*收起专注.*结束通话/s);
   assert.equal(html.match(/aria-label="结束通话"/g)?.length, 1);
 });
 
@@ -41,6 +42,6 @@ test('switching to a narrow floating preview keeps manual review and never grant
     call: call({ manual:'请核对文件范围。', state:{type:'state',mode:'muted',label:'已静音',ownerId:'personal',token:'fixture'} }),
     floating: true,
   }));
-  assert.match(html, /恢复通话.*结束通话.*尚未执行.*请核对文件范围。.*口头同意不会提交。.*取消操作.*转为文字草稿/s);
+  assert.match(html, /恢复通话.*结束通话.*尚未执行.*请核对文件范围。.*发送前请核对对象与范围。.*取消操作.*转为文字草稿/s);
   assert.doesNotMatch(html, /只停播|确认发送|确认执行/);
 });

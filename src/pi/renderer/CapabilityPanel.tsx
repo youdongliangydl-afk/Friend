@@ -707,7 +707,7 @@ export function CapabilityPanel({ item, panel, run, onDraft, onPinChange }: Prop
           ) : null}
           {recordsLoading ? <p className="capability-panel-note">正在读取本机记录…</p> : null}
           {!recordsLoading && recordsLoaded && entries.length === 0 ? (
-            <p className="capability-panel-note">暂无记录。成功运行后可保存本次输入。</p>
+            <p className="capability-panel-note">暂无运行记录</p>
           ) : null}
           {entries.length > 0 ? (
             <ul className="capability-panel-record-list" aria-label="本机记录列表">

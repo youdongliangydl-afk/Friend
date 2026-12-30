@@ -15,7 +15,6 @@ export function ChoiceReminder({ question, fill, later, busy, selected }: {
         title={choice.detail || '填入草稿'} onClick={() => fill(choice.label)}>{choice.label}</button>)}
       <button type="button" className="pa-defer" onClick={later}>稍后决定</button>
     </div>
-    <small>选择只会填入草稿，可修改，确认发送后才生效。</small>
   </section>;
 }
 
@@ -50,8 +49,6 @@ export function PersonalReplyPrompt({ reply, question, unavailable, hasDraft, fi
             </button>
           ))}
         </div>}
-        <small>{question.choices.length ? '选择后填入输入框，可修改或先提问。发送后再处理。' :
-          '可直接答复、补充资料或先提问。'}</small>
       </>}
     </section>
   );

@@ -109,11 +109,11 @@ test('Work lists pending files first, keeps copies distinct and limits verificat
   assert.match(html, /3 项待核对/);
   assert.match(html, /Git 关联工作树/);
   assert.match(html, /冲突待处理[\s\S]*copy\.txt[\s\S]*继续审阅 next\.txt[\s\S]*done\.txt/);
-  assert.match(html, /需要复验/);
+  assert.match(html, /待复验/);
   assert.doesNotMatch(html, /追加到草稿|继续审阅 done/);
   assert.match(render({ testManifest: 'c'.repeat(64) }), /将复验请求追加到草稿/);
   assert.doesNotMatch(render({ testManifest: 'c'.repeat(64), incomplete: true }), /追加到草稿/);
-  assert.match(render({ test: 'passed' }), /项目测试通过[\s\S]*另存副本不会解决原文件冲突/);
+  assert.match(render({ test: 'passed' }), /冲突待处理[\s\S]*copy\.txt[\s\S]*当前版本测试通过/);
 });
 
 test('an already handled conflict stays readable and shows the recorded destination without another write', () => {

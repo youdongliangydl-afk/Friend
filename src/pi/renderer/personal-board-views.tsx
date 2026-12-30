@@ -80,7 +80,7 @@ export function BoardListView({
       )}
       {status === 'ready' && (
         <>
-          {!items.length && <p className="pi-board-empty">还没有任务委托。可在主对话交办，或先新建事项。</p>}
+          {!items.length && <p className="pi-board-empty">暂无委托</p>}
           {shown.map((group) => (
             <section className="pi-board-group" key={group} aria-label={boardGroupLabels[group]}>
               <h3>
@@ -134,13 +134,13 @@ export function BoardListView({
   );
 }
 
-const reviewStatus: Record<ReviewProgress['state'], [string, string]> = {
-  checking: ['正在核验', '只核对本轮已提交的成果。'],
-  waiting: ['等待续核', '等待核验条件恢复，已有成果保留。'],
-  blocked: ['自动续核已停止', '如需你决定，请返回任务面板查看「待我处理」。'],
-  completed: ['核验结论已记录', '交付结果以本轮汇报为准。'],
-  ended: ['已结束 · 未完成验收', '已有成果和执行记录已保留。'],
-  invalid: ['原核验已失效', '本轮不能沿用此前的核验结论。'],
+const reviewStatus: Record<ReviewProgress['state'], string> = {
+  checking: '正在核验',
+  waiting: '等待续核',
+  blocked: '自动续核已停止',
+  completed: '核验结论已记录',
+  ended: '已结束 · 未完成验收',
+  invalid: '原核验已失效',
 };
 
 const reviewReason: Record<ReviewProgressReason, string> = {
@@ -158,36 +158,36 @@ const reviewReason: Record<ReviewProgressReason, string> = {
   manual: '已按你的选择处理本轮核验。',
 };
 
-const milestones: Record<RunMilestone['kind'], [string, string]> = {
-  created: ['已创建执行记录', '等待执行会话确认启动。'],
-  dispatched: ['已派发', '执行会话已启动。'],
-  revised: ['执行要求已更新', '按本轮最新要求继续核对。'],
-  waiting: ['等待子任务结果', '等待本次委派的子任务返回。'],
-  ready: ['子任务结果已就绪', '等待执行会话确认收件。'],
-  pending: ['子任务需要确认', '子任务仍有未处理的请求。'],
-  timeout: ['本次等待已超时', '迟到的结果不会重新开启本次等待。'],
-  cancelled: ['本次等待已取消', '本次等待已关闭。'],
-  interrupted: ['本次等待中断', '请核对已有记录。'],
-  invalid: ['原等待条件已失效', '请以当前任务的有效记录为准。'],
-  received: ['执行会话已收到子任务结果', '执行会话将结合实际结果继续处理。'],
-  attention: ['等待确认', '如需你决定，任务面板会显示「待我处理」。'],
-  decision: ['等待你的决定', '请返回任务面板查看「待我处理」。'],
-  resumed: ['已继续执行', '正在处理本轮任务。'],
-  generated: ['已生成文件', '已有文件写入记录，仍需核验。'],
-  review: ['待核验', '核对本轮提交的成果。'],
-  recovering: ['正在恢复只读核验', '只续核原有交付，不重新派工。'],
-  checked: ['已完成分项核对', '等待本轮核验结论。'],
-  blocked: ['核验已暂停', '请核对本轮核验状态及已有结果。'],
-  done: ['已记录通过结论', '本分工的核验结论已保存，最终交付以汇报为准。'],
-  ended: ['执行已结束', '请核对已有记录。'],
-  failed: ['未完成验收', '已保留本轮执行记录。'],
-  stopped: ['已停止执行', '已保留停止前的记录。'],
-  withdrawn: ['发布前复核未通过', '请查看本轮汇报，先前的核验结论已失效。'],
+const milestones: Record<RunMilestone['kind'], string> = {
+  created: '已创建执行记录',
+  dispatched: '已派发',
+  revised: '执行要求已更新',
+  waiting: '等待子任务结果',
+  ready: '子任务结果已就绪',
+  pending: '子任务需要确认',
+  timeout: '本次等待已超时',
+  cancelled: '本次等待已取消',
+  interrupted: '本次等待中断',
+  invalid: '原等待条件已失效',
+  received: '执行会话已收到子任务结果',
+  attention: '等待确认',
+  decision: '等待你的决定',
+  resumed: '已继续执行',
+  generated: '已生成文件 · 待核验',
+  review: '待核验',
+  recovering: '正在恢复只读核验',
+  checked: '已完成分项核对',
+  blocked: '核验已暂停',
+  done: '已记录通过结论',
+  ended: '执行已结束',
+  failed: '未完成验收',
+  stopped: '已停止执行',
+  withdrawn: '发布前复核未通过',
 };
 
 function RunProgressDetails({ progress }: { progress: RunProgress }) {
   const last = progress.milestones.at(-1)!;
-  const [label, next] = milestones[last.kind];
+  const label = milestones[last.kind];
   return (
     <details className="pi-board-run" data-run-progress={progress.seq}>
       <summary aria-label="执行进度" aria-description={label}>执行进度 · {label}</summary>
@@ -196,7 +196,7 @@ function RunProgressDetails({ progress }: { progress: RunProgress }) {
           <li key={row.seq} data-run-seq={row.seq} data-run-kind={row.kind}>
             <time dateTime={new Date(row.at).toISOString()}>{formatDeskTime(row.at)}</time>
             <span>
-              {milestones[row.kind][0]}
+              {milestones[row.kind]}
               {row.version !== undefined && ` · 第 ${row.version} 版`}
               {row.total !== undefined && ` · ${row.finished} / ${row.total}`}
               {row.reason && row.reason in reviewReason && (
@@ -206,7 +206,6 @@ function RunProgressDetails({ progress }: { progress: RunProgress }) {
           </li>
         ))}
       </ol>
-      <p>{next}</p>
     </details>
   );
 }
@@ -214,7 +213,7 @@ function RunProgressDetails({ progress }: { progress: RunProgress }) {
 function ReviewDetails({ progress }: { progress: ReviewProgress }) {
   const { state, reason, finished, total, autoUsed, autoLimit, deadline, requests,
     transportRetries, knownTokens, missingUsage, elapsedMs } = progress;
-  const [label, next] = reviewStatus[state];
+  const label = reviewStatus[state];
   const expires = deadline === undefined ? undefined : new Date(deadline);
   return (
     <details className="pi-board-review" data-review-progress={state}>
@@ -224,9 +223,9 @@ function ReviewDetails({ progress }: { progress: ReviewProgress }) {
           {total ? `已核对 ${finished} / ${total} 项` : '核验项数待确认'}
         </span>
       </summary>
-      <p>{reason==='budget' && autoLimit!==undefined && autoUsed>=autoLimit
+      {reason && <p>{reason==='budget' && autoLimit!==undefined && autoUsed>=autoLimit
         ? '这次委托的自动续核次数已用完。'
-        : reason && reviewReason[reason]}{next}</p>
+        : reviewReason[reason]}</p>}
       <dl>
         <div>
           <dt>委托续核次数</dt>

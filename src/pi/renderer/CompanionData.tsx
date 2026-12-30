@@ -156,14 +156,14 @@ export function CompanionData({view, run, erasePage}: CompanionProps & {erasePag
         <div className="companion-data-tiles">
           <button type="button" onClick={() => open('export')}>
             <Icon name="file" size={22}/><strong>导出可阅读副本</strong>
-            <small>带走一份可阅读的记录，供个人留存。</small><span>选择范围 ›</span>
+            <span>选择范围 ›</span>
           </button>
           <button type="button" onClick={() => open('migrate')}>
             <Icon name="workbench" size={22}/><strong>备份或恢复</strong>
-            <small>迁移到新电脑，核对哪些内容需要另存。</small><span>核对范围 ›</span>
+            <span>核对范围 ›</span>
           </button>
         </div>
-        <p className="companion-data-notice">只包含已保存的助理记录与受支持的文字快照。项目原件和附件请另存。</p>
+        <p className="companion-data-notice">项目原件和附件需另存。</p>
       </section>}
       {erasePage !== false && <section>
         {erasePage === undefined && <h2>清除个人数据</h2>}
@@ -171,7 +171,7 @@ export function CompanionData({view, run, erasePage}: CompanionProps & {erasePag
           <DataRow icon="single" title="助理记忆与关注规则" hint="保留主对话、事项与项目文件">
             <button type="button" onClick={() => previewRemoval('profile')}>核对清除范围</button>
           </DataRow>
-          <DataRow icon="settings" title="定向删除" hint="选择要删除的记录">
+          <DataRow icon="settings" title="定向删除">
             <button type="button" onClick={() => open('delete', true)}>按时间</button>
             <button type="button" onClick={() => open('delete')}>按类别</button>
           </DataRow>
@@ -191,23 +191,22 @@ export function CompanionData({view, run, erasePage}: CompanionProps & {erasePag
       <h2 id="companion-data-panel-heading">{final
         ? panel === 'clear' ? '确认清空全部助理数据？' : panel === 'profile' ? '确认清除个人数据？' : '确认永久删除所选记录？'
         : headings[panel]}</h2>
-      {panel === 'profile' && !final && <p>清除后，助理将不再参考这些已保存的个人信息。</p>}
       {panel === 'clear' && <p>将永久删除此电脑上的 Friend 助理数据。</p>}
       {panel === 'migrate' && <>
         <p>在这台电脑上备份，再到新电脑选择备份并核对恢复差异。可阅读副本无法用于恢复。</p>
-        <DataRow icon="chat" title="主对话文字、记忆和事项历史" hint="只迁移已保存、受支持的文字快照，单份成果正文最多 1 MiB。">
+        <DataRow icon="chat" title="主对话文字、记忆和事项历史" hint="仅文字快照，每份正文最多 1 MiB。">
           <span>可迁移</span>
         </DataRow>
-        <DataRow icon="folder" title="Work 项目原件、PDF 和附件" hint="请自行复制到新设备，历史缺失内容无法补回。">
+        <DataRow icon="folder" title="Work 项目原件、PDF 和附件" hint="需另行复制到新设备。">
           <span>需另存</span>
         </DataRow>
-        <DataRow icon="shield" title="账号、权限和偏好" hint="重新连接服务并授权。称呼、关注和不推荐规则可先导出副本，在新电脑重新设置。">
+        <DataRow icon="shield" title="账号、权限和偏好" hint="需重新连接、授权并配置偏好。">
           <span>需重设</span>
         </DataRow>
       </>}
       {panel === 'restore' && pending && !preview && <p role="status">正在读取备份…</p>}
       {(panel === 'export' || panel === 'delete') && !preview && <>
-        {panel === 'export' && <p>导出所选内容，保留本机记录。原件、二进制附件与账号凭据不包含在内。副本可能含个人信息，请妥善保管。</p>}
+        {panel === 'export' && <p>副本可能含个人信息，不含原件、二进制附件和账号凭据。</p>}
         <div className="companion-data-scope">
           <fieldset>
             <legend>数据类别</legend>

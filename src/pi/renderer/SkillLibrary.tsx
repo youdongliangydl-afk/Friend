@@ -123,7 +123,6 @@ export function SkillLibrary({ installed, tools = [], onDraft, act, onClose, man
         <h3>使用方法</h3>
         {content ? <pre>{content.text}</pre> : busy ? <p>正在读取…</p> :
           <button type="button" className="pi-button" onClick={() => inspect(selected)}>重新读取</button>}
-        <p className="ws-note"><Icon name="shield" size={16} />选择只会填入草稿，发送后仍使用会话原有权限。</p>
         {selected.tool && manageTools && <button className="ws-link" onClick={manageTools}>管理工具、测试与版本</button>}
         {selected.skill && (removing === selected.key ?
           <div className="ws-actions"><span>移除「{item.name}」？</span>
@@ -139,7 +138,7 @@ export function SkillLibrary({ installed, tools = [], onDraft, act, onClose, man
           onChange={e => search(e.target.value)} /></label>
         <h3>已安装　{items.length}</h3>
         {items.map(entry => row(entry))}
-        {!items.length && <p>{query ? '没有匹配的技能' : '还没有安装技能。可以选择本地技能包，或在 Work 中描述常做的任务。'}</p>}
+        {!items.length && <p>{query ? '没有匹配的技能' : '暂无已安装技能'}</p>}
       </>}
       {notice && <p role="alert" className="pi-danger">{notice}</p>}
     </div>
@@ -148,7 +147,6 @@ export function SkillLibrary({ installed, tools = [], onDraft, act, onClose, man
         <button className="pi-button" disabled={busy} onClick={back}>返回列表</button>
         {item.enabled && (selected.tool || selected.skill?.editable) &&
           <button className="ws-link" disabled={busy || !content}
-            title={selected.tool ? '将代码与用例填入草稿，可审阅后再发送' : undefined}
             onClick={() => draft(content!.edit)}>修改规则</button>}
         {item.enabled ?
           <button className="pi-button pi-primary" disabled={busy || !content} onClick={() => draft(

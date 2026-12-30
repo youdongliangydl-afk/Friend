@@ -121,7 +121,7 @@ try {
   assert.equal(await page.locator('input[aria-label="单次咨询超时"]').inputValue(), '300');
   await shot('01-default');
   await select('默认顾问模型', 'advisorProfileId', profile.id);
-  await b('顾问介入方式帮助').click();
+  assert.equal(await b('顾问介入方式帮助').count(), 0);
   await select('顾问介入方式', 'advisorMode', 'timer');
   await b('增加审阅间隔秒数').click();
   await prefs('advisorSeconds', 121);

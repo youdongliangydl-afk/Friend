@@ -66,7 +66,6 @@
   font-weight:550; text-wrap:balance; max-width:min(100%,22em);
   max-height:min(4.55em,32cqh); min-height:1.5em; margin-top:0;
 }
-.pv-interrupt-hint { color:var(--pi-secondary); margin:clamp(10px,5cqh,38px) 0 0; font-size:14px; }
 .pv-focus .pv-actions {
   flex:none; justify-content:center; gap:clamp(12px,3cqi,24px);
   margin:clamp(16px,7cqh,52px) 0 0;

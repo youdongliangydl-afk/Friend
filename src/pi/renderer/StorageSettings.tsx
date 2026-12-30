@@ -211,10 +211,6 @@ export function StorageSettings({
             <Icon name="folder" size={15} /> 打开文件夹
           </button>
         </div>
-        <details className="pi-storage-note"><summary>统计范围与清理说明</summary>
-          按应用数据目录内普通文件的逻辑字节统计（同一文件的硬链接分别计数），不包含外部项目目录、符号链接及目录自身开销。
-          正在写入的文件可能变化。可重建的网页预览缓存按浏览环境单独估算，清理后以重新统计为准。
-        </details>
         {scanError && (
           <p className="pi-storage-warning" role="alert">
             {scanError}
@@ -223,8 +219,8 @@ export function StorageSettings({
         {report && (report.skippedLinks > 0 || report.skippedSpecial > 0 || report.errorCount > 0) && (
           <div className="pi-storage-warning">
             <p>
-              已跳过 {report.skippedLinks} 个链接、{report.skippedSpecial} 个特殊文件或挂载目录；
-              {report.errorCount} 项读取失败。
+              跳过 {report.skippedLinks} 个链接、{report.skippedSpecial} 个特殊文件或目录
+              {report.errorCount > 0 && <> · {report.errorCount} 项读取失败</>}
             </p>
             {report.errorCount > 0 && (
               <details>
@@ -329,9 +325,6 @@ export function StorageSettings({
               </select>
               <small>{rows.length} 个对话</small>
             </div>
-            <p className="pi-storage-conversation-hint">
-              归档空闲的独立普通会话可整理列表，文件与对话历史仍保留。
-            </p>
             {rows.length === 0 && <p className="pi-storage-empty">没有符合条件的对话</p>}
             {rows.map((s) => (
               <div key={s.id} className="pi-storage-conversation-row" data-session-id={s.id}>

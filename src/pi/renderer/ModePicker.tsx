@@ -524,7 +524,6 @@ export function ModeSettings({ modes, defaultId, onDefault, onRemove }: ModeSett
         <>
           <div className="mp-head">
             <h3>自定义能力</h3>
-            <p>选择已保存的工作流预设。</p>
           </div>
           <ul className="mp-customs">
             {customs.map((mode) => (

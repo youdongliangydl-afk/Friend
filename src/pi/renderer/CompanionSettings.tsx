@@ -27,16 +27,6 @@ export const companionSettingsSections = [
 ] as const satisfies readonly (readonly [string, string, IconName])[];
 export type CompanionSettingsSection = (typeof companionSettingsSections)[number][1];
 
-const descriptions: Record<CompanionSettingsSection, string> = {
-  主动工作: '设置个人助理每个自然月可用于主动工作的总量。',
-  主动提醒: '决定什么值得打扰你，以及在哪里提醒。',
-  应用与服务: '逐项决定 Friend 能读取哪些资料、主动关注哪些更新。',
-  电脑感知: '主动感知单独管理。开启后，Friend 可以在你允许的应用范围内了解当前事项。',
-  外部模型: '选择允许各个外部模型服务使用的数据。',
-  数据管理: '导出、备份和删除保存在本机的助理数据。',
-  快捷键与后台: '设置个人助理的唤起方式，以及关窗后如何运行。',
-};
-
 type SettingsUpdate = Extract<CompanionCommand, {op:'update'}>['patch'];
 type Notice = {text:string; error?:boolean};
 type PageProps = {
@@ -147,14 +137,14 @@ function ProactiveWork({ view, disabled, update, openScope }: PageProps & Budget
         save={monthlyLimit => void update({monthlyLimit}, monthlyLimit === undefined ? '已取消月预算上限。' : '每月总预算已保存。')} />
       <Group title="工作范围">
         {openScope && <>
-          <Row title="已授权资料" subtitle="管理可读取的来源及主动关注范围。" icon="workbench">
+          <Row title="已授权资料" icon="workbench">
             <button className="cmp-button" type="button" onClick={() => openScope('应用与服务')}>管理来源</button>
           </Row>
-          <Row title="提醒与免打扰" subtitle="静默时仍会保留待确认事项。" icon="schedule">
+          <Row title="提醒与免打扰" icon="schedule">
             <button className="cmp-button cmp-quiet" type="button" onClick={() => openScope('主动提醒')}>调整提醒</button>
           </Row>
         </>}
-        <Row title="主动工作的模型" subtitle="用于你没有发起新请求时的自主准备" icon="context">
+        <Row title="主动工作的模型" icon="context">
           <select aria-label="主动工作的模型" value={prefs.modelId} disabled={disabled}
             onChange={(event) => void update({ modelId: event.target.value })}>
             <option value="">默认模型</option>
@@ -227,7 +217,6 @@ function QuietHours({ view, disabled, update }: PageProps) {
           </form>
         )}
       </Group>
-      <p className="cmp-note">静默时不主动推送，待确认事项仍会保留。系统通知还受 macOS 专注模式影响。</p>
     </>
   );
 }
@@ -241,11 +230,11 @@ function Reminders(props: PageProps) {
   return (
     <>
       <Group title="通知">
-        <Row icon="chat" title="重要事项" subtitle="提醒发到主对话，普通成果只放在「为你准备」。">
+        <Row icon="chat" title="重要事项" subtitle="主对话">
           <Switch label="重要事项提醒" checked={prefs.important} disabled={disabled}
             change={(important) => void update({ important })} />
         </Row>
-        <Row icon="schedule" title="紧急事项" subtitle="主对话与 macOS 通知。日程冲突通知隐藏标题和参与人。">
+        <Row icon="schedule" title="紧急事项" subtitle="主对话和 macOS 通知">
           <Switch label="紧急事项提醒" checked={prefs.urgent} disabled={disabled}
             change={(urgent) => void update({ urgent })} />
         </Row>
@@ -273,11 +262,11 @@ const sourceIcons: Record<SourceKind, IconName> = {
 const sourceHints: Record<SourceKind, {label:string; placeholder:string; hint:string}> = {
   lark: {
     label: '文档与会话', placeholder: '输入飞书文档链接或 oc_ 开头的会话 ID',
-    hint: '每行填写一个文档链接或会话 ID，最多 6 项。文档和会话分别按所填范围读取。',
+    hint: '每行一个文档链接或会话 ID，最多 6 项。',
   },
   files: { label: '文件夹', placeholder: '通过系统选择器选取文件夹', hint: '只读取所选文件夹内可访问的资料。' },
   browser: { label: '网页地址', placeholder: '输入已打开的网页完整 URL', hint: '打开网页会访问该地址。核对页面后，再单独授权读取。' },
-  calendar: { label: '日历名称', placeholder: '输入 macOS「日历」中的准确名称', hint: '仅使用已有权限。填写两份日历时，第一份为工作日历，第二份为个人日历。只核对忙闲时段，不读取备注或与会人。' },
+  calendar: { label: '日历名称', placeholder: '输入 macOS「日历」中的准确名称', hint: '只读忙闲时段。先填工作日历，再填个人日历。' },
   mail: { label: '邮件账户与邮箱', placeholder: '账户名称 / 邮箱名称', hint: '需要本机已有的 Apple Mail 访问权限。' },
   work: { label: '项目文件夹', placeholder: '通过系统选择器选取项目文件夹', hint: '默认只读普通会话的标题、状态和构建错误。更改文件权限后需重新开启主动关注。' },
 };
@@ -406,7 +395,6 @@ function SourceScope(props: SourceProps) {
   const failed = (index: number) => state === '连接异常' || checks?.failed.includes(index);
   const issue = state === '部分可用' || state === '连接异常';
   // Background checks can cover only the watched subset of the authorized scope.
-  const allReadable = state === '已连接' && objects.length > 0 && objects.every((_, index) => checks?.checked.includes(index));
   const setWatch = async (value: string, watch: boolean) => {
     const command: CompanionCommand = kind === 'lark' || kind === 'calendar'
       ? { op: 'watchObjects', kind, scope: grant.scope,
@@ -418,7 +406,7 @@ function SourceScope(props: SourceProps) {
   return (
     <>
       <Group title="读取范围">
-        <Row icon={sourceIcons[kind]} title={label} subtitle={grant.enabled ? objects.length + ' 项已授权' : '选择允许读取的对象后才能连接。'}>
+        <Row icon={sourceIcons[kind]} title={label} subtitle={grant.enabled ? objects.length + ' 项已授权' : '未授权'}>
           {!editing && <button type="button" className="cmp-button" disabled={disabled}
             onClick={openEditor}>{grant.enabled ? '修改范围' : '连接'}</button>}
         </Row>
@@ -463,17 +451,14 @@ function SourceScope(props: SourceProps) {
               </Row>
               {pending === value && !active && !unavailable && <AccessReview title="允许主动关注？" confirm="允许"
                 disabled={disabled} cancel={() => setPending(undefined)} submit={() => void setWatch(value, true)}>
-                助理可在后台主动查看「{value}」的变化。其他对象的关注设置保持不变。
+                允许后台查看「{value}」的变化。
               </AccessReview>}
             </div>;
           })}
         </Group>
-        {grant.enabled && <p className="cmp-note">
-          {allReadable ? '关闭主动关注，仍可按需读取。' : '关闭主动关注不会撤销读取授权。'}
-          {!view.prefs.proactive && '主动工作已关闭，当前不会自动检查。'}
-        </p>}
+        {grant.enabled&&!view.prefs.proactive&&<p className="cmp-note">主动工作已关闭</p>}
         <Group title="修改与外发">
-          <Row icon="shield" title="修改资料或发送消息" subtitle="每次核对具体内容和对象，不能自动代答。">
+          <Row icon="shield" title="修改资料或发送消息">
             <Badge>由你确认</Badge>
           </Row>
         </Group>
@@ -507,9 +492,9 @@ const sameBundle = (left: string, right?: string) => left.toLowerCase() === righ
 
 const levelHelp = {
   deny: '不获取这款应用的信息。',
-  app: '只能看到应用名称，不能看到窗口标题或正文。',
-  window: '能看到应用名称和窗口标题，不能读取正文。',
-  content: '可读取当前窗口的文字，优先读取选区。画面预览需单独允许。',
+  app: '仅应用名称',
+  window: '应用名称和窗口标题',
+  content: '当前窗口文字，优先选区',
 };
 
 function AppRule({ app, view, disabled, update }: PageProps & {app:SenseRule}) {
@@ -534,7 +519,7 @@ function AppRule({ app, view, disabled, update }: PageProps & {app:SenseRule}) {
       </Row>
       <p className="cmp-access-hint">{levelHelp[app.level]}{limited && '当前系统权限不足，无法使用该级别。'}</p>
       <Row title="允许手动预览画面" subtitle={!canPreview ? '需先允许查看窗口。' :
-        !senseStatus?.vision ? '请检查系统已有的屏幕读取权限。' : '只在你选择窗口并点击预览时读取。'}>
+        !senseStatus?.vision ? '请检查系统已有的屏幕读取权限。' : undefined}>
         <Switch label={app.name + '的屏幕画面'} checked={app.vision}
           disabled={disabled || !!review || (!app.vision && (!canPreview || !senseStatus?.vision))}
           change={vision => vision ? setReview({...app, vision}) : void save({...app, vision})} />
@@ -543,7 +528,7 @@ function AppRule({ app, view, disabled, update }: PageProps & {app:SenseRule}) {
         confirm="允许" disabled={disabled || (review.vision && !app.vision && !senseStatus?.vision)}
         cancel={() => setReview(undefined)} submit={() => void save(review)}>
         {app.name} · {app.bundle}<br />
-        {review.vision && !app.vision ? '仅在你主动预览已选窗口时读取画面，后台不会自动截图。' : levelHelp[review.level]}
+        {review.vision && !app.vision ? '仅允许手动预览选定窗口。' : levelHelp[review.level]}
       </AccessReview>}
     </>
   );
@@ -653,14 +638,14 @@ function Sensing(props: PageProps & {recordRequested?:boolean}) {
   const state = paused ? '感知已暂停' : senseStatus?.locked ? '锁屏时已暂停感知' :
     senseStatus?.app === false ? '系统感知不可用' : '感知已开启';
   const summary = paused ? (until === undefined ? '需手动恢复' : clock.format(until) + ' 自动恢复')
-    : !permitted.length ? '还没有可感知的应用。' : '暂停期间不会获取新信息。';
+    : !permitted.length ? '还没有可感知的应用。' : '感知已暂停。';
   const historyFirst = paused || props.recordRequested;
   const unavailable = senseStatus && ([['app','应用名称'],['window','窗口标题'],['content','窗口内容'],['vision','屏幕画面']] as const)
     .filter(([key]) => !senseStatus[key]).map(([,name]) => name);
   return (
     <>
       <Group>
-        <Row icon="eye" title="主动感知" subtitle={prefs.sensing ? '仅限下方应用和允许的范围。' : '默认关闭，开启后可分别设置每款应用。'} accent>
+        <Row icon="eye" title="主动感知" subtitle={prefs.sensing ? '仅限已授权应用' : undefined} accent>
           <Switch label="主动感知（L3）" checked={prefs.sensing} disabled={disabled} change={next => {
             if (next) setConfirm(true);
             else void update({ sensing: false, suspended: false, suspendedUntil: undefined });
@@ -687,7 +672,6 @@ function Sensing(props: PageProps & {recordRequested?:boolean}) {
             {app.vision && ' · 可手动预览画面'}</span>)}
         </AccessReview>}
       </Group>
-      {!prefs.sensing && <p className="cmp-note">主动感知只在你另行允许并手动预览窗口时读取画面，不改变任务中的屏幕感知。</p>}
       {(prefs.sensing || props.recordRequested) && historyFirst && <RecentActivity {...props} />}
       {prefs.sensing && <>
         <SensingApplications {...props} />
@@ -700,12 +684,11 @@ function Sensing(props: PageProps & {recordRequested?:boolean}) {
           </Row>
           <div className="cmp-card-form">
             <p className="cmp-note">{paused || senseStatus?.locked ? '暂停或锁屏时无法预览。' :
-              !windows ? '允许查看窗口后可选择预览。' : '预览 1 分钟后关闭。仅在你选择另存时保存，不发送给模型。'}</p>
+              !windows ? '允许查看窗口后可选择预览。' : '仅本机预览 1 分钟'}</p>
             {!paused && !senseStatus?.locked && windows &&
               <CompanionSensePreview key={[view.owner,view.revision,view.senseEpoch].join('/')} disabled={disabled} send={send} />}
           </div>
         </Group>
-        <p className="cmp-note">键盘输入和剪贴板仅在你主动选择或粘贴时提供。最近活动只显示访问范围和时间。</p>
       </>}
     </>
   );
@@ -737,7 +720,7 @@ function ModelScope({ profile, disabled, saved, send, close }: {
   return (
     <>
       <Group title="管理模型授权">
-        <Row title={profile.label} subtitle="仅修改这项服务的授权，仍受原资料读取范围限制。">
+        <Row title={profile.label}>
           <Badge tone={saved.length ? 'green' : 'muted'}>已授权 {saved.length} 类数据</Badge>
         </Row>
         <div role="group" aria-label={profile.label + '的数据用途'} className="cmp-service-fields">
@@ -788,7 +771,7 @@ function ModelData({ view, disabled, send, requested, openScope }: PageProps & A
         <p className="cmp-feedback" role="alert">当前配置的模型不可用或已变更。请选择可用的模型服务。</p>
       )}
       <Group title="当前数据范围" anchor="当前数据范围">
-        {!profiles.length ? <p className="cmp-empty">请先在「模型设置」中配置服务，再确认允许使用的数据。</p> :
+        {!profiles.length ? <p className="cmp-empty">请先连接模型。</p> :
           <div className="cmp-matrix-scroll" role="region" aria-label="按服务核对数据授权" tabIndex={0}>
             <table className="cmp-access-matrix" aria-label="各服务的五类数据授权">
               <thead><tr>
@@ -816,10 +799,8 @@ function ModelData({ view, disabled, send, requested, openScope }: PageProps & A
             </table>
           </div>}
       </Group>
-      <p className="cmp-note">选择服务名称或表格内的授权状态进行修改。{profiles.length > 2 &&
-        '共 ' + profiles.length + ' 项服务，窗口较窄时可左右滚动。'}服务地址或模型变更后需重新核对。</p>
       {openScope && <Group title="来源权限">
-        <Row title="资料来源" subtitle="查看实际可读对象与连接异常。">
+        <Row title="资料来源">
           <button className="cmp-button" type="button" disabled={disabled}
             onClick={() => openScope('应用与服务')}>查看范围</button>
         </Row>
@@ -848,7 +829,7 @@ function Desktop({ view, disabled, send, update }: PageProps) {
       <Group title="快捷唤起">
         <WakeShortcut value={prefs.shortcut} status={shortcutError(view)} disabled={disabled}
           save={shortcut => update({ shortcut }, '全局快捷键已保存。')} />
-        <Row title="唤起时关联上下文" subtitle="默认附上当前获准的内容，可在悬浮窗移除或手动选择" icon="workbench">
+        <Row title="唤起时关联上下文" icon="workbench">
           <Switch label="唤起时关联上下文" checked={prefs.autoContext} disabled={disabled}
             change={(autoContext) => void update({ autoContext })} />
         </Row>
@@ -858,15 +839,14 @@ function Desktop({ view, disabled, send, update }: PageProps) {
         </div>
       </Group>
       <Group title="后台运行">
-        <Row title="菜单栏" subtitle="后台运行方式可在「对话与输入」中更改，完全退出时停止" icon="workbench">
+        <Row title="菜单栏" icon="workbench">
           {view.trayActive !== undefined &&
             <Badge tone={view.trayActive ? 'green' : 'muted'} dot>{view.trayActive ? '运行中' : '未显示'}</Badge>}
         </Row>
-        <Row title="登录时自动启动" subtitle="登录 macOS 时启动 Friend" icon="settings">
+        <Row title="登录时自动启动" icon="settings">
           <Switch label="登录时自动启动" checked={prefs.login} disabled={disabled} change={(login) => void update({ login })} />
         </Row>
       </Group>
-      <p className="cmp-note">即时关联仅在唤起时使用，电脑感知另行设置。</p>
     </>
   );
 }
@@ -888,17 +868,15 @@ function SettingsContent({ view, run, onChat, section, modelRequest, searchAncho
   return (
     <div className="companion-settings" aria-label={title} aria-busy={busy || undefined}
       onInput={section === '主动工作' ? clearNotice : undefined}>
-      <header className="cmp-heading">
-        <div>{!embedded && <h1>{title}</h1>}<p>{section === '数据管理' && searchAnchor
-          ? searchAnchor === '清除个人数据' ? '先查看影响范围，再决定是否清除。' : '先选择你的目的，再核对可带走的内容。'
-          : descriptions[section]}</p></div>
+      {(!embedded||section==='主动工作')&&<header className="cmp-heading">
+        {!embedded&&<h1>{title}</h1>}
         {section === '主动工作' && (
           <Badge tone={proactive ? 'green' : 'muted'} dot>{proactive ? '已启用' : '未启用'}</Badge>
         )}
-      </header>
+      </header>}
       <Feedback notice={notice} />
       {section === '主动工作' && <Group>
-        <Row title="允许主动工作" subtitle="在你授权的范围内留意变化，提前准备成果。" icon="smart" accent>
+        <Row title="允许主动工作" icon="smart" accent>
           <Switch label="允许主动工作" checked={proactive} disabled={busy} change={enabled => {
             if (enabled) setConfirmProactive(true);
             else void update({proactive: false});
@@ -964,7 +942,6 @@ export function CompanionWelcome({ view, run, onClose }: CompanionProps & {onClo
         <h1 id={title}>你好，怎么称呼你？</h1>
         <input aria-label="你的称呼（可选）" placeholder="你的称呼（可选）" autoComplete="nickname" maxLength={160}
           value={name} disabled={busy} onChange={event => setName(event.target.value)} />
-        <p className="cmp-note">以后可以直接告诉我，也可以在「关于你」修改。</p>
         <Feedback notice={notice} />
         <footer className="cmp-welcome-actions">
           <button className="cmp-button cmp-quiet" type="button" disabled={busy}
@@ -984,10 +961,10 @@ export function FirstDeliveryOffer({ view, run, onBudget }: Pick<CompanionProps,
     <aside className="companion-welcome cmp-first-offer" aria-label="主动工作" aria-busy={busy || undefined}>
       <h2>{expanded ? '让 Friend 主动准备' : '需要我以后主动留意相关变化吗？'}</h2>
       {expanded ? <>
-        <p>有日程或资料变化时，Friend 可以提前整理提纲，放在「为你准备」。只使用另行授权的资料，不会新增权限或替你发送消息。</p>
-        <p>会使用已配置的模型，可能产生费用。可随时暂停，按自然月管理预算。明确交办的工作单独处理。</p>
+        <p>允许助理主动读取已授权资料并准备成果？</p>
+        <p>将调用当前模型，可能产生费用。</p>
         <button className="cmp-button" type="button" disabled={busy} onClick={onBudget}>预算设置</button>
-      </> : <p>只使用你另行允许的资料，可以随时暂停。</p>}
+      </> : <p>仅限已授权资料。</p>}
       <Feedback notice={notice} />
       <div className="cmp-welcome-actions">
         <button className="cmp-button cmp-quiet" type="button" disabled={busy}

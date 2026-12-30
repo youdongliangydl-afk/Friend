@@ -6,7 +6,7 @@ import type { CompanionAlert } from '../src/pi/companion-contract';
 test('conflict notice discloses only proximity and opens only a live matching conflict', () => {
   const event: CompanionAlert = { id: 'a', title: '项目名称', text: '参与者与其他敏感信息', at: 0, priority: 'urgent',
     conflict: { version: 1, slots: [{start: 0, end: 2e6}, {start: 9e5, end: 2e6}], until: 2e6, grants: [] } };
-  assert.deepEqual(urgentNotice(event, 0), {title: 'Friend', body: '15 分钟后有两项安排重叠。点按查看冲突时段。'});
+  assert.deepEqual(urgentNotice(event, 0), {title: 'Friend', body: '15 分钟后有两项安排重叠。'});
   assert.equal(currentNotice(event, [event], 1e6), true);
   assert.equal(currentNotice(event, [], 1e6), false);
   assert.equal(currentNotice(event, [event], 2e6), false);

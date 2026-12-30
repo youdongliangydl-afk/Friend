@@ -214,7 +214,7 @@ export function ProjectFollowupSettings({ ownerId, onOpenSource }: {
                   </li>
                 ))}
               </ul>
-              {!projects.size && <p className="pi-aux-empty">打开一个本机项目后可在这里启用跟进。</p>}
+              {!projects.size && <p className="pi-aux-empty">请先打开项目</p>}
             </>
           )}
           {!visible && !notice && <p className="pi-aux-empty">正在读取项目授权…</p>}

@@ -96,6 +96,6 @@ export function PlanScope({ document }: { document?: PlanDocument }) {
     <div><dt>修改范围</dt><dd>{scope || '未单列范围，请核对完整步骤。'}</dd></div>
     <div><dt>如何验收</dt><dd>{verification || '未列明验收方法，可先要求补充。'}</dd></div>
     <div><dt>发布与外发</dt><dd>{publication || '未单列发布安排，请核对范围。'}</dd></div>
-    <div><dt>授权范围</dt><dd>确认计划不会授予发布或外发权限。文件与命令仍按当前权限处理。</dd></div>
+    <div><dt>授权范围</dt><dd>发布和外发需另行授权。</dd></div>
   </dl>;
 }

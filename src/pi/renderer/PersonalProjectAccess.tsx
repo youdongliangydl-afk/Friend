@@ -93,7 +93,7 @@ export function PersonalProjectAccess({ owner, snapshot, refresh, close }: {
         </>
       ) : (
         <>
-          <p className="pi-matter-note">新事项默认放在「个人助理」项目。需要在其他项目工作时，在主对话点明已授权的项目名称。</p>
+          <p className="pi-matter-note">默认项目为「个人助理」</p>
           <PersonalAccessSettings key={owner} ownerId={owner} />
           {!folders.size && !note && <p>{grants ? '没有可管理的项目。' : '正在读取项目授权…'}</p>}
           {[...folders].map(path => (

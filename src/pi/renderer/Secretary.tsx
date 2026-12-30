@@ -424,7 +424,7 @@ function MessageCard({
       )}
       {item.delivery === 'uncertain' && (
         <p className="secretary-send-warning" role="alert">
-          发送结果不确定，请先在飞书核实；为避免重复，不会再次发送。
+          发送结果未知，请在飞书核实。
         </p>
       )}
       {item.delivery === 'sending' && (
@@ -620,7 +620,7 @@ function MessageCard({
                 }
                 title={
                   item.delivery === 'sent'
-                    ? '已发送，不会重复发送'
+                    ? '已发送'
                     : item.delivery === 'uncertain'
                       ? '请先核实发送结果'
                       : undefined
@@ -1019,7 +1019,6 @@ export function Secretary({
                     </option>
                   ))}
                 </select>
-                {previous && <small>模型根据内容判断是否属于同一事项。与原事项无关时会单独记录。</small>}
               </label>
             )}
             <label className="secretary-form-goal">

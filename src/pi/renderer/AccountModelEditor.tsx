@@ -158,7 +158,6 @@ export function AccountModelEditor({
               placeholder="输入服务商提供的模型 ID"
               onChange={(event) => change('model', event.currentTarget.value)}
             />
-            {!editableId && <small>模型 ID 只读。</small>}
           </label>
           <label className="ae-field">
             <span>显示名</span>
@@ -188,8 +187,6 @@ export function AccountModelEditor({
             onChange={(n) => change('maxOutputTokens', n)}
           />
         </div>
-        <p className="ae-hint">单位为 token。留空时，会话默认使用 32768 的上下文窗口和 4096 的最大输出。</p>
-        {subscription && <p className="ae-note">套餐模型的最大输出仅作本地预算，不改变套餐路由或服务商限额。</p>}
       </fieldset>
 
       <fieldset className="ae-section">
@@ -277,7 +274,6 @@ export function AccountModelEditor({
                   <option key={level} value={level}>{effortLabels.get(level) ?? level}</option>
                 ))}
               </select>
-              <small>“服务商默认”不指定等级；“不推理（none）”明确请求不使用推理。</small>
             </label>
           </div>
         )}
@@ -302,7 +298,6 @@ export function AccountModelEditor({
             </button>
           ))}
         </div>
-        <p className="ae-hint">未指定时请先核对模型能力。图片资料仍须单独授权。</p>
       </fieldset>
 
       <fieldset className="ae-section">

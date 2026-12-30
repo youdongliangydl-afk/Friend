@@ -46,7 +46,7 @@ export function ReasoningLevels({ value, disabled, invalid, onChange }: Props) {
   const mode = value.thinkingMode;
   const binary = mode !== 'default' && mode !== 'reasoning-effort';
   const [switches, setSwitches] = useState(binary);
-  const { options, selected, unknown, flags, flagType, canDisable, unsupported, allowCustom } = reasoningOptions(value);
+  const { options, selected, flags, flagType, canDisable, unsupported, allowCustom } = reasoningOptions(value);
   const active = open && !disabled && !unsupported;
   const showFlags = flags && ((open ? switches : binary) || !options.length);
   const effort = value.reasoningEffort;
@@ -160,7 +160,7 @@ export function ReasoningLevels({ value, disabled, invalid, onChange }: Props) {
           const enabled = type === 'qwen' ? 'enable-thinking' : 'thinking-enabled';
           const off = type === 'qwen' ? 'disable-thinking' : 'thinking-disabled';
           return <div className="rl-switch" key={type}>
-            {!flagType && <span>{type === 'qwen' ? '通义千问兼容' : 'DeepSeek 兼容'}</span>}
+            {!flagType && <span>{type === 'qwen' ? '通义千问' : 'DeepSeek'}</span>}
             {([enabled, ...(canDisable ? [off] as const : [])] as const).map(choice =>
               <button type="button" key={choice} aria-pressed={mode === choice} onClick={() => {
                 onChange(switchReasoning(choice));
@@ -168,7 +168,6 @@ export function ReasoningLevels({ value, disabled, invalid, onChange }: Props) {
               }}>{choice === enabled ? '开启推理' : '关闭推理'}</button>)}
           </div>;
         }) : !unsupported && <>
-          <p>{unknown ? '请按服务商支持的等级勾选。' : '勾选可在对话中切换的等级。'}仅测试默认等级。</p>
           <div role="group" aria-label="可用推理档位">
             {options.map(level => {
               const current = level === effort;

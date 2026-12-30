@@ -379,7 +379,7 @@ export function NewMatter({
           )}
         </fieldset>
         {canDispatch && (
-          <p className="pi-matter-note">「新建事项」仅建档。「交给助理」会创建事项并开始处理目标。</p>
+          <p className="pi-matter-note">交给助理后立即开始处理。</p>
         )}
         {error && <p role="alert">{error}</p>}
         <footer>

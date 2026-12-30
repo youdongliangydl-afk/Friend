@@ -593,7 +593,7 @@ export class CompanionService {
         if(!this.visible(owner).some(item=>item.id===c.id))throw changed();
         const result=this.preparations.adopt(owner,c.id,c.version,item=>{
           this.events.add(owner,{id:'adopt:'+item.id,category:'adoption',at:item.adoptedAt!,
-            target:item.id,title:'已加入我的事项',text:'主对话已接手，可以继续完善。',priority:'normal'});
+            target:item.id,title:'已加入我的事项',text:'已采用',priority:'normal'});
         });
         if(!result)throw Error('推荐已过期或已更新，请重新查看。');
         break;

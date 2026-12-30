@@ -86,7 +86,6 @@ function ManualConnection({ onDone, onSaving }: {
           <div className="pi-connect-brand">
             <FriendMark size={30} /> Friend
           </div>
-          <p>普通会话和个人助理共用这个默认模型。稍后设置也能查看历史与交付。</p>
         </header>
         {saved ? (
           <div className="pi-connect-saved" aria-busy={busy}>

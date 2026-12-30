@@ -61,7 +61,7 @@ test('Q107 a single short decision row replaces the checkbox and extra confirmat
   const html = render({input,voice:false});
   assert.equal(Array.from(input).length,800);
   assert.ok(html.includes(input));
-  assert.match(html,/本会话.*同一窗口同类操作.*滚动不会授权.*取消.*仅允许本次.*允许后续操作/s);
+  assert.match(html,/本会话.*同一窗口同类操作.*后续需你明确提出.*取消.*仅允许本次.*允许后续操作/s);
   assert.doesNotMatch(html,/checkbox|确认允许|允许后续类似操作|需本人点按|internal-ticket/);
   assert.equal((html.match(/pa-freefall-allow/g)??[]).length,1);
   const once = render({similarAction:undefined});

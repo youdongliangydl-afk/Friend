@@ -43,7 +43,6 @@ export function ReplyFeedback({
       {done ? <p role="status">{note.trim() ? '已保存到本机' : '已移除反馈'}</p> : <>
         <textarea rows={4} maxLength={2000} aria-label="反馈内容" placeholder="说说哪些地方需要改进"
           value={note} disabled={busy} onChange={event => setNote(event.currentTarget.value)} />
-        <small>仅在本机记录你填写的反馈。不会发送给模型或其他人。</small>
         {error && <p role="alert">{error}</p>}
       </>}
       <footer>

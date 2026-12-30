@@ -65,16 +65,16 @@ export function WorkVoicePicker({busy, disabled, open, toggle, choose, dictate, 
           }}>
           <div className="pi-picker-title">语音</div>
           {dictate && <>{dictate}<hr/></>}
-          <button type="button" disabled={dictating} aria-label="持续通话" aria-description="随时提问，切换会话会挂断"
+          <button type="button" disabled={dictating} aria-label="持续通话" aria-description="切换会话将挂断"
             onClick={()=>choose('conversation')}>
             <VoiceWave/>
-            <span><strong>持续通话</strong><small>随时提问，切换会话会挂断</small></span>
+            <span><strong>持续通话</strong><small>切换会话将挂断</small></span>
           </button>
           {busy && <><hr/>
-          <button type="button" disabled={dictating} aria-label="口述一次调整" aria-description="只录一句，确认后才会发送"
+          <button type="button" disabled={dictating} aria-label="口述一次调整" aria-description="确认后发送"
             onClick={()=>choose('steer')}>
             <VoiceMic/>
-            <span><strong>口述一次调整</strong><small>只录一句，确认后才会发送</small></span>
+            <span><strong>口述一次调整</strong><small>确认后发送</small></span>
           </button></>}
         </div>
       )}

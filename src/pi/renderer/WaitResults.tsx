@@ -29,30 +29,6 @@ const targets: Record<Target['state'], string> = {
   invalid: '不可用',
 };
 
-function nextStep(wait: WaitStatus) {
-  if (wait.state === 'received' && wait.summaryIncomplete)
-    return '已保留子任务结果。你可以查看原结果，不会自动重试。';
-  if (wait.policy === 'spawn') return '保留原派工记录，不会重新派发。';
-  switch (wait.state) {
-    case 'waiting':
-      return wait.authorized ? '本轮已允许重开后只读汇总，不会重跑子任务。' : '本轮未允许重开后自动汇总。';
-    case 'pending':
-      return '请在原会话核对待处理项。';
-    case 'timeout':
-    case 'cancelled':
-    case 'invalid':
-    case 'interrupted':
-      return '等待已结束，迟到的结果不会重启本轮。';
-    case 'held':
-      return '请核对原结果，不会自动重试。';
-    case 'summarizing':
-      return '只使用本轮已有结果，不重跑子任务。';
-    case 'ready':
-    case 'received':
-      return '查看原结果不会发送消息。';
-  }
-}
-
 function label(target: Target) {
   return target.title.trim() && target.title !== target.child && target.title !== target.request
     ? target.title
@@ -131,6 +107,11 @@ function WaitRow({ id, wait }: { id: string; wait: WaitStatus }) {
       </button>
     );
   }
+  const action = wait.policy === 'spawn' ? undefined
+    : wait.state === 'waiting' && wait.authorized ? '已允许重开后只读汇总'
+    : wait.state === 'pending' ? '请在原会话确认。'
+    : wait.state === 'held' ? '请核对原结果。' : undefined;
+  const deadline = due && Number.isFinite(due.getTime()) ? due : undefined;
   const incomplete = wait.state === 'received' && wait.summaryIncomplete;
   const title = incomplete
     ? '已收件，汇总未完成'
@@ -161,12 +142,14 @@ function WaitRow({ id, wait }: { id: string; wait: WaitStatus }) {
         </summary>
         {expanded && (
           <div className="pi-wait-body">
-            <p>
-              {nextStep(wait)}
-              {due && Number.isFinite(due.getTime()) && (
-                <time dateTime={due.toISOString()}>截止 {due.toLocaleString('zh-CN', { hour12: false })}</time>
-              )}
-            </p>
+            {(action || deadline) && (
+              <p>
+                {action}
+                {deadline && (
+                  <time dateTime={deadline.toISOString()}>截止 {deadline.toLocaleString('zh-CN', { hour12: false })}</time>
+                )}
+              </p>
+            )}
             {wait.targets.map((target) => (
               <div key={JSON.stringify([target.child, target.request])} data-wait-target={target.state}>
                 <div className="pi-wait-line">

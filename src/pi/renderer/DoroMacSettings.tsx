@@ -251,7 +251,7 @@ function DesktopPermissions({ state, info, pending, save, onOpenModel, onOpenSys
           <Switch label="允许操作敏感场景" description={sensitiveText} checked={sensitive} disabled={sensitiveBusy}
             onChange={() => save({ allowSensitive: !sensitive })} />
         </header>
-        <p id={sensitiveText}>遇到敏感场景时，在原任务许可内继续操作。不会自动开启读屏、收音或新增模型权限。</p>
+        <p id={sensitiveText}>允许在当前任务的授权范围内继续操作敏感场景。</p>
         <div className="mac-task-status">
           <span role="status" data-active={sensitive && !state.paused}>
             {sensitive ? state.paused ? '已开启 · 暂停中' : '已开启 · 仅限有效任务' : '遇到敏感场景暂停'}
@@ -265,7 +265,7 @@ function DesktopPermissions({ state, info, pending, save, onOpenModel, onOpenSys
         <div><strong>系统权限</strong><span>{info.system}</span>
           {onOpenSystem && <button type="button" onClick={onOpenSystem}>查看系统权限</button>}
         </div>
-        <p>看屏不授予控制权，系统保护仍生效。外发前由你确认收件人和全文。撤销后停止后续读取或敏感操作，已提交的内容不会撤回。</p>
+        <p>屏幕查看和控制独立授权。外发前需确认对象和内容。</p>
       </div>
     </div>
   );
@@ -327,7 +327,6 @@ export function MacComputerHeading({ state, overview, busy, pending, toggle, ope
             pending === 'halt' ? '正在暂停…' : '暂停电脑操作'}
         </button>
       ))}
-      {state?.paused && <p className="ff-resume-note">解除暂停沿用现有设置，不会新增权限，也不会重放旧指令。</p>}
     </header>
   );
 }
@@ -558,7 +557,6 @@ export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSe
                 <div>
                   <strong>语音模型</strong>
                   <span>{state.voiceReady ? '已就绪' : '未安装'}</span>
-                  <p>听写只填入草稿，通话时可以连续说。</p>
                 </div>
                 <button
                   type="button"

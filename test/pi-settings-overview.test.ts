@@ -17,6 +17,7 @@ const styles = registerHooks({
     return next(url, context);
   },
 });
+const { AccountKeyForm } = await import('../src/pi/renderer/AccountKeyForm');
 const { FirstConnection } = await import('../src/pi/renderer/FirstConnection');
 const { discoveredModels, ModelSettings } = await import('../src/pi/renderer/ModelSettings');
 const { ShortcutSettings } = await import('../src/pi/renderer/ShortcutSettings');
@@ -39,7 +40,7 @@ const prefs = desktopPrefs(settings);
 const done = async () => {};
 const act = async () => ({});
 
-test('Initial setup exposes model capabilities, keeps transport options collapsed and reports the test scope', () => {
+test('Initial setup keeps the protocol selector and actions without static help or hidden disclaimers', () => {
   const setup = render(h(FirstConnection, { onDone: done }));
   assert.match(setup, /连接第一个模型<\/h1>.*?稍后设置/);
   assert.equal(setup.match(/<form\b/g)?.length, 1);
@@ -48,10 +49,22 @@ test('Initial setup exposes model capabilities, keeps transport options collapse
   assert.match(setup, /aria-label="自定义请求头" aria-expanded="false".*id="[^"]+-headers"[^>]*hidden/);
   assert.match(setup, /aria-label="模型" aria-expanded="true".*型号 ID.*上下文窗口.*最大输出.*推理等级.*支持的附件/);
   assert.match(setup, /aria-label="高级设置" aria-expanded="false".*id="[^"]+-advanced"[^>]*hidden/);
-  assert.match(setup, /me-footer.*连接成功后，密钥加密保存在本机。.*稍后设置.*type="submit" disabled=""/);
-  assert.match(setup, /只测试文本连接，图片和工具调用尚未验证。.*?测试连接并开始/);
-  assert.match(setup, /查看历史与交付/);
+  assert.match(setup, /me-footer.*稍后设置.*type="submit" disabled="".*测试连接并开始/);
+  assert.match(setup, /<option[^>]+openai-completions[^>]*>OpenAI Chat Completions/);
+  assert.doesNotMatch(setup, /共用这个默认模型|查看历史与交付|兼容 OpenAI|密钥加密保存在本机|model-scope|只测试文本连接|尚未验证/);
   assert.doesNotMatch(setup, /欢迎回来|解锁|配置详情|对象字段|布尔字段|思考模式|保存模型/);
+});
+
+test('custom address hints appear for invalid input and unknown gateways require a separate decision', () => {
+  function form(baseUrl: string) {
+    return render(h(AccountKeyForm, { route:{ provider:'custom', label:'', region:'', baseUrl, api:'openai-completions' },
+      onChange:()=>{}, onConnect:()=>{}, busy:false }));
+  }
+  assert.doesNotMatch(form(''), /请用 HTTPS|请核对 |ma-warn|服务商 ·/);
+  assert.match(form('http://example.invalid'), /role="alert">请用 HTTPS/);
+  assert.match(form('https://example.invalid/?token=test'), /移除密钥/);
+  assert.match(form('https://example.invalid'), /请核对 https:\/\/example.invalid 的归属/);
+  assert.doesNotMatch(form('http://localhost:8000'), /请用 HTTPS/);
 });
 
 test('connection failures preserve status while masking provider credentials and custom header values', () => {

@@ -97,7 +97,7 @@ function PreparationBody({ item }: { item: Preparation }) {
 }
 
 function LimitNotice() {
-  return <p className="companion-limit" role="status">本月主动工作预算已用完。已有成果仍可查看，明确交办的任务另计。</p>;
+  return <p className="companion-limit" role="status">本月主动工作预算已用完。</p>;
 }
 
 export function CompanionPrepared(props: PreparedProps) {
@@ -188,7 +188,7 @@ function Gallery({ view, run, onChat, onMatters, gallery, focusedId }: PreparedP
       <div className="companion-prepared__inner">
         <header className="gallery-heading">
           <div><h1>为你准备</h1>
-            <p className="companion-prepared__description">未采用的成果最多保留 7 天，预览不延长保留时间。</p>
+            <p className="companion-prepared__description">未采用的成果保留 7 天</p>
           </div>
           {!!ready.length && <button type="button" className="pi-icon-button" aria-label={searching ? '关闭搜索' : '搜索为你准备'}
             aria-expanded={searching} onClick={() => { setSearching(!searching); setQuery(''); }}>
@@ -219,8 +219,6 @@ function Gallery({ view, run, onChat, onMatters, gallery, focusedId }: PreparedP
           <div className="companion-prepared__empty">
             <EmptyArt />
             <h2>{view.busy ? '正在核对资料' : '暂时没有新推荐'}</h2>
-            <p>{view.busy || view.prefs.proactive
-              ? '有值得看的成果时，我会放在这里。' : '启用主动工作后，值得看的成果会显示在这里。'}</p>
             {onMatters && <button type="button" className="companion-button" onClick={onMatters}>查看我的事项</button>}
           </div>)}
       </div>

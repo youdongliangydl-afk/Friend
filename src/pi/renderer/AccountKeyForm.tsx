@@ -145,13 +145,13 @@ export function AccountKeyForm({ route, onChange, onConnect, busy }: Props) {
         </label>
       </div>
 
-      {custom && (
-        <p className={endpoint && !operator ? 'ma-warn' : 'ma-note'}>
+      {custom && route.baseUrl.trim() && (
+        <p className={!endpoint || !operator ? 'ma-warn' : 'ma-note'} role={!endpoint ? 'alert' : undefined}>
           {!endpoint
-            ? '请填写 HTTPS 地址，本机回环可使用 HTTP。地址中不能带有密钥或查询参数。'
+            ? '请用 HTTPS 地址，本机可用 HTTP。移除密钥、查询参数和片段。'
             : operator
-              ? `此地址的直接提供方是 ${operator.name}。`
-              : `无法识别 ${endpoint.origin} 的直接提供方。请先核对地址归属，再提交凭据。`}
+              ? `服务商 · ${operator.name}`
+              : `请核对 ${endpoint.origin} 的归属。`}
         </p>
       )}
       {!custom && service && !routeReady && (
@@ -228,7 +228,7 @@ function ConnectionFields({
 
       {dedicated ? (
         <p className="ma-warn">
-          {plan} 尚未向 Friend 通用任务开放。请选择“标准 API”，并使用标准 API 的密钥继续。
+          请改选标准 API 并输入对应密钥。
         </p>
       ) : (
         <>

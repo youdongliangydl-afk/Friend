@@ -241,7 +241,7 @@ export function CapabilityLibrary({ items, inspect, manage, run, sources }: Prop
       {sources}
       {items.length === 0 ? sources ? null : (
         <p className="cap-empty" role="status">
-          在普通 Work 对话中制作、试跑并保存的工具会出现在这里。
+          暂无工具
         </p>
       ) : (
         <div className="cap-list">

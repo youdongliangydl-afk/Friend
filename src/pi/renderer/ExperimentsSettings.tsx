@@ -18,9 +18,6 @@ export function ExperimentsSettings({ prefs, busy, change }: Props) {
           <label className="pref-row" data-pref-anchor="生成式 UI">
             <span>
               生成式 UI
-              <small>
-                在回复里直接操作图表、调节参数和播放动态演示。关闭后从下一轮起使用文本和常规文件，历史结果保留。
-              </small>
             </span>
             <input
               type="checkbox"
@@ -37,7 +34,7 @@ export function ExperimentsSettings({ prefs, busy, change }: Props) {
       <section className="pref-block">
         <h2>助理协作</h2>
         <p className="experiment-note">
-          关闭后隐藏助理，保留会话和资料。助理的后台协作和定时任务暂停，普通会话照常运行。重新开启后，已错过的计划不会自动补跑。
+          关闭后将暂停助理协作和定时任务。
         </p>
         <div className="pref-block-rows">
           <label className="pref-row" data-pref-anchor="启用助理协作">

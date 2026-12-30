@@ -97,13 +97,13 @@ export class PersonalVoiceService {
       this.endDesktop(s);
       return false;
     }
-    this.state(s,'muted','已静音','麦克风和播报已关闭，办完后再继续。');
+    this.state(s,'muted','已静音');
     return true;
   }
   close(label='通话已结束') {
     const s=this.live;if(!s)return;
     this.release(s);s.manual=undefined;
-    try {this.state(s,'ended',label,'麦克风已关，已交办的后台工作继续。')}finally{this.live=undefined;this.endDesktop(s)}
+    try {this.state(s,'ended',label,'麦克风已关闭')}finally{this.live=undefined;this.endDesktop(s)}
   }
   private fail(s:Live,error?:unknown) {
     if(this.live!==s)return;
@@ -113,11 +113,11 @@ export class PersonalVoiceService {
       code==='assets'||/模型|资源|词表/u.test(message)?'assets':'device';
     this.release(s);
     this.state(s,'error',issue==='permission'?'没有麦克风权限':issue==='assets'?'缺少本机语音资源':'语音已断开',
-      issue==='permission'?'请本人在系统设置允许麦克风，再重新开启。':issue==='assets'?'请在设置中选择本地语音模型目录。':'收音已停止。请检查设备后重新开启，未确认的内容不会重发。',issue);
+      issue==='permission'?'请本人在系统设置允许麦克风，再重新开启。':issue==='assets'?'请在设置中选择本地语音模型目录。':'收音已停止，请检查设备后重试。',issue);
     this.live=undefined;
     this.endDesktop(s);
   }
-  private async connect(s:Live,resume=false){
+  private async connect(s:Live){
     const generation=++s.generation;
     this.state(s,'starting','正在准备本机语音');
     try{
@@ -129,7 +129,7 @@ export class PersonalVoiceService {
       s.device=device;
       await device.start();
       if(!this.current(s)||generation!==s.generation){device.close();return}
-      if(s.mode==='starting')this.state(s,'listening',idle,resume?'没有重发上一句。':'随时可以插话。');
+      if(s.mode==='starting')this.state(s,'listening',idle);
     }catch(e){if(s.generation===generation)this.fail(s,e)}
   }
   async command(a:VoiceActionRequest):Promise<VoiceControlsResult>{
@@ -167,11 +167,11 @@ export class PersonalVoiceService {
       }
       case 'interrupt':
         s.awaiting=undefined;s.device?.stopSpeaking();
-        if(!s.muted)this.state(s,'listening','已停播','工作仍在继续。');
+        if(!s.muted)this.state(s,'listening','已停播');
         break;
       case 'offline':
         this.release(s);s.muted=true;
-        this.state(s,'offline','连接中断','已关闭麦克风。保留已提交的消息，不会自动重发。','connection');
+        this.state(s,'offline','连接中断','麦克风已关闭','connection');
         this.endDesktop(s);
         break;
       case 'online':
@@ -179,18 +179,18 @@ export class PersonalVoiceService {
           let received=false;
           try{received=!!s.latestRequest&&this.host.messages(s.ownerId).some(m=>
             m.role==='user'&&m.personalTurn?.requestId===s.latestRequest)}catch{/* Uncertain. */}
-          this.state(s,'reconnect','连接已恢复',received?'已核对，上一条提交已收到。点恢复继续，不会重发。':
-            '请核对原对话中的上一句，点恢复后继续。不会自动重发。');
+          this.state(s,'reconnect','连接已恢复',received?'上一条已收到':
+            '请先核对上一条消息。');
         }
         break;
       case 'mute': if(s.device&&!s.muted&&s.mode!=='starting'){
         s.muted=true;s.reviewRevision++;clearTimeout(s.timer);s.awaiting=s.buffer=s.heard=s.navigation=undefined;
         s.utteranceRef=undefined;s.speechStarted=false;s.reportRequests.clear();
-        s.afterOpen=undefined;s.device.mute();this.state(s,'muted','已静音','麦克风和播报已关闭，点恢复后继续。');
+        s.afterOpen=undefined;s.device.mute();this.state(s,'muted','已静音');
       }break;
       case 'resume': if(s.muted&&s.mode!=='offline'&&this.host.startAllowed()){
         s.muted=false;
-        if(!s.device)await this.connect(s,true);
+        if(!s.device)await this.connect(s);
         else{
           const generation=s.generation;
           this.state(s,'starting','正在恢复通话');
@@ -355,7 +355,7 @@ export class PersonalVoiceService {
           this.emit(s,{type:'manual'});
           try{
             this.host.outgoing.cancel(s.ownerId);
-            this.state(s,'listening',idle,'已取消草稿核对，没有提交新的发送请求。');
+            this.state(s,'listening',idle,'已取消草稿核对');
           }catch{
             this.state(s,'listening',idle,'未能取消核对，请到主对话查看。');
           }
@@ -388,11 +388,11 @@ export class PersonalVoiceService {
         else this.state(s,'listening',idle,'已取消这句话，未提交。');
         return;
       }
-      if(local){s.device?.stopSpeaking();this.state(s,'listening','已停播','后台工作不受影响。');return}
+      if(local){s.device?.stopSpeaking();this.state(s,'listening','已停播');return}
       if(s.manual||sensitive){
         const repeated=!!s.manual;
         s.manual??=text;this.emit(s,{type:'manual',text:s.manual});
-        if(repeated)this.state(s,'listening','等你核对','口头答复不会授权。请在屏幕确认或取消。');
+        if(repeated)this.state(s,'listening','等你核对','请在屏幕确认或取消。');
         else this.reply(s,voiceReview(s.manual));
         return;
       }
@@ -416,18 +416,18 @@ export class PersonalVoiceService {
       if(finish){this.close();return}
       if(ending)return;
       s.respondAfter=0;s.awaiting=requestId;s.reportRequests.add(requestId);
-      this.state(s,'waiting','已提交，仍可插话',text);
+      this.state(s,'waiting','已提交',text);
       this.changed();
     }catch{
       if(this.live!==s||s.generation!==transportGeneration)return;
       if(ending||finish){this.close('最后一句未能确认，请核对主对话');return}
-      this.state(s,'listening','请核对上一句','没有自动重发。请查看主对话和待处理事项。');
+      this.state(s,'listening','请核对上一句','请查看主对话和待处理事项。');
     }
   }
   private async preview(s:Live,outgoing:VoiceOutgoing){
     const revision=s.reviewRevision,generation=s.generation;
     const current=()=>this.current(s)&&generation===s.generation&&revision===s.reviewRevision&&!s.muted&&s.mode!=='ending';
-    this.state(s,'waiting','正在核对草稿','不会自动发送。');
+    this.state(s,'waiting','正在核对草稿');
     try{
       const result=await outgoing.review(s.ownerId,current);
       if(current())this.reply(s,result);

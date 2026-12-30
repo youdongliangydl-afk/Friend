@@ -58,7 +58,7 @@ test('running voice picker has two described choices and no start action until c
   const pick=(busy:boolean,disabled:boolean)=>render(h(WorkVoicePicker,{busy,disabled,open:true,
     toggle:()=>assert.fail(),choose:()=>assert.fail()}));
   const open=pick(true,false);
-  assert.match(open,/aria-expanded="true".*pi-voice-options.*持续通话.*随时提问，切换会话会挂断.*<hr\/>.*口述一次调整.*只录一句，确认后才会发送/s);
+  assert.match(open,/aria-expanded="true".*pi-voice-options.*持续通话.*切换会话将挂断.*<hr\/>.*口述一次调整.*确认后发送/s);
   assert.doesNotMatch(open,/pi-workmode-popover|开始通话|开始口述|停止当前执行/);
   assert.doesNotMatch(pick(false,false),/pi-voice-options|口述一次调整/);
   assert.doesNotMatch(pick(true,true),/pi-voice-options/);

@@ -96,7 +96,7 @@ try {
 
   await proxyInput().fill(proxy);
   await button('保存代理').click();
-  await page.getByRole('status').filter({ hasText: '模型请求代理已保存' }).waitFor();
+  await page.getByRole('status').filter({ hasText: '已保存代理' }).waitFor();
   assert.equal(await savedProxy(), proxy);
   assert.equal(await proxyInput().inputValue(), proxy);
   await shot('02-saved-proxy');
@@ -140,7 +140,7 @@ try {
 
   await proxyInput().fill('');
   await button('保存代理').click();
-  await page.getByRole('status').filter({ hasText: '模型请求代理已保存' }).waitFor();
+  await page.getByRole('status').filter({ hasText: '已保存代理' }).waitFor();
   await eventually(
     async () => ((await snapshot()).settings.desktop?.modelProxy ?? '') === '',
     '清空代理未保存',

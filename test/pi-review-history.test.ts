@@ -202,6 +202,18 @@ for (const afterInspect of [false, true]) {
   );
 }
 
+test('new and previously saved interruption messages preserve read-only recovery', t => {
+  const f = fixture(t);
+  f.admit();
+  f.s.status = 'interrupted';
+  for (const error of ['会话进程意外中断。请核对最后一次操作。', '会话进程意外中断。请先核对最后一次操作，未确认的消息不会自动重发。']) {
+    f.s.error = error;
+    assert.equal(f.inspect(), 'safe');
+  }
+  f.s.error = '其他类型的中断';
+  assert.equal(f.inspect(), 'invalid');
+});
+
 async function waitFor(check: () => boolean) {
   const end = Date.now() + 24000;
   while (!check()) {

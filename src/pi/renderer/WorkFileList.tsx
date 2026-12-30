@@ -55,7 +55,7 @@ export function WorkFileList({ view, files, dir, onDir, onOpen, loading, project
       </div> : <div className="pwb-empty">
         <Icon name="folder" size={27} />
         <strong>{rows.length ? '没有匹配的文件' : project ? '此目录暂无文件' : '本轮还没有产出'}</strong>
-        {!project && !rows.length && <span>生成或修改的文件会显示在这里。</span>}
+        {!project && !rows.length && <span>暂无文件</span>}
       </div>}
     <footer>{title} · {view.session.title}</footer>
   </section>;

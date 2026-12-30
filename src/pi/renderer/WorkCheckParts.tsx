@@ -38,7 +38,6 @@ export function ReviewPause({ view, row, onOpen, verify }: {
         <Icon name="shield" size={16} />
         <div>
           <b>待核实</b>　请核对这次测试的输出和文件变化
-          <small>确认仅解除暂停，不会重跑测试，仍按原权限审批。{!evidence.changed && '可在检查中选「继续修复」，确认草稿后再发送。'}</small>
         </div>
         <button type="button" disabled={busy} onClick={async () => {
           if (busy) return;
@@ -76,7 +75,6 @@ export function CheckOutput({ row, evidence }: { row: Message; evidence: CheckRe
           <div><dt>左上角坐标</dt><dd>({region.x}, {region.y})</dd></div>
           <div><dt>检查区域</dt><dd>{region.w} × {region.h} px</dd></div>
         </dl>
-        <p>按检查时的记录显示，当前页面可能已变化。</p>
       </>}
       <section>
         <button type="button" aria-expanded={full} onClick={() => show(!full)}>

@@ -304,7 +304,7 @@ export function FreefallControls({ ownerId, activity, messages, call }: Props) {
         <strong>允许看一次局部画面吗？</strong></header>
       <bdi>{targetName(activity)}</bdi>
       <DesktopScope activity={activity} id={scopeId}/>
-      <p>只提供上述区域，不授予电脑操作权限。拒绝后可口述或粘贴文字。</p>
+      <p>仅共享所选区域，禁止操作电脑。</p>
       {!eligible && <p role="alert">{expired ? '本次请求已过期。' : '范围或模型去向无法核对，请重新发起。'}</p>}
       <div className="pa-freefall-actions ff-choices">
         {stop}
@@ -344,7 +344,7 @@ export function FreefallControls({ ownerId, activity, messages, call }: Props) {
       {scoped && <DesktopScope activity={activity}/>}
       <p className="ff-consent-scope" id={scopeId}>
         {rechecked && scope + '。'}{!scoped && deadline && '本次确认截止 '+deadline+'。'}{prompt}
-        {canRepeat && (task ? '允许本次任务后，可按你的追问继续。撤销、挂断或到期即失效。' : '后续需你明确提出。')}{count > 20 && '滚动不会授权。'}
+        {canRepeat && (task ? '本次任务授权至撤销、挂断或到期。' : '后续需你明确提出。')}
       </p>
       {rechecked && <p className="ff-warning">请先确认窗口里已没有私密内容。</p>}
       {(expired || uncertain || !action) && <p role="alert">
@@ -361,9 +361,9 @@ export function FreefallControls({ ownerId, activity, messages, call }: Props) {
       <p>已停止{uncertain ? '继续操作' : '电脑操作'}并暂停屏幕感知{muted ? '，麦克风和播报已关闭' : ''}。请在原应用里处理，不要在这里说出或输入密码和验证码。</p>
       <div className="ff-action"><bdi>{targetName(activity)}</bdi><span>原许可已结束</span></div>
       {reason && <p>{reason}</p>}
-      {uncertain && <p role="alert">结果不明，请先检查现场，不会自动重试。</p>}
+      {uncertain && <p role="alert">结果未知，请核对当前窗口。</p>}
       <div className="pa-freefall-actions">
-        <small>{phase === 'checking' ? '正在核对目标窗口…' : !muted && microphone ? microphone : '只核对窗口，不会直接续做。'}</small>
+        {phase === 'checking' ? <small>正在核对目标窗口…</small> : !muted && microphone && <small>{microphone}</small>}
         {dismiss}
         {phase === 'private' && !uncertain && pinned && button('已处理，核对窗口', 'freefallRecheck', true)}
       </div>

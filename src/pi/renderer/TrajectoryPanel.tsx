@@ -428,7 +428,6 @@ export function TrajectoryPanel({ rows, onChild, initialMessage }: { rows: Trace
                 type="button"
                 className="pi-trace-chip pi-trace-cache-filter"
                 aria-pressed={lowCacheHits}
-                title="只看输入总量大于 0 且缓存命中率低于 90% 的模型步骤，再次点击取消"
                 onClick={() => {
                   setLowCacheHits((value) => !value);
                   setLimit(PAGE_SIZE);

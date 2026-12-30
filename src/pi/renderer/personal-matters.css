@@ -16,7 +16,6 @@
   font-weight: 550;
   white-space: nowrap;
 }
-.personal-matters-lead { color: var(--pi-secondary); line-height: 1.6; margin: 8px 0 0; }
 .companion-destination :is(.pa-group, .companion-matters__group) > h3 {
   color: var(--pi-secondary);
   margin: 29px 0 7px;

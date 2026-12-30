@@ -1253,7 +1253,7 @@ async function act(
         const skill = settings.selectedSkill(result.filePaths[0]);
         const review = await dialog.showMessageBox(win!, {
           type: 'question', title: '确认安装技能', message: skill.name,
-          detail: skill.description + '\n\n请仅安装可信的本地技能包。安装后可在 Work 中使用，不授予额外权限。',
+          detail: skill.description + '\n\n仅安装可信的技能包。',
           buttons: ['取消', '确认安装'], defaultId: 0, cancelId: 0,
         });
         if (review.response !== 1) return {};
@@ -2271,8 +2271,8 @@ async function showProtectedProfile() {
     <title>Friend · 资料保护</title>
     <style>:root{color-scheme:light dark}body{font:15px/1.65 system-ui;margin:34px}small{opacity:.7}h1{font-size:22px;margin:10px 0}</style>
     <main><small>Friend　/　资料保护</small><h1>执行记录已按只读方式保护</h1>
-    <p>当前版本无法安全打开这份资料，未启动任务或发送模型请求。</p>
-    <p>请先保留原资料，使用支持该资料格式的版本重新打开。请勿用旧备份直接覆盖。</p></main></html>`;
+    <p>当前版本无法打开这份资料。</p>
+    <p>请使用支持此格式的版本重新打开，勿用旧备份覆盖。</p></main></html>`;
   await info.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(page));
   if (!hiddenTest && !info.isDestroyed()) info.show();
 }

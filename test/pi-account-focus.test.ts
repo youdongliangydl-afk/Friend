@@ -72,7 +72,7 @@ test('account editor restores its exact trigger, dialogs stay modal and bulk sel
   assert.equal(await checked(),15);
   assert.ok(await p.locator('.ma-list input').nth(2).isDisabled());
   await button('取消全选').click();assert.equal(await checked(),0);
-  await button('查看原因').click();assert.match(await dialog.innerText(),/fixture-2.*未提供进一步原因/);
+  await button('查看原因').click();assert.match(await dialog.innerText(),/fixture-2.*暂不可用.*刷新目录/);
   await p.keyboard.press('Escape');await dialog.waitFor({state:'hidden'});
   assert.equal(await focused(),'查看原因');
   await button('查看原因').click();

@@ -296,7 +296,6 @@ export function CompanionOutgoing({ view, run, card }: Props) {
           })}>{pending === 'outgoingPreview' ? '核对发件账户…' : '核对发送内容'}</button>
       </div>
     </footer>
-    <p className="companion-outgoing-note">核对时保留本地草稿，确认前不会发送。</p>
     {issue}
   </div>;
   return <section ref={surface} className="companion-outgoing" aria-label="消息草稿" aria-busy={busy}>

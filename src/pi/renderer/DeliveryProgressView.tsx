@@ -79,7 +79,7 @@ export function DeliveryProgressView({ delivery, onOpenFile }: {
       {!!delivery.revisionOf?.items.length && <p>修订第 {delivery.revisionOf.version} 版的{delivery.revisionOf.items.join('、')}，本版全部交付项重新验收。</p>}
       {!!priority.length && <p>优先要求 {priority.join('、')}</p>}
       {!!outstanding?.length && <p>尚缺 {outstanding.join('、')}</p>}
-      {!!excluded.length && <p>{excluded.join('、')} 已移出本版，已有工作保留。</p>}
+      {!!excluded.length && <p>{excluded.join('、')} 已移出本版。</p>}
       {delivery.version > 1 && change && <p className="pi-progress-source">最新要求　{change.text}</p>}
       <SavedFiles label={verified ? '优先阶段成果' : '阶段成果'} files={delivery.partial}
         priority={priority} status={stageStatus} onOpen={onOpenFile} />
@@ -138,7 +138,7 @@ export function DeliveryActivities({ activities, executions, onOpenReport }: {
             {detail && <span>{detail}</span>}
             {local && <div className="pi-local-delivery">
               {local.taskId && <div>关联分工　{executions.find(task => task.taskId === local.taskId)?.title}</div>}
-              <div>模拟收件人　{local.recipient} · 仅限本机，未对外发送</div>
+              <div>模拟收件人　{local.recipient} · 本机模拟</div>
               <div>{local.note}</div>
               {local.receipt && <div>收件时间　{formatDeskTime(local.receipt.received)} · 回执 {local.receipt.id}</div>}
               <details>

@@ -80,7 +80,6 @@ export function AssistantPluginsPanel({
       <div className="pia-setting-heading">
         <h3>插件</h3>
       </div>
-      <p>为助理、托管任务及其子任务选择已安装的插件。普通会话和已接管的任务沿用全局配置。</p>
       <div className="pia-plugin-toolbar">
         <div className="pia-plugin-filter" role="group" aria-label="按类型筛选插件">
           {(
@@ -176,10 +175,10 @@ export function AssistantPluginsPanel({
                   {plugin.description && <p>{plugin.description}</p>}
                   <p>
                     {selected === undefined
-                      ? '默认情况下，助理未启用，托管任务沿用全局配置。'
+                      ? '助理未启用，托管任务跟随全局。'
                       : selected
-                        ? '助理、托管任务及其子任务可使用此插件。'
-                        : '助理、托管任务及其子任务已禁用此插件。'}
+                        ? '助理与下属任务已启用'
+                        : '助理与下属任务已禁用'}
                   </p>
                   <div>
                     {selected === undefined && (

@@ -16,14 +16,13 @@ export function ComposerKeySettings({ settings, disabled, save, choose }: {
   const actions = {
     send: ['发送快捷键', '运行时使用' + modes[settings.defaultMode]],
     alternate: ['临时切换跟进方式', '仅本次使用' + modes[settings.defaultMode === 'steer' ? 'followUp' : 'steer']],
-    newline: ['换行快捷键', '在光标处换行，保留草稿'],
+    newline: ['换行快捷键'],
   };
   return (
     <>
       <div className="pref-row pi-input-mode" data-pref-anchor="跟进消息行为">
         <span>
           跟进消息行为
-          <small>任务运行时，按 {enterChords[keys.send]} 或点击发送。引导命令调整当前任务，排队命令等下一轮。</small>
         </span>
         <div className="pi-followup-choices" role="radiogroup" aria-label="跟进消息行为">
           {(['steer', 'followUp'] as const).map(mode => (
@@ -42,7 +41,7 @@ export function ComposerKeySettings({ settings, disabled, save, choose }: {
       </div>
       {inputActions.map(action => (
         <label key={action} className="pref-row pi-input-binding" data-pref-anchor={actions[action][0]}>
-          <span>{actions[action][0]}<small>{actions[action][1]}</small></span>
+          <span>{actions[action][0]}{actions[action][1] && <small>{actions[action][1]}</small>}</span>
           <select
             aria-label={actions[action][0]}
             disabled={disabled}
@@ -57,7 +56,7 @@ export function ComposerKeySettings({ settings, disabled, save, choose }: {
         </label>
       ))}
       <div className="pref-row pi-input-reset">
-        <span><small>选择已占用的组合会交换两个操作。⌘ 也可用 Ctrl 代替。</small></span>
+        <span><small>已占用的组合将交换操作。</small></span>
         <button type="button" disabled={disabled || inputActions.every(key => keys[key] === defaultComposerKeys[key])}
           onClick={() => save(defaultComposerKeys)}>恢复输入快捷键</button>
       </div>

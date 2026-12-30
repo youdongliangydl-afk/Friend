@@ -255,7 +255,6 @@ export function Appearance({
         <div className="appearance-reading-sample" aria-label="正文排版预览"
           style={{fontSize: prefs.messageSize, lineHeight: prefs.messageLeading}}>
           <strong>阅读预览</strong>
-          <p>调整文字大小和行距，看看哪种排版更适合你。对话里的消息会使用同样的设置。</p>
         </div>
       </div>
       <details className="appearance-group" open={preview.wallpaper !== undefined || undefined}>
@@ -274,7 +273,6 @@ export function Appearance({
           <div className="appearance-row appearance-font-row" data-pref-anchor="UI 字体">
             <span className="appearance-copy">
               <span>UI 字体</span>
-              <small>调整界面文字的字体和字号</small>
             </span>
             <span className="appearance-font-controls">
               <select
@@ -317,7 +315,6 @@ export function Appearance({
           <label className="appearance-row" data-pref-anchor="UI 字重">
             <span className="appearance-copy">
               <span>UI 字重</span>
-              <small>调整界面文字的基础字重</small>
             </span>
             <select
               aria-label="UI 字重"
@@ -336,12 +333,6 @@ export function Appearance({
           <div className="appearance-row appearance-font-row" data-pref-anchor="代码字体">
             <span className="appearance-copy">
               <span>代码字体</span>
-              <small>调整代码内容的字体和字号</small>
-              {prefs.codeFont === 'jetbrains' && (
-                <small className="appearance-font-fallback">
-                  JetBrains Mono 未安装时自动回退到 Menlo，无需联网安装。
-                </small>
-              )}
             </span>
             <span className="appearance-font-controls">
               <select
@@ -384,7 +375,6 @@ export function Appearance({
           <label className="appearance-row" data-pref-anchor="代码字重">
             <span className="appearance-copy">
               <span>代码字重</span>
-              <small>调整代码与差异内容的字重</small>
             </span>
             <select
               aria-label="代码字重"
@@ -413,7 +403,6 @@ export function Appearance({
           <label className="appearance-row" data-pref-anchor="对话宽度">
             <span className="appearance-copy">
               <span>对话宽度</span>
-              <small>控制聊天内容与输入框的列宽</small>
             </span>
             <span className="appearance-slider">
               <Slider
@@ -434,7 +423,6 @@ export function Appearance({
         <div ref={colorSection} className="appearance-heading appearance-row-heading palette-heading">
           <div className="appearance-copy">
             <span>自定义配色</span>
-            <small>编辑{night ? '夜间' : '日间'}色值 · 当前窗口{dark ? '夜间' : '日间'}。编辑后启用对应时段的自定义配色。</small>
           </div>
           <div className="palette-segments" role="group" aria-label="编辑自定义配色">
             {[false, true].map(d => <button type="button" key={String(d)} aria-pressed={night === d}
@@ -443,7 +431,7 @@ export function Appearance({
         </div>
         {readableInk(current, night) !== current.foregroundColor && (
           <p className="appearance-warning" role="status">
-            前景色与背景色过于接近，已临时调整文字颜色。更改配色后会自动恢复。
+            颜色对比度不足，已调整文字颜色。
           </p>
         )}
         <div className="custom-colors-and-preview">

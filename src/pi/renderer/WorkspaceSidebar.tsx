@@ -627,8 +627,8 @@ export function WorkspaceSidebar({
     ? organizationProjectName(org, hoveredProject) : undefined;
   const dropHint = !eligible ? undefined : unpin ? '取消置顶，回到原项目' :
     destination ? '移至「' + destination + '」，保留会话记录' :
-    dropKey === 'pin' ? '置顶后仍属于原项目，列表只显示一次' :
-    dropKey?.startsWith('row:') ? '松开调整顺序，当前会话保持打开' : undefined;
+    dropKey === 'pin' ? '松开置顶' :
+    dropKey?.startsWith('row:') ? '松开调整顺序' : undefined;
 
   function projectSessionId(workspace: string, group: Session[]) {
     return (

@@ -120,7 +120,7 @@ export function BrowserSettings() {
           <label className="pref-row" data-pref-anchor="允许应用操作内置浏览器">
             <span>
               允许应用操作内置浏览器
-              <small>开启后，Agent 可以按会话授权打开、读取网页及点击链接。</small>
+              <small>按会话授权读取和操作网页。</small>
             </span>
             <input
               className="pref-switch"
@@ -135,7 +135,6 @@ export function BrowserSettings() {
           <label className="pref-row" data-pref-anchor="公共链接打开方式">
             <span>
               公共链接打开方式
-              <small>适用于你点击的公开网页链接。</small>
             </span>
             <select
               aria-label="公共链接打开方式"
@@ -156,7 +155,6 @@ export function BrowserSettings() {
           <div className="pref-row">
             <span>
               临时浏览数据
-              <small>浏览记录不会保存。可清除内置浏览器的缓存和 Cookie。</small>
             </span>
             <button
               ref={triggerRef}

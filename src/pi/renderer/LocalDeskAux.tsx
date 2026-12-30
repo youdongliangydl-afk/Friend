@@ -390,7 +390,7 @@ export function LocalDeskAux({ ownerId }: { ownerId: string }) {
                 ))}
               </ul>
               {!items.length && <p className="pi-aux-empty">还没有检查项。</p>}
-              <p className="pi-aux-hint">只保存在本机，不会上传云端；勾选只是记录，不是授权。</p>
+              <p className="pi-aux-hint">勾选不授予权限。</p>
               {preview && (
                 <section className="pi-aux-preview" aria-label="成果快照">
                   <h4>成果快照 · {fileName(preview.path)}</h4>
@@ -419,7 +419,6 @@ export function LocalDeskAux({ ownerId }: { ownerId: string }) {
           {scopeStatus === 'loading' && <p className="pi-aux-empty">正在读取候选…</p>}
           {scopeStatus === 'ready' && (
             <>
-              <p className="pi-aux-hint">这些是你可以管理的范围候选，不属于任务面板，也不会被计入任务。</p>
               <ul className="pi-aux-targets">
                 {targets.map((target) => (
                   <li key={target.sessionId}>
@@ -457,7 +456,6 @@ export function LocalDeskAux({ ownerId }: { ownerId: string }) {
                 ))}
               </ul>
               {!targets.length && <p className="pi-aux-empty">没有可管理的候选会话。</p>}
-              <p className="pi-aux-hint">查看状态不等于交办，也不产生执行许可。</p>
             </>
           )}
         </div>

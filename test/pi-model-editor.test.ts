@@ -45,7 +45,8 @@ test('one editor shows the connection and model capabilities while keeping trans
   assert.match(html, /name="contextWindow"[^>]*value="65536"/);
   assert.match(html, /name="maxOutputTokens"[^>]*value="5000"/);
   assert.match(html, /type="password"[^>]*placeholder="留空以保留原密钥"[^>]*value=""/);
-  assert.match(html, /文本连接测试通过后才保存.*取消.*测试连接.*保存模型/);
+  assert.doesNotMatch(html, /文本连接测试通过后才保存|model-scope|测试不验证/);
+  assert.match(html, /me-footer.*取消.*测试连接.*保存模型/);
 });
 
 test('adding a provider, adding a sibling and editing do not share a plaintext credential', () => {

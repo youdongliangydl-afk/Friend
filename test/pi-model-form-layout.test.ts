@@ -42,8 +42,9 @@ async function box(locator: Locator) {
 
 async function checkFooter(page: Page) {
   const footer = page.locator('.me-footer');
-  assert.match(await footer.innerText(), /加密/);
-  const obscured = await footer.locator('button, .model-scope').evaluateAll(nodes => nodes.filter(node => {
+  assert.doesNotMatch(await footer.innerText(), /加密|只测试文本|测试不验证|尚未验证/);
+  assert.equal(await footer.locator('.model-scope').count(), 0);
+  const obscured = await footer.locator('button').evaluateAll(nodes => nodes.filter(node => {
     const r = node.getBoundingClientRect();
     const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
     return r.bottom > innerHeight || r.top < 0 || r.left < 0 || r.right > innerWidth ||

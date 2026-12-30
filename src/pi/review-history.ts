@@ -4,7 +4,7 @@ import { reviewScope } from './review-checkpoints';
 import { readTranscript } from './engine-history';
 import type { PiHost } from './host';
 import type { InputStamp } from './input-handoff';
-import { recoveryReviewTools, wasReviewTransportFailure } from './review-interruption';
+import { interruptionMessages, recoveryReviewTools, wasReviewTransportFailure } from './review-interruption';
 
 type Decision = 'safe' | 'unsent' | 'unknown' | 'invalid';
 type Target = { taskId: string; runId: string; delegationId: string };
@@ -254,7 +254,7 @@ export function reviewHistory(
       '上次执行已中断。请先核对实际结果，再决定是否继续。',
       '上次工作未完成，请先核对工具结果再继续。',
       'Pi 会话启动超时',
-      '会话进程意外中断。请先核对最后一次操作，未确认的消息不会自动重发。',
+      ...interruptionMessages,
       '请求传输中断，结果待核实',
       '工具回执传输失败',
       '会话连接已关闭',

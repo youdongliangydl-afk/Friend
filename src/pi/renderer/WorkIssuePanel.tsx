@@ -117,15 +117,15 @@ function Region({ width, height, x, y, w, h }: RegionData) {
 }
 
 const captions = {
-  pending: ['等待确认', '请回到对话查看本次操作需要的确认。'],
-  running: ['正在运行', '结束后可在此查看本次结果。'],
+  pending: ['等待确认', '请回到对话确认。'],
+  running: ['正在运行', ''],
   failed: ['检查未完成', ''],
-  timeout: ['运行超时', '未取得完整结果。请先核对执行进度和已发生的改动。'],
-  cancelled: ['已取消', '本次没有可确认的通过结果。'],
-  unknown: ['结果待核实', '回执不足或状态不一致。请先查看原记录。'],
-  notStarted: ['未开始', '请在原记录里核对原因，检查不会自动重试。'],
-  passed: ['本次项目测试通过', '仅代表当时运行的项目测试。修改文件后需要重新验证。'],
-  exited: ['命令已正常退出', '退出码为 0。具体检查了哪些内容，请查看原记录。'],
+  timeout: ['运行超时', '请核对进度与改动。'],
+  cancelled: ['已取消', ''],
+  unknown: ['结果待核实', '请核对原记录。'],
+  notStarted: ['未开始', '请查看原记录。'],
+  passed: ['本次项目测试通过', ''],
+  exited: ['命令已正常退出', ''],
 };
 
 function label(m: Message) {
@@ -265,7 +265,6 @@ function Check({
       </details>
       {canContinue && (
         <div className="wi-actions">
-          <small>只补充草稿，确认后再发送</small>
           <button
             type="button"
             data-issue-action="continue"
@@ -387,7 +386,6 @@ export function WorkIssuePanel(props: Props) {
           ) : (
             <>
               <h3>还没有检查记录</h3>
-              <p>在项目对话里请助理运行测试或检查命令。获准执行后，这里会显示当前项目的回执。</p>
             </>
           )}
         </div>

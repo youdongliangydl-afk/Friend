@@ -81,12 +81,12 @@ export function CompanionTimelineCard({ entry, run, onView, onGoal }: {
   return <article id={'msg-' + entry.id} data-message-id={entry.id} className="companion-timeline-entry">
     {entry.kind === 'adoption' ? <>
       <div className="adoption-receipt">
-        <Icon name="check" size={18} /><span>已采用，已加入「我的事项」。</span>
+        <Icon name="check" size={18} /><span>已加入我的事项</span>
         <button type="button" onClick={() => onView(entry.item.id)}>查看事项<Icon name="forward" size={14} /></button>
       </div>
       <details className="adoption-document">
         <summary><span className="preparation-cover" data-cover={coverFor(entry.item.id)} aria-hidden="true" />
-          <span><strong>{entry.item.title}</strong><small>来自「为你准备」 · 查看保留的成果</small></span>
+          <span><strong>{entry.item.title}</strong></span>
           <Icon name="forward" size={15} />
         </summary>
         <p>{entry.item.body}</p><small>{entry.item.source}</small>

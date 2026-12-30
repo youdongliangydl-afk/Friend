@@ -73,17 +73,6 @@
     font-size: 13px;
     padding: 4px;
   }
-  .pi-role-picker optgroup::after {
-    display: block;
-    content: '切换角色不改变权限和审批规则';
-    color: var(--pi-secondary);
-    font-size: 12px;
-    font-weight: 400;
-    margin-top: 6px;
-    padding: 10px 4px 2px;
-    border-top: 1px solid var(--pi-line);
-    white-space: normal;
-  }
   .pi-role-picker option {
     display: grid;
     grid-template-columns: 16px minmax(0, 1fr) 16px;

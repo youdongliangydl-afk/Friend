@@ -265,7 +265,6 @@ export function ArchivedSessions({
   }
   return (
     <section className="pref-archives" aria-label="已归档任务列表">
-      <p className="pref-archive-note">恢复后，历史消息会重新出现在项目中。原文件夹不可用时，可重新选择位置。</p>
       <div className="pref-archive-filter" data-pref-anchor="搜索已归档任务">
         <label className="pref-archive-search">
           <Icon name="search" size={16} />

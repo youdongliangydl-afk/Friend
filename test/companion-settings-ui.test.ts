@@ -41,7 +41,7 @@ test('first use asks for an optional name only, skipping leads directly to chat'
   assert.equal(companionWelcomeStep(view().prefs), 'questionnaire');
   const render = () => renderToStaticMarkup(createElement(CompanionWelcome, { view: view(), run, onChat, onClose }));
   const intro = render();
-  assert.match(intro, /你的称呼（可选）.*关于你.*跳过.*进入主对话/);
+  assert.match(intro, /aria-label="你的称呼（可选）".*type="button".*跳过.*type="submit".*进入主对话/);
   assert.equal((intro.match(/<input/g) ?? []).length, 1);
   assert.doesNotMatch(intro, /required|设计|核对演示|工作与项目|主动工作|开启/);
   assert.equal(renderToStaticMarkup(createElement(FirstDeliveryOffer, { view: view(), run, onBudget: onChat })), '');
@@ -63,7 +63,7 @@ test('delivery offer explains before activation and respects a prior decision af
   const render = () => renderToStaticMarkup(createElement(FirstDeliveryOffer, { view: view(), run, onBudget: onChat }));
   policy.update(owner, { welcome: 'complete', name: '林一', focus: ['写作'] });
   assert.equal(companionWelcomeStep(view().prefs), undefined);
-  assert.match(render(), /另行允许.*先不用.*查看开启方式/);
+  assert.match(render(), /仅限已授权资料.*先不用.*查看开启方式/);
   assert.doesNotMatch(render(), />开启<|aria-modal/);
   assert.equal(view().prefs.proactive, false);
   policy.update(owner, { proactive: false, proactiveConsent: 'declined' });
@@ -178,7 +178,7 @@ test('monthly budget shows the matching live receipt, remaining amount and local
   const budget = render(10_000_000);
   assert.match(budget, /每月总预算.*12 月 1 日 – 12 月 31 日.*value="10".*百万 Token \/ 月.*1,000 万 Token/);
   assert.match(budget, /已用 <b>3\.2<\/b>.*剩余 <b>6\.8<\/b>.*1 月 1 日重置/);
-  assert.match(budget, /自主分配投入.*明确交办的任务另计.*管理来源.*调整提醒/);
+  assert.match(budget, /工作范围.*已授权资料.*管理来源.*调整提醒.*主动工作的模型/);
   assert.doesNotMatch(budget, /今日用量|每日资源上限|节制|均衡|积极|推荐节奏/);
   assert.match(render(16_000_000), /剩余 <b>12\.8<\/b>/);
   assert.match(render(10_000_000, 500_000), /预留 <b>0\.5<\/b>.*剩余 <b>6\.3<\/b>/);

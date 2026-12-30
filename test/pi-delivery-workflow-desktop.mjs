@@ -377,7 +377,7 @@ try {
     await visible(page.getByText('本版交付 ' + (requireBoth?'PDF、Excel':'PDF'),{exact:true})).waitFor();
     const progress=page.getByRole('region',{name:'本版交付与验收'});
     if (!priority) {
-      await visible(progress.getByText('Excel 已移出本版，已有工作保留。',{exact:true})).waitFor();
+      await visible(progress.getByText('Excel 已移出本版。',{exact:true})).waitFor();
       await button('查看保留副本：'+draftPath).click();
       assert.equal(await page.locator('.pi-board-snapshot-text').textContent(),draft);
       await button('关闭快照').click();

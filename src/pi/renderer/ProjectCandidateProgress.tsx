@@ -14,10 +14,10 @@ const stateLabel = {
   'delete-missing': '候选拟删除，核对时未找到原路径',
 };
 const testLabel = {
-  missing: '这项分工还没有后续测试记录。',
-  passed: '这项分工最近的项目测试通过，版本与本次核对一致。',
-  stale: '测试回执早于最后写入或版本已变化，需要复验。',
-  unconfirmed: '暂无可确认通过的同版测试，请核对执行记录。',
+  missing: '暂无测试记录',
+  passed: '当前版本测试通过',
+  stale: '版本已变化，待复验',
+  unconfirmed: '测试结果待核对',
 };
 const kindLabel = { plain: '普通目录', git: 'Git 仓库', linked: 'Git 关联工作树' };
 
@@ -60,12 +60,12 @@ export function CandidateProgressSummary({ progress, open, onDraft }: Actions & 
           </li>
         ))}
       </ul>
-      <p>{testLabel[test]}{!progress.integratedVersion && unresolved > 0 && ' 测试结果只对应当前项目，另存副本不会解决原文件冲突。'}</p>
+      <p>{testLabel[test]}</p>
       {test !== 'passed' && !incomplete && (progress.testManifest ? (
         <div>
           <p>{onDraft
-            ? '处理完改动后，请核实 package.json 的测试脚本，在本会话用 run_tests 复验，再刷新核对。'
-            : '处理完改动后，在下方找到对应分工，选择「在 Work 打开」进行复验，再回到这里刷新核对。'}</p>
+            ? '复验前请核对 package.json 的测试脚本。'
+            : '请在 Work 中复验。'}</p>
           {onDraft && <button type="button" className="pi-candidate-open" onClick={() => onDraft(request)}>
             将复验请求追加到草稿
           </button>}

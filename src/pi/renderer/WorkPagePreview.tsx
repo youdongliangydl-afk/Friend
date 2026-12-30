@@ -108,10 +108,6 @@ export function WorkPagePreview({ view, initial, onSource, onSelect, onContinue 
         <div className="work-page-empty">
           <Icon name="file" size={25} />
           <strong>选择一个 HTML 文件</strong>
-          <p>
-            从「文件」打开 .html 或
-            .htm，点击「预览」。有完整编辑记录时可对照修改前后。需要构建的应用，请在已运行的开发服务中验证。
-          </p>
           <button className="pi-button" onClick={() => onSource()}>
             浏览项目文件
           </button>
@@ -160,7 +156,7 @@ export function WorkPagePreview({ view, initial, onSource, onSelect, onContinue 
               </button>
               <p>{path}</p>
               <p>
-                仅显示静态内容，不运行脚本或加载外部资源。保存后可刷新。前后对照基于当前会话完整的编辑快照。
+                静态预览
               </p>
             </WorkMenu>
           </div>

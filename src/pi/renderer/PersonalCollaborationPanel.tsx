@@ -191,9 +191,7 @@ function CollaborationContent({ ownerId, onOpenMatter }: Props) {
           <>
             <section className="pi-board-block" aria-label="上次查看后的变化">
               <h3>上次查看后的变化</h3>
-              {view.lastSeen === null ? (
-                <p className="pi-board-hint">标记已查看后，下次可以从这里看到有变化的事项。</p>
-              ) : (
+              {view.lastSeen !== null && (
                 <p className="pi-board-hint">上次查看 {formatDeskTime(view.lastSeen)}{view.changes.length === 0 && '，暂无变化'}</p>
               )}
               {view.changes.length > 0 && <ul className="pi-board-rows">
@@ -226,7 +224,6 @@ function CollaborationContent({ ownerId, onOpenMatter }: Props) {
             <section className="pi-board-block" aria-label="办事范本">
               <h3>办事范本</h3>
               <p className="pi-board-hint">只在同一项目的同类任务中复用已确认的格式。本次要求优先，事实、收件人和权限均需重新核对。</p>
-              {!view.templates.length && <p className="pi-board-hint">从已授权项目的已完成工作中确认可复用的格式。</p>}
               {view.templates.map((template) => (
                 <div key={template.id} className="pi-collaboration-card">
                   <strong>{collaborationKinds[template.kind]} · {collaborationLayouts[template.layout]} · {template.enabled ? '已启用' : '已停用'}</strong>
@@ -275,7 +272,6 @@ function CollaborationContent({ ownerId, onOpenMatter }: Props) {
                   {template.uses.length > 0 && (
                     <details className="pi-collaboration-uses">
                       <summary>已收件的分工 · {template.uses.length}</summary>
-                      <p className="pi-board-hint">派工时项目和任务类型与此范本匹配。这里只确认分工收到格式，成品请到对应事项核对。</p>
                       {template.uses.map(use => (
                         <button key={use.runId} className="pi-board-row" type="button" onClick={() => onOpenMatter(use.matterId)}>
                           <span>{use.matterTitle} · {use.executionTitle}</span>
@@ -295,7 +291,6 @@ function CollaborationContent({ ownerId, onOpenMatter }: Props) {
                   )}
                 </div>
               ))}
-              {view.templates.length > 0 && <p className="pi-board-hint">修改、停用只影响之后的派工。停用后可恢复。</p>}
               {view.sources.length > 0 && (
                 creating ? (
                   <TemplateForm format={defaultFormat} kind={kind} busy={busy} disabled={!chosen}

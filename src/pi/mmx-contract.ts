@@ -20,16 +20,16 @@ export function mmxInitialModel(plan:MmxPlan|undefined,chosen:{model:string}[],f
 export function mmxSource(plan:MmxPlan|undefined,model:string){
   return plan?.hints.includes(model)?'官方工具提示':plan?.general?'套餐目录':'公开目录候选';
 }
-export const mmxPurpose = '仅用于你主动发起的文本对话。后台和定时任务不会使用这份套餐，不会自动切换到按量付费。';
+export const mmxPurpose = '套餐仅限主动文本对话';
 export const mmxNotice: Record<MmxStatus,string> = {
-  ready:'官方工具已就绪。',
+  ready:'已就绪',
   missing:'未找到 MiniMax 官方工具 mmx。安装后请重新检测，或主动选择标准 API。',
   legacy:'官方工具版本不兼容。请更新后重新检测。',
   inactive:'未检测到有效套餐。请在 MiniMax 核对所选地区和套餐。',
-  unknown:'暂时无法确认套餐状态。请稍后重新核对，原连接保持不变。',
+  unknown:'无法确认套餐状态，请稍后重试。',
   mismatch:'授权地区与选择不一致。请核对地区后重新授权。',
   timeout:'等待超时。请检查网络，重新发起授权或请求。',
-  cancelled:'本次授权已取消，原连接保持不变。',
+  cancelled:'授权已取消',
   expired:'MiniMax 授权已失效，请重新登录。',
   limited:'MiniMax 套餐额度不足或已限流，请核对额度后再试。',
   denied:'当前套餐未允许该型号，请核对型号或选择其他已启用的模型。',

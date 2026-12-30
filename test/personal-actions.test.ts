@@ -29,8 +29,8 @@ test('a clarification retains only a unique answer ticket and presents draft cho
   for (const update of [{kind:'missing' as const},{updated:true},{choices:[]},{state:'uncertain' as const}])
     assert.equal(pendingChoice(feed({...choice,...update}),'matter:reading'),undefined);
   const ui = render(h(ChoiceReminder,{question:choice,fill:fail,later:fail}));
-  assert.match(ui,/本周一.*下周一.*稍后决定.*填入草稿.*确认发送后才生效/s);
-  assert.doesNotMatch(ui,/private-token|type="submit"/);
+  assert.match(ui,/pa-answer-options.*本周一.*下周一.*稍后决定/s);
+  assert.doesNotMatch(ui,/确认发送后才生效|private-token|type="submit"/);
   const file = render(h(PersonalReplyPrompt,{reply:{...threaded,target:{kind:'file',reportId:'r',reference:'v'}},
     hasDraft:true,close:fail,fill:fail}));
   assert.equal(file,'');

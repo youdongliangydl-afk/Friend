@@ -47,7 +47,6 @@
   height: 100%;
 }
 .pi-storage-caption,
-.pi-storage-note,
 .pi-storage-warning,
 .pi-storage-row small,
 .pi-storage-conversation-name small,
@@ -56,9 +55,6 @@
   color: var(--pi-secondary);
   font-size: 12px;
   line-height: 1.6;
-}
-.pi-storage-settings .pi-storage-note {
-  margin-top: 9px;
 }
 .pi-storage-text-button {
   display: inline-flex;
@@ -223,7 +219,6 @@
   cursor: pointer;
 }
 .pi-storage-legend button:is(:hover, [aria-pressed="true"]) { color: var(--pi-brand); }
-.pi-storage-note summary { cursor: pointer; }
 .pi-storage-category + .pi-storage-category { border-top: 1px solid var(--pref-divider); }
 .pi-storage-settings button.pi-storage-row {
   text-align: start;

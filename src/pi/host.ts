@@ -79,7 +79,7 @@ import { safeReadTargetPath } from './shared';
 import type { AdvisorReview } from './shared';
 import { isHttp413Error } from './renderer/error-retry';
 import { workVoiceKind, workVoiceToolAllowed } from './work-voice-policy';
-import { currentModelError, modelReadinessMessage, recoveryReviewTools } from './review-interruption';
+import { currentModelError, modelReadinessMessage, recoveryReviewTools, interruptionMessages, sessionInterrupted } from './review-interruption';
 import { quotaModelGuidance } from './quota';
 import type { DataClass } from './companion-contract';
 import type { ModelTurn } from './model-turn';
@@ -1440,7 +1440,7 @@ export class PiHost {
     };
     const child = predecessor ? undefined : this.takePreloaded(s, identity);
     const fail = () =>
-      this.fail(s, runner, '会话进程意外中断。请先核对最后一次操作，未确认的消息不会自动重发。');
+      this.fail(s, runner, sessionInterrupted);
     const runner: Runner = {
       inputWorkspace: identity,
       companionProfileId: companionRoute ? profile.id : undefined,
@@ -1600,7 +1600,7 @@ export class PiHost {
     const running = active(s);
     const coordination = r.coordinationRequest;
     if (running && coordination && !r.stopping &&
-        ['Pi 会话启动超时', '会话进程意外中断。请先核对最后一次操作，未确认的消息不会自动重发。',
+        ['Pi 会话启动超时', ...interruptionMessages,
           '请求传输中断，结果待核实', '工具回执传输失败', '会话连接已关闭',
           '会话事件处理失败。会话连接已关闭'].includes(error) &&
         (r.recoveryReview || r.outgoing.some(cmd => cmd.type === 'send' && cmd.id === coordination) ||

@@ -157,7 +157,7 @@ try {
   assert.equal(await page.locator('html').getAttribute('data-theme'), null);
   await hex('背景色', 'backgroundColor', '#FAFAFA');
   await hex('前景色', 'foregroundColor', '#FAFAFA');
-  await page.getByText(/已临时调整文字颜色/).waitFor();
+  await page.getByText(/已调整文字颜色/).waitFor();
   await rendered('--pi-ink', '#111111');
   await button('恢复默认外观').click();
   await saved('backgroundColor', '');
@@ -165,7 +165,7 @@ try {
   await saved('widthPosition', 0);
   await saved('contrast', 50);
   await saved('codeFont', 'system');
-  await page.getByText(/已临时调整文字颜色/).waitFor({ state: 'hidden' });
+  await page.getByText(/已调整文字颜色/).waitFor({ state: 'hidden' });
   console.log('PASS appearance theme / fonts / width / color / contrast / import / copy / restart');
 
   // New font and size choices extend the old appearance page without changing its defaults,

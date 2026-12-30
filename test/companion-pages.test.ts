@@ -125,7 +125,7 @@ test('matters retain adopted work without showing a usage report after the month
   assert.match(html, /下次例会的提纲/);
   assert.doesNotMatch(html, /今日工作与用量|主动工作用量|管理资源限制|401,000|上限/);
   const prepared = renderToStaticMarkup(createElement(CompanionPrepared, { view: current, run, onChat }));
-  assert.match(prepared, /本月主动工作预算已用完.*明确交办的任务另计/);
+  assert.match(prepared, /role="status">本月主动工作预算已用完。/);
 });
 
 test('the main-chat goal controls reflect current state and keep setup separate from approval', () => {

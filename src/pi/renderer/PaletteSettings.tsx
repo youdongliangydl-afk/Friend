@@ -30,7 +30,7 @@ export function FeaturedThemes({ prefs, dark, disabled }: Pick<Props, 'prefs' | 
   const preview = useAppearancePreview();
   const selected = preview.theme ?? (dark ? prefs.darkPalette : prefs.lightPalette);
   return <section className="featured-themes" aria-label="主题" data-pref-anchor="主题">
-    <div className="palette-heading"><strong>主题</strong><small>点击试用，可随时还原</small></div>
+    <div className="palette-heading"><strong>主题</strong></div>
     <div className="palette-options">
       {featured.map(name => {
         const label = paletteLabels[name][0];
@@ -65,7 +65,6 @@ export function PaletteSettings({ prefs, dark, change, disabled, customize }: Pr
       <div className="palette-heading">
         <div className="appearance-copy">
           <span>配色风格</span>
-          <small>日间和夜间分别保存。跟随系统时自动切换。</small>
         </div>
         <button type="button" disabled={disabled || (prefs.lightPalette === 'air' && prefs.darkPalette === 'night')}
           onClick={() => change({lightPalette: 'air', darkPalette: 'night'})}

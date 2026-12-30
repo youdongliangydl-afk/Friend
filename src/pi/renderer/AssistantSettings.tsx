@@ -107,7 +107,7 @@ export function AssistantSettings({
         </button>
       </div>
       <div className="pia-setting-group">
-        <Row label="模型模式" hint={separate ? undefined : '新任务沿用助理的模型与思考设置。'}>
+        <Row label="模型模式">
           <select
             aria-label="模型模式"
             value={separate ? 'custom' : 'shared'}
@@ -125,7 +125,7 @@ export function AssistantSettings({
             </option>
           </select>
         </Row>
-        <Row label="助理模型" hint="与你对话、安排任务、跟踪进度和核验结果。">
+        <Row label="助理模型">
           <ModelPicker
             label="助理模型"
             profiles={profiles}
@@ -137,7 +137,7 @@ export function AssistantSettings({
           />
         </Row>
         {separate && (
-          <Row label="任务模型" hint="用于新派发的任务。现有任务和日程保留原模型。">
+          <Row label="任务模型" hint="仅新任务">
             <ModelPicker
               label="任务模型"
               profiles={profiles}
@@ -156,7 +156,7 @@ export function AssistantSettings({
         <p role="status">正在恢复{profile?.unlocking && selected?.unlocking ? '助理和任务' : profile?.unlocking ? '助理' : '任务'}模型连接。</p>
       )}
       {needsAttention && (
-        <p role="status">请在「管理模型」中添加模型、测试连接或编辑配置。型号已变更时请重新选择。</p>
+        <p role="status">请在「管理模型」中配置或重新选择模型。</p>
       )}
       {warning && <p role="alert">{warning}</p>}
       <div className="pia-setting-heading">

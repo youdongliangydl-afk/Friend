@@ -80,7 +80,7 @@ export class WorkVoiceService {
     const code=(err as {code?:unknown})?.code;
     const issue=code==='permission'||code==='assets'?code:'device';
     const label=issue==='permission'?'没有麦克风权限':issue==='assets'?'请先安装本机语音资源':'语音设备已断开';
-    try {this.emit(c,{type:'state',mode:'error',issue,label,subtitle:'未确认的语音不会发送。'})}
+    try {this.emit(c,{type:'state',mode:'error',issue,label})}
     finally{this.live=undefined}
   }
   private async connect(c:Call) {
@@ -154,11 +154,11 @@ export class WorkVoiceService {
       case 'offline':
         if(c.scope!=='conversation')return this.close('已断开，未发送。');
         this.release(c);
-        this.state(c,'offline','连接中断','已关闭收音，不会重发。');
+        this.state(c,'offline','连接中断','收音已关闭');
         return;
       case 'online':
         if(c.mode==='offline'){
-          this.state(c,'reconnect','连接已恢复','请核对上一条消息，点恢复后继续。');
+          this.state(c,'reconnect','连接已恢复','请核对上一条消息。');
           this.changed(c.sessionId);
         }
         return;
@@ -174,7 +174,7 @@ export class WorkVoiceService {
       case 'interrupt':
         c.latest=undefined;
         c.device?.stopSpeaking();
-        if(c.mode==='speaking')this.state(c,'listening','正在听','朗读已暂停，任务继续。');
+        if(c.mode==='speaking')this.state(c,'listening','正在听','朗读已暂停');
         return;
       case 'submit':
       case 'discard': {
@@ -246,7 +246,7 @@ export class WorkVoiceService {
     if(c.mode==='ending')return;
     const route=routeWorkVoice(c.buffer,c.scope);
     if(['mute','discard','finish','interrupt','locate'].includes(route.kind))return this.commit(c,false);
-    this.state(c,'transcribing','等你说完',route.kind==='blocked'?'语音不会授权敏感操作。':c.buffer);
+    this.state(c,'transcribing','等你说完',route.kind==='blocked'?'请在屏幕确认敏感操作。':c.buffer);
     this.settle(c);
   }
 
@@ -273,7 +273,7 @@ export class WorkVoiceService {
       case 'discard':
         c.device?.stopSpeaking();
         if(once)return this.close('已取消，未发送。');
-        return this.state(c,'listening','正在听','朗读已暂停，任务继续。');
+        return this.state(c,'listening','正在听','朗读已暂停');
       case 'blocked':
       case 'clarify': {
         const message=route.kind==='blocked'?'请在输入框中核对后操作，语音不代替授权。':
@@ -289,7 +289,7 @@ export class WorkVoiceService {
         }
         this.emit(c,{type:'locate',turnId,text:route.text,checkId,ambiguous:route.ambiguous});
         if(once)return this.close('已停止收音');
-        return this.state(c,'listening','正在听','仅查看当前位置，不改动文件。');
+        return this.state(c,'listening','正在听');
       }
       case 'review':
         if(!sameRun(current,turn.binding)){
@@ -298,7 +298,7 @@ export class WorkVoiceService {
         }
         if(once||ending)this.release(c);
         c.review={turnId,binding:{...current}};
-        this.state(c,'waiting','口述调整已转为草稿','先核对文字，再发送给当前会话。');
+        this.state(c,'waiting','口述调整已转为草稿','请核对后发送。');
         this.emit(c,{type:'review',turnId,text:route.text});
         return;
       case 'query':

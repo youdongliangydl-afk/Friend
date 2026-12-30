@@ -157,14 +157,7 @@ function NumberStepper({
   );
 }
 
-const modeHints: Record<DesktopPreferences['advisorMode'], string> = {
-  demand: '主模型在需要时主动咨询顾问。',
-  steps: '按设定的执行步数自动发起审阅。',
-  timer: '按设定的时间间隔自动发起审阅。',
-};
-
 export function AdvisorSettings({ prefs, profiles, busy, change }: Props) {
-  const [showHelp, setShowHelp] = useState(false);
   return (
     <>
       <section className="pref-block">
@@ -174,7 +167,7 @@ export function AdvisorSettings({ prefs, profiles, busy, change }: Props) {
             <span>
               顾问<span className="pref-beta">Beta</span>
               <small>
-                所选顾问会收到当前分支的对话、工具结果和支持的附件，单独计入模型用量。顾问只提供建议，不能执行操作。
+                顾问将收到本分支对话、工具结果和附件，单独计费用量。
               </small>
             </span>
             <input
@@ -204,21 +197,6 @@ export function AdvisorSettings({ prefs, profiles, busy, change }: Props) {
           <div className="pref-row pref-advisor-mode" data-pref-anchor="顾问介入方式">
             <span>
               顾问介入方式
-              <button
-                type="button"
-                className="pref-info"
-                aria-label="顾问介入方式帮助"
-                aria-expanded={showHelp}
-                aria-controls="advisor-mode-help"
-                title="顾问介入方式说明"
-                onClick={() => setShowHelp((value) => !value)}
-              >
-                i
-              </button>
-              <small>{modeHints[prefs.advisorMode]}</small>
-              <small id="advisor-mode-help" hidden={!showHelp} className="pref-mode-help">
-                主模型每次回复算一步，同时调用多个工具仍算一步。新消息会重新计数。按步数审阅会等待顾问，按时间审阅在后台进行。定期审阅时不再由主模型主动咨询。
-              </small>
             </span>
             <select
               aria-label="顾问介入方式"
@@ -257,7 +235,7 @@ export function AdvisorSettings({ prefs, profiles, busy, change }: Props) {
           )}
           <NumberStepper
             label="单次咨询超时"
-            hint="顾问未在此时间内返回时，主模型继续执行。"
+            hint="超时后由主模型继续"
             value={prefs.advisorTimeoutSeconds}
             min={5}
             max={3600}
