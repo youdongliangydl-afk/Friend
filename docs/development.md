@@ -108,6 +108,14 @@ node --test test/pi-package-candidate.test.mjs
 node test/pi-evolution-desktop.mjs
 ```
 
+模型表单和选择器的布局回归需要在浏览器中加载完整的客户端样式。运行 `npm test` 前将 `FRIEND_STYLE_BROWSER` 指向本机 Chrome 可执行文件，或单独运行下面的用例。未指定浏览器时，这些布局用例会跳过。
+
+```sh
+FRIEND_STYLE_BROWSER="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
+  node --import tsx --test test/pi-account-layout.test.ts test/pi-model-form-layout.test.ts \
+  test/pi-model-picker-ui.test.ts test/pi-model-ring.test.ts
+```
+
 [桌面套件](../test/pi-evolution-desktop.mjs)默认在 `output/evolution-时间戳/evolution/` 下保留 `suite.json`、分组日志、回执、截图和样例文件。设置 `FRIEND_PI_TEST_OUTPUT` 可指定一个新的证据根目录。脚本串行启动真实 Electron 和 Pi worker，使用临时项目、独立用户配置与本机回环模型，不请求真实模型或发布消息。验证版本归档时拦截系统打开动作并直接核对即将交给系统的文件字节。
 
 ### 独立签名候选
