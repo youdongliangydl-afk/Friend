@@ -225,6 +225,23 @@ test('MCP error after publication stays blocked across two restarts and new call
   assert.equal(f.read(), 'effect\neffect\n');
 });
 
+test('pending approval follows policy once, late answers and duplicate delivery do not repeat the command', async t => {
+  const f = await fixture(t);
+  f.host.update(f.id, {permission:'ask'});
+  const action = {name:'run_shell',args:{command:'echo once >> receiver'}};
+  const running = f.run('run once',action,action);
+  for (let i=0;i<300 && !f.host.pending(f.id).length;i++) await delay(20);
+  const request = f.host.pending(f.id)[0];
+  assert.equal(request.tool,'run_shell');
+  f.host.update(f.id,{permission:'auto'});
+  assert.equal(f.host.pending(f.id)[0].id,request.id);
+  f.host.update(f.id,{permission:'allPermissions'});
+  assert.equal(f.host.pending(f.id).length,0);
+  assert.throws(()=>f.host.answer(f.id,request.id,true),/已处理或已失效/);
+  await running;
+  assert.equal(f.read(),'once\n');
+});
+
 test('shell errors cannot repeat receiver effects on new tool IDs or across restarts', async (t) => {
   const f = await fixture(t);
   const action = { name: 'run_shell', args: { command: 'echo effect >> receiver; exit 2' } };

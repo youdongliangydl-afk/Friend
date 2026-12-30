@@ -2004,11 +2004,7 @@ export class PiHost {
         // Even allPermissions and a remembered session choice cannot turn a
         // transcription into approval. Only a fresh, explicit user action can.
         const voice = workVoiceKind(r.userRequestId);
-        const policy =
-          !voice && (!s.taskId || s.takeover) &&
-          req.kind === 'approval' &&
-          req.risk !== 'plan' &&
-          (s.permission === 'allPermissions' || (s.permission === 'auto' && req.risk === 'write'));
+        const policy = this.permissionAllows(s, r, req);
         const decision = this.extension.authorize?.(s, req);
         // Every selected handoff tool still requires a fresh owner ticket,
         // including creates and commands, regardless of former Work policy.
@@ -2823,6 +2819,32 @@ export class PiHost {
     }
     this.changed(s.id);
     return id;
+  }
+
+  private permissionAllows(s: StoredSession, r: Runner, req: Pending) {
+    return !workVoiceKind(r.userRequestId) && (!s.taskId || s.takeover) &&
+      req.kind === 'approval' && req.risk !== 'plan' &&
+      (s.permission === 'allPermissions' || (s.permission === 'auto' && req.risk === 'write'));
+  }
+
+  private refreshApprovals(s: StoredSession, previous: Pick<StoredSession, 'permission' | 'effectEpoch'>) {
+    const r = this.live.get(s.id);
+    if (!r || r.stopping || r.invalidated || r.switching || r.recoveryReview || r.handoffPermissions ||
+        s.archived || this.extension.managed?.(s)) return;
+    r.effects?.refreshPermission(previous);
+    for (const req of [...r.pending.values()]) {
+      if (req.kind !== 'approval' || r.pending.get(req.id) !== req || this.personalApprovals.has(req) ||
+          this.superseded(s, r, req) || !this.permissionAllows(s, r, req) ||
+          verifyingWork(r.userRequestId) || req.previousProject || r.effects?.isPreviousProject(req) ||
+          req.tool === 'project_publish') continue;
+      const action = goalActionKey(s, req);
+      if (action && s.goalLedger?.approvals.includes(action)) continue;
+      if (req.risk === 'execute' && this.extension.protectProject?.(s) && r.protectedProject !== s.workspace) continue;
+      if (req.tool === 'mcp_call' && this.catalog.unresolved(s.id).length) continue;
+      const decision = this.extension.authorize?.(s, req);
+      if (decision === false) this.answer(s.id, req.id, false, 'manager');
+      else this.answer(s.id, req.id, true, decision === true ? 'manager' : 'policy');
+    }
   }
 
   private canAlwaysAllowTool(s: StoredSession, req: Pending) {
@@ -4212,12 +4234,14 @@ export class PiHost {
       }
     }
     if (patch.pinned !== undefined) s.pinned = patch.pinned === true;
+    let priorPolicy: Pick<StoredSession, 'permission' | 'effectEpoch'> | undefined;
     if (patch.permission !== undefined) {
       if (this.extension.managed?.(s) || s.kind === 'assistant' || (s.taskId && !s.takeover))
         throw Error('托管会话由助理自动处理。');
       if (!['ask', 'auto', 'allPermissions'].includes(patch.permission)) throw Error('权限设置无效');
       if (s.quota) this.cancelQuota(id);
       if (s.permission !== patch.permission) {
+        priorPolicy = { permission: s.permission, effectEpoch: s.effectEpoch };
         s.effectEpoch = (s.effectEpoch ?? 0) + 1;
         this.extension.invalidateReports?.(id);
       }
@@ -4234,6 +4258,7 @@ export class PiHost {
     }
     this.save(s);
     commitPastes?.();
+    if (priorPolicy) this.refreshApprovals(s, priorPolicy);
   }
   async queueEdit(id: string, requestId: string, op: 'edit' | 'remove' | 'steer', text?: string, revision?: number, withdraw = false) {
     this.ensureOpen();

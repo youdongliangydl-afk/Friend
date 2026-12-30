@@ -268,6 +268,15 @@ export class ToolEffects {
       .run(scope.sid, scope.intent, callId, operationId);
   }
 
+  // Never transfer an approval, a staged proof, a running command or a receipt.
+  refreshPrepared(binding: { scope: EffectScope; operationId: string; callId: string; tool: string; target: string }, authority: string) {
+    const { scope, operationId, callId, tool, target } = binding;
+    return this.db.prepare(`UPDATE pi_tool_effects SET authority=?
+      WHERE sid=? AND operation_id=? AND origin=? AND tool=? AND target=? AND intent=? AND authority=?
+        AND state='prepared' AND approval IS NULL AND proof IS NULL AND receipt IS NULL`)
+      .run(authority, scope.sid, operationId, callId, tool, target, scope.intent, scope.authority).changes === 1;
+  }
+
   // Called inside the existing decision transaction before the worker gets
   // permission. File publication has a second barrier for the staged object.
   approve(scope: EffectScope, operationId: string, request: Pending) {

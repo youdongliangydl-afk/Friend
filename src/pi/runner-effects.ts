@@ -73,7 +73,8 @@ export class RunnerEffects {
     private original: BigIntStats,
   ) {}
 
-  private scope(tool: string, finishingJob = false, previousProject?: true): EffectScope | undefined {
+  private scope(tool: string, finishingJob = false, previousProject?: true,
+    previousPolicy?: Pick<StoredSession, 'permission' | 'effectEpoch'>): EffectScope | undefined {
     const s = this.session,
       r = this.runner;
     if (
@@ -105,7 +106,7 @@ export class RunnerEffects {
       internal && grant ? 'managed' : r.userRequestId,
       'execution',
     ]);
-    const primary = toolAuthorityDigest(s, grant, this.original);
+    const primary = toolAuthorityDigest(previousPolicy ? { ...s, ...previousPolicy } : s, grant, this.original);
     const files = previousProject ? previousFileScope(s, primary) : { workspace: s.workspace, authority: primary };
     if (!files || (previousProject && (grant || (tool !== 'write' && tool !== 'edit') ||
         this.host.extension.managed?.(s) || this.host.extension.isDelegatedChild?.(s)))) return;
@@ -117,6 +118,22 @@ export class RunnerEffects {
       personal: s.kind === 'assistant' || !!grant,
       current: () => this.scope(tool, tool === 'start_job', previousProject)?.authority === files.authority,
     };
+  }
+
+  // A permission change can cross the worker's reserve → request boundary.
+  // Reconstruct the *immediately preceding* scope from current host facts. A
+  // changed project, intent, grant or intervening epoch cannot be revived.
+  refreshPermission(previous: Pick<StoredSession, 'permission' | 'effectEpoch'>) {
+    if (this.session.effectEpoch !== (previous.effectEpoch ?? 0) + 1) return;
+    for (const claim of this.claims.values()) {
+      const {tool, scope} = claim;
+      const prior = this.scope(tool, false, scope.previousProject, previous);
+      if (!prior || prior.authority !== scope.authority || prior.intent !== scope.intent) continue;
+      const next = this.scope(tool, false, scope.previousProject);
+      if (!next || next.intent !== scope.intent || next.workspace !== scope.workspace ||
+          next.personal !== scope.personal || next.isolatedProject !== scope.isolatedProject) continue;
+      if (this.host.catalog.effects.refreshPrepared(claim, next.authority)) claim.scope = next;
+    }
   }
 
   currentCallId(tool?: string) {
