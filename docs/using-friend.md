@@ -6,7 +6,7 @@
 
 ## 0.90.0 使用要点
 
-使用 [v0.90.0 源码](https://github.com/youdongliangydl-afk/Friend/tree/v0.90.0)可按下方步骤[在本机启动](#从源码启动)。已下载的 [0.89.0 安装包](https://github.com/youdongliangydl-afk/Friend/releases/tag/v0.89.0)使用旧版模型连接界面。
+在 Apple Silicon Mac 上可直接[下载安装](#下载安装)，也可以[从源码启动](#从源码启动)。[查看 v0.90.0 更新说明](https://github.com/youdongliangydl-afk/Friend/releases/tag/v0.90.0)
 
 在侧栏切换 Personal 与 Work。切换模式时，原会话、草稿和阅读位置会保留，运行中的任务继续执行。
 
@@ -84,7 +84,7 @@ Work 左栏第一行是「新建会话」。第二行从左到右是搜索、插
 
 ## 下载安装
 
-在 [GitHub Releases](https://github.com/youdongliangydl-afk/Friend/releases/latest) 的 Assets 下下载同一版本的 `Friend-…-macOS-arm64.zip` 和 `SHA256SUMS.txt`，将它们放在同一目录。在这个目录打开终端，执行下面的命令。
+下载 [Friend-0.90.0-macOS-arm64.zip](https://github.com/youdongliangydl-afk/Friend/releases/download/v0.90.0/Friend-0.90.0-macOS-arm64.zip) 和 [SHA256SUMS.txt](https://github.com/youdongliangydl-afk/Friend/releases/download/v0.90.0/SHA256SUMS.txt)，将它们放在同一目录。在这个目录打开终端，执行下面的命令。
 
 ```sh
 shasum -a 256 -c SHA256SUMS.txt
@@ -97,6 +97,8 @@ shasum -a 256 -c SHA256SUMS.txt
 Friend 给每个个人助理分配独立的「个人助理」项目，输入框不再切换默认文件夹。需要在其他项目里工作时，在主对话中明确说出已授权的项目。移交已有 Work 会话时，先核对授权范围，默认只读。
 
 打开 **Personal Agent → 主对话**，告诉助理要交付什么、资料在哪里、哪些地方要先问你。涉及不同文件夹时，把项目和文件名说清楚。
+
+如果核对 Work 成果时提示当前模型尚未获准使用「应用信息」，点击「查看模型授权」，核对所选服务和数据范围。你也可以在「设置 → 数据授权」调整范围。
 
 | 你的意图 | 操作 |
 | --- | --- |
