@@ -288,6 +288,7 @@ export function createPiSettings(
       case 'model': {
         const prior=modelServices.listModelProfiles().find(p=>p.id===action.profileId);
         const destination=action.baseUrl?.trim()||prior?.baseUrl;
+        if(action.provider==='friend-mmx')throw Error('请通过 MiniMax 官方工具连接套餐。');
         if(action.provider==='friend-chatgpt')throw Error('请在模型服务中使用 ChatGPT 套餐授权。');
         if(destination && action.op!=='remove' && accounts.snapshot().services.some(i=>i.company===companyKey(action.provider??prior?.provider,destination)))
           throw Error('该服务已绑定账号，请在模型服务中管理该连接。');

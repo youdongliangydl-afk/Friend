@@ -13,7 +13,8 @@ export type ModelRoute = { provider: string; baseUrl: string; api: ModelApi; lab
 export interface AccountInfo extends ModelRoute {
   company: string;
   accountId: string;
-  method: 'key' | 'chatgpt';
+  method: 'key' | 'chatgpt' | 'mmx';
+  plan?:import('./mmx-contract').MmxPlan;
   identity: string;
   state: AccountState;
   profiles: Array<AccountModel & { id: string; verified?: boolean }>;
@@ -27,8 +28,10 @@ export type AccountSnapshot = {
   locked?: boolean;
 };
 export type ModelAccountAction =
+  | { type:'account'; op:'mmx-check' }
+  | { type:'account'; op:'mmx-progress'; attempt:string }
   | { type:'account'; op:'begin'; attempt:string; route:ModelRoute; apiKey?:string; headers?:Record<string,string>;
-      method:'key'|'chatgpt'; replace?:string; reauthorize?:boolean }
+      method:'key'|'chatgpt'|'mmx'; replace?:string; reauthorize?:boolean }
   | { type:'account'; op:'manage'; attempt:string; accountId:string }
   | { type:'account'; op:'catalog'|'cancel'; attempt:string }
   | { type:'account'; op:'probe'; attempt:string; model:AccountModel; confirmed:true }
@@ -37,6 +40,8 @@ export type ModelAccountAction =
   | { type:'account'; op:'disconnect'|'revoke'|'stop'; accountId:string; confirmed:true }
   ;
 export type AccountReply = {
+  mmx?:import('./mmx-contract').MmxStatus;
+  challenge?:string;
   account?:AccountInfo;
   catalog?:CatalogItem[];
   message?:string;

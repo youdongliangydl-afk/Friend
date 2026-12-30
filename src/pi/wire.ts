@@ -70,6 +70,7 @@ export type ToWorker =
       id: string;
       inputRevision?: number;
       inputOperation?: string;
+      mmxInteractive?: true;
       context?: string;
       transientContext?: string;
       recheckContext?: true;

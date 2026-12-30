@@ -198,7 +198,7 @@ export async function connectModelRuntime(
         const authorizeDispatch = authorize?.(config, context);
         return lazyStream(
           model,
-          () => streamConfiguredModel(model, context, streamOptions, captureQuota, config.modelProxy, attempts, authorizeDispatch),
+          () => streamConfiguredModel(model, context, streamOptions, captureQuota, config.modelProxy, attempts, authorizeDispatch, config.mmx),
           capture && { onEvent: event => {
             if (event.type === 'done') capture.finish(event.message);
           } },

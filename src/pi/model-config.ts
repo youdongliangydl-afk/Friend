@@ -24,6 +24,7 @@ export interface OpenAIConfig extends ModelOptions {
   baseUrl: string;
   model: string;
   modelProfileId?: string;
+  mmx?: import('./mmx-cli').MmxBinding;
   apiKey: string;
   provider?: string;
   /** Desktop model-request proxy URL; loopback hosts are always direct. */
@@ -218,10 +219,14 @@ export function nativeModel(config: OpenAIConfig): {
     thinkingLevelMap = { [thinkingLevel]: effort };
   }
   const reasoning = mode !== 'default';
+  const mmx=config.provider==='friend-mmx';
+  if(mmx!==!!config.mmx || (mmx && (api!=='anthropic-messages'||config.headers||
+     baseUrl!==(config.mmx?.region==='cn'?'https://api.minimax.cn/anthropic':'https://api.minimax.io/anthropic') ||
+     mode!=='default'||config.supportsImages!==false))) throw Error('请重新核对 MiniMax 套餐连接。');
   const subscription = config.provider === 'friend-chatgpt';
   if (subscription && (api !== 'openai-responses' || baseUrl !== 'https://api.openai.com/v1' || config.headers))
     throw Error('请重新核对 ChatGPT 套餐连接。');
-  const provider = subscription ? 'friend-chatgpt' :
+  const provider = mmx?'friend-mmx':subscription ? 'friend-chatgpt' :
     config.api || (config.provider && config.provider !== defaultProvider)
       ? 'friend-' +
         createHash('sha256')
@@ -290,14 +295,18 @@ export async function streamConfiguredModel(
   modelProxy?: string | { handledByHost: true },
   attempts?: import('./provider-usage').ProviderAttempts,
   authorize?: (signal?: AbortSignal) => Promise<void>,
+  mmx?: import('./mmx-cli').MmxBinding,
 ) {
   captureQuota?.(undefined);
-  const upstreamFetch = typeof modelProxy === 'object'
+  if((model.provider==='friend-mmx')!==!!mmx || (mmx&&!attempts?.interactive))
+    throw Error('MiniMax 套餐仅用于你主动发起的文本对话。请为自动任务或辅助工作选择其他服务。');
+  const upstreamFetch = mmx?undefined:typeof modelProxy === 'object'
     ? options?.fetch
     : withModelProxy(modelProxy, options?.fetch ?? globalThis.fetch);
-  if (!upstreamFetch) throw Error('缺少主进程模型请求通道');
+  if (!upstreamFetch&&!mmx) throw Error('缺少主进程模型请求通道');
   const requestOptions: SimpleStreamOptions = {
     ...options,
+    ...(mmx?{maxRetries:0}:{}),
     fetch: async (input, init) => {
       captureQuota?.(undefined);
       if (authorize) {
@@ -305,6 +314,32 @@ export async function streamConfiguredModel(
         await authorize(signal);
         signal?.throwIfAborted();
       }
+      if(mmx){
+        const {mmxRequest,MmxError}=await import('./mmx-cli');
+        const {mmxInput,mmxResponse}=await import('./mmx-messages');
+        if(init?.method!=='POST'||typeof init.body!=='string'||!String(input).startsWith(model.baseUrl+'/v1/messages'))
+          throw Error('MiniMax 请求格式不受支持。');
+        const body=mmxInput(JSON.parse(init.body),model.id);
+        const signal=init.signal??options?.signal??undefined;
+        signal?.throwIfAborted();
+        attempts?.start();
+        try{
+          const reply=await mmxRequest(mmx,model.id,body,signal);
+          signal?.throwIfAborted();
+          const response=mmxResponse(reply,model.id);
+          attempts?.response(200);
+          return response;
+        }catch(error){
+          const state=error instanceof MmxError?error.state:'offline';
+          const status=state==='expired'||state==='mismatch'?401:state==='limited'?429:state==='denied'?403:400;
+          attempts?.response(status);
+          signal?.throwIfAborted();
+          // A local failure is terminal for this user action. No HTTP fallback.
+          const message=error instanceof MmxError?error.message:'官方工具未返回完整文本，请核对模型和响应。';
+          return Response.json({type:'error',error:{type:'invalid_request_error',message}},{status:400});
+        }
+      }
+      if(!upstreamFetch)throw Error('缺少模型请求通道');
       const request = model.provider === 'friend-chatgpt' ? planRequest(input,init) : init;
       const send = upstreamFetch(input, { ...request, redirect: 'manual' });
       attempts?.start();

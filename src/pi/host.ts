@@ -269,6 +269,7 @@ function environment() {
     'TERM',
     'SSL_CERT_FILE',
     'NODE_EXTRA_CA_CERTS',
+    'FRIEND_ISOLATED_TEST',
   ]) {
     if (process.env[name]) env[name] = process.env[name];
   }
@@ -2735,6 +2736,15 @@ export class PiHost {
     reference?: { text: string; current: () => boolean },
   ) {
     const { id, mode } = input;
+    const mmx=this.config.get().profiles.some(p=>(s.profileId?p.id===s.profileId:p.active)&&p.provider==='friend-mmx');
+    if(mmx){
+      if(internal||input.taskOrigin||s.isChild||s.taskId||s.projectDiagnosis||s.managed||
+        s.kind==='task'||s.workMode==='goal'||s.goal?.status==='active'||input.childReport||input.recoveryReview)
+        throw Error('MiniMax 套餐仅适用于主动文本对话，请为自动任务选择其他连接。');
+      if(attachments.length||input.images?.length||input.materialIndex)
+        throw Error('此套餐连接仅支持文本，请移除附件或切换模型。');
+      input.mmxInteractive=true;
+    }
     if (this.extension.matterExecutionAllowed?.(s) === false)
       throw Error('整个事项已暂停或取消，请回主对话核对。');
     if (!input.companionData) this.assertCompanionModel(s, s.profileId, ['chat']);
@@ -2768,7 +2778,7 @@ export class PiHost {
       s.title = Array.from((text || firstMaterial || '新会话').replace(/\s+/g, ' '))
         .slice(0, 32)
         .join('');
-      if (this.generateTitles && s.kind === 'chat' && !s.parentId && !internal && text.length > 12)
+      if (!mmx && this.generateTitles && s.kind === 'chat' && !s.parentId && !internal && text.length > 12)
         r.titleCandidate = { fallback: s.title, requested: false };
     }
     try {

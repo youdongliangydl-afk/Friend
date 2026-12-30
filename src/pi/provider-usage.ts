@@ -5,7 +5,7 @@ import type { AgentSessionEvent } from '@earendil-works/pi-coding-agent';
 import { recordedUsage } from './session-metrics';
 
 export type UsageSource = 'agent' | 'compression' | 'advisor' | 'delivery-review' | 'widget-review';
-type Input = { requestId: string; revision: number; operationId: string };
+type Input = { interactive?:true; requestId: string; revision: number; operationId: string };
 type Attempt = Input & {
   streamId: string;
   sequence: number;
@@ -39,10 +39,12 @@ export class ProviderAttempts {
     private readonly emit: Emit,
   ) {}
 
+  get interactive(){return this.source==='agent'&&!this.retry&&this.input.interactive===true;}
+
   start() {
     this.finish();
     const key: Attempt = {
-      ...this.input,
+      requestId:this.input.requestId,revision:this.input.revision,operationId:this.input.operationId,
       streamId: this.streamId,
       sequence: ++this.sequence,
       source: this.source,
@@ -83,10 +85,10 @@ export class ProviderUsage {
 
   constructor(private readonly deliver: Emit) {}
 
-  bind(input?: { id: string; inputRevision?: number; inputOperation?: string }) {
+  bind(input?: { mmxInteractive?:true; id: string; inputRevision?: number; inputOperation?: string }) {
     const next =
       input?.inputOperation && input.inputRevision
-        ? { requestId: input.id, revision: input.inputRevision, operationId: input.inputOperation }
+        ? { interactive: input.mmxInteractive, requestId: input.id, revision: input.inputRevision, operationId: input.inputOperation }
         : undefined;
     if (this.input?.operationId !== next?.operationId) this.retry = this.summaryRetry = false;
     this.input = next;

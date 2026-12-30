@@ -21,7 +21,7 @@ export const services: readonly Service[] = [
   { id:'deepseek',name:'DeepSeek',detail:'官方 API Key',routes:[
     route('deepseek','中国大陆','https://api.deepseek.com'),
   ]},
-  { id:'minimax',name:'MiniMax',detail:'国内站或国际站',routes:[
+  { id:'minimax',name:'MiniMax',detail:'浏览器授权套餐或标准 API',routes:[
     route('minimax-cn','国内站','https://api.minimax.cn/anthropic',messages),
     route('minimax','国际站','https://api.minimax.io/anthropic',messages),
   ]},
