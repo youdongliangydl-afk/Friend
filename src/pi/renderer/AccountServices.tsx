@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { AccountInfo, AccountMode, AccountModel, AccountReply, ModelAccountAction, ModelRoute } from '../account-contract';
 import type { CatalogItem } from '../model-catalog';
 import { services, serviceCompany, companyKey } from '../model-services';
@@ -12,7 +12,7 @@ import { safeConnectionError } from './model-errors';
 import './account-services.css';
 
 type Page='start'|'settings'|'method'|'plan'|'login'|'key'|'models'|'editor'|'assign'|'account'|'legacy'|'advanced';
-type Confirmation='commitSwap'|'swap'|'disconnect'|'stop'|'revoke'|'test';
+type Confirmation='denied'|'commitSwap'|'swap'|'disconnect'|'stop'|'revoke'|'test';
 type Row=AccountModel & {enabled:boolean;verified?:boolean};
 type Props={settings:Settings;done?:()=>Promise<void>;accountDone?:(id:string)=>Promise<void>;saving?:(active:boolean)=>void;
   permissions?:(id?:string)=>void;advanced?:ReactNode;usage?:ReactNode;showAdvanced?:boolean};
@@ -64,30 +64,60 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
   const [reauth,renew]=useState(false);
   const [saved,setSaved]=useState<string>();
   const [waiting,setWaiting]=useState(false);
+  const modal=useRef<HTMLDialogElement>(null);
   const focus=useRef<HTMLElement|null>(null);
-  const triggers=useRef(new Map<Page,HTMLElement>());
-  function rememberFocus(){
-    const el=document.activeElement;
-    if(el instanceof HTMLElement&&!el.closest('.ma-shade'))triggers.current.set(page,el);
-  }
-  function restoreFocus(target:Page){
-    const old=triggers.current.get(target);
-    if(!old)return;
-    requestAnimationFrame(()=>{
-      const controls=[...(body.current?.querySelectorAll<HTMLElement>('button,input,select')??[])];
-      controls.find(c=>c.tagName===old.tagName&&c.innerText===old.innerText&&c.ariaLabel===old.ariaLabel)?.focus({preventScroll:false});
+  const triggers=useRef(new Map<Page,{control?:string;tag:string;label:string;scroll:number}>());
+  const returning=useRef<Page|undefined>(undefined);
+  function rememberFocus(control:HTMLElement){
+    triggers.current.set(page,{
+      control:control.dataset.maTrigger,tag:control.tagName,
+      label:control.ariaLabel||control.innerText,scroll:body.current?.scrollTop||0,
     });
   }
-  useEffect(()=>{
-    if(!confirm&&focus.current){focus.current.focus();focus.current=null;}
+  function restoreFocus(target:Page){ returning.current=target; }
+  useLayoutEffect(()=>{
+    const panel=body.current;
+    if(!panel)return;
+    const before=returning.current===page?triggers.current.get(page):undefined;
+    returning.current=undefined;
+    panel.scrollTop=before?.scroll??0;
+    if(page==='editor'){
+      panel.querySelector<HTMLInputElement>('.account-editor input:not([readonly]):enabled')?.focus();
+    }else if(before){
+      const controls=Array.from(panel.querySelectorAll<HTMLElement>('button:enabled,input:enabled,select:enabled'));
+      const original=controls.find(el=>before.control
+        ? el.dataset.maTrigger===before.control
+        : el.tagName===before.tag && (el.ariaLabel||el.innerText)===before.label);
+      (original??controls[0])?.focus();
+    }
+  },[page]);
+  useLayoutEffect(()=>{
+    const dialog=modal.current;
+    if(!dialog||!confirm){
+      const prior=focus.current;
+      if(prior?.isConnected)prior.focus();
+      focus.current=null;
+      return;
+    }
+    dialog.showModal();
+    dialog.querySelector('button')?.focus();
+    return ()=>dialog.close();
   },[confirm]);
   const active=useRef(''),lock=useRef(false),body=useRef<HTMLDivElement>(null);
   const chosen=rows.filter(p=>p.enabled&&!p.denied);
+  const boundExpired=!!pending && pending.accountId===account?.accountId &&
+    (account.state==='expired'||problem==='expired');
+  const needle=filter.trim().toLowerCase();
+  const matches=(p:Row)=>(p.model+' '+(p.name||'')).toLowerCase().includes(needle);
+  const eligible=rows.filter(p=>!p.denied&&matches(p));
+  const allSelected=eligible.length>0&&eligible.every(p=>p.enabled);
+  function toggleAll(){
+    setRows(list=>list.map(p=>!p.denied&&matches(p)?{...p,enabled:!allSelected}:p));
+  }
   const legacy=settings.profiles.filter(p=>!p.accountId);
   const archived=snapshot.archived??[];
   const operator=serviceCompany(route.provider,route.baseUrl)||'custom';
   useEffect(()=>()=>{if(active.current)void window.friendPi.act({type:'account',op:'cancel',attempt:active.current}).catch(()=>{});},[]);
-  useEffect(()=>{body.current?.scrollTo(0,0);},[page]);
   function stopDraft(){
     const id=active.current;
     active.current='';lock.current=false;setBusy(false);stage(undefined);setRows([]);search('');notice('');setProblem(undefined);ask(undefined);
@@ -166,6 +196,16 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
       go('models');
     });
   }
+  function refreshCatalog(){
+    if(!pending||boundExpired)return;
+    void run({type:'account',op:'catalog',attempt:active.current},r=>{
+      const catalog=r.catalog??[];
+      if(catalog.length)stage({...pending,catalog});
+      setRows(merge(pending,catalog.length?catalog:pending.catalog??[],rows));
+      notice(r.message||(!catalog.length?'服务未返回目录，请重新获取或手动补录。':''));
+      setProblem(r.state);
+    });
+  }
   function openEdit(index:number){
     edit({index,value:rows[index]||{model:'',source:'manual'}});notice('');go('editor');
   }
@@ -177,7 +217,9 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
     if((value.contextWindow??32768)<=(value.maxOutputTokens??4096)){notice('上下文窗口应大于最大输出。');return;}
     if(value.thinkingMode==='reasoning-effort'&&!value.reasoningEffort){notice('请选择默认推理等级。');return;}
     const item={...value,model,enabled:rows[index]?.enabled??true,verified:false};
-    setRows(index<0?[item,...rows]:rows.map((p,i)=>i===index?item:p));search('');notice('');go('models');
+    setRows(index<0?[item,...rows]:rows.map((p,i)=>i===index?item:p));
+    if(index<0||!matches(item))search('');
+    restoreFocus('models');notice('');go('models');
   }
   const connected=settings.profiles.filter(p=>!p.locked&&!p.unlocking);
   function assignment(){
@@ -226,6 +268,7 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
   }
   function confirmed(){
     const op=confirm;ask(undefined);
+    if(op==='denied'){refreshCatalog();return;}
     if(op==='swap'){replace();return;}
     if(op==='commitSwap'){void save();return;}
     if(op==='test'){
@@ -241,6 +284,11 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
     });
   }
   const actions:Record<Confirmation,[string,string,string]>={
+    denied:['当前账号不具权限',
+      pending?.catalog?.some(item=>item.id===rows[testIndex]?.model&&item.denied)
+        ? '服务商目录将 '+rows[testIndex]?.model+' 标记为不可用，未提供进一步原因。可选择其他型号，或在权限调整后刷新目录。'
+        : '当前套餐目录未列出 '+rows[testIndex]?.model+'。请核对账号和工作区，或选择其他可用型号。',
+      '刷新目录'],
     commitSwap:['确认更换账号','将从 '+account?.identity+' 切换到 '+pending?.identity+'（'+pending?.region+'）。新连接使用'+(pending?.method==='chatgpt'?' ChatGPT 套餐':'标准 API 计费')+'。旧会话保留，模型与资料权限需重新核对。','确认换号'],
     test:['确认测试连接','将向 '+pending?.label+' 的 '+rows[testIndex]?.model+' 发送一条简短文本，可能产生用量。不会发送对话、附件或项目资料。','测试连接'],
     swap:['确认更换账号','仅在新连接成功保存后解除原绑定。旧资料留在本机，不转交历史对话或资料权限。','继续换号'],
@@ -307,22 +355,20 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
         <AccountKeyForm route={route} onChange={r=>{setRoute(r);notice('');}} onConnect={begin} busy={busy}/>];
       case 'models':return ['选择要启用的模型','可同时启用多个型号，稍后再分别选择主模型。',pending&&<div className="ma-stack">
         <div className="ma-line"><ServiceMark id={pending.company}/><div className="ma-grow"><strong>{pending.label}</strong><small>{pending.region} · {pending.identity}</small></div>
-          <button disabled={busy} onClick={()=>void run({type:'account',op:'catalog',attempt:active.current},r=>{
-            const catalog=r.catalog??[];
-            if(catalog.length)stage({...pending,catalog});
-            setRows(merge(pending,catalog.length?catalog:pending.catalog??[],rows));
-            notice(r.message||(!catalog.length?'服务未返回目录，请重新获取或手动补录。':''));setProblem(r.state);
-          })}>刷新目录</button></div>
+          <button disabled={busy||boundExpired} onClick={refreshCatalog}>刷新目录</button></div>
         <div className="ma-line"><input className="ma-grow" type="search" placeholder="搜索模型或接入点 ID" value={filter} onChange={e=>search(e.target.value)}/>
-          {pending.method!=='chatgpt'&&<button disabled={busy} onClick={()=>openEdit(-1)}>手动补录</button>}</div>
-        <div className="ma-list">{rows.map((p,i)=>(p.model+' '+(p.name||'')).toLowerCase().includes(filter.trim().toLowerCase())&&
+          {!!rows.length&&<button type="button" disabled={busy||boundExpired||!eligible.length} onClick={toggleAll}>
+            {allSelected?'取消全选':'全选'}{needle?'筛选结果':''}</button>}
+          {pending.method!=='chatgpt'&&<button data-ma-trigger="manual" disabled={busy||boundExpired} onClick={()=>openEdit(-1)}>手动补录</button>}</div>
+        <div className="ma-list">{rows.map((p,i)=>matches(p)&&
           <div className="ma-item" key={p.model}>
-            <label className="ma-line ma-grow"><input type="checkbox" checked={p.enabled} disabled={busy||p.denied} onChange={()=>setRows(rows.map((r,j)=>j===i?{...r,enabled:!r.enabled}:r))}/>
+            <label className="ma-line ma-grow"><input type="checkbox" checked={p.enabled} disabled={busy||boundExpired||p.denied} onChange={()=>setRows(rows.map((r,j)=>j===i?{...r,enabled:!r.enabled}:r))}/>
               <span className="ma-grow"><strong>{p.name||p.model}</strong><small>{p.name?p.model+' · ':''}{p.source==='catalog'?'服务商目录':'手动补录'} · {p.contextWindow?.toLocaleString()||'窗口未提供'}{p.contextWindow?' Token':''}</small></span></label>
             <small>{p.denied?'无权限':p.verified?'文本已验证':'未验证'}</small>
-            {!p.denied&&<><button disabled={busy} onClick={()=>openEdit(i)}>编辑</button><button disabled={busy} aria-label="测试" title={'测试连接 · '+p.model} onClick={()=>{target(i);ask('test');}}><span aria-hidden="true">▷ </span>测试</button></>}
+            {p.denied?<button disabled={busy||boundExpired} onClick={()=>{target(i);ask('denied');}}>查看原因</button>
+              :<><button data-ma-trigger={'edit:'+p.model} disabled={busy||boundExpired} onClick={()=>openEdit(i)}>编辑</button><button disabled={busy||boundExpired} aria-label="测试"  title={'测试连接 · '+p.model} onClick={()=>{target(i);ask('test');}}><span aria-hidden="true">▷ </span>测试</button></>}
           </div>)}</div>
-      </div>,<button className="ma-primary" disabled={busy||!chosen.length||problem==='expired'} onClick={assignment}>下一步</button>,
+      </div>,<button className="ma-primary" disabled={busy||boundExpired||!chosen.length||problem==='expired'} onClick={assignment}>下一步</button>,
         '已选 '+chosen.length+' 个。读取目录不发起推理，缺失规格使用会话默认值。'];
       case 'editor':return [editing?.index===-1?'手动补录模型':'编辑模型','规格以服务商提供的信息为准，留空时采用会话默认值。',
         editing&&pending&&<AccountModelEditor route={pending} value={editing.value} onChange={value=>edit({...editing,value})} subscription={pending.method==='chatgpt'} manual={true} catalog={pending.catalog?.find(i=>i.id===editing.value.model)}/>,
@@ -335,7 +381,11 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
   }
   const [title,desc,main,footer,hint]=content();
   const top=page==='settings'||(page==='start'&&initial);
-  return <div className={'ma-root'+(initial?' ma-welcome':'')} onClickCapture={e=>{if(!confirm){rememberFocus();focus.current=e.target instanceof Element?e.target.closest('button'):null;}}}
+  return <div className={'ma-root'+(initial?' ma-welcome':'')} onClickCapture={e=>{
+      if(confirm)return;
+      const control=e.target instanceof Element?e.target.closest('button'):null;
+      if(control){rememberFocus(control);focus.current=control;}
+    }}
     onKeyDown={e=>{
     if(e.key==='Escape'&&!e.nativeEvent.isComposing&&(!top||confirm)&&!(busy&&page==='assign')){e.stopPropagation();e.preventDefault();back();}
   }}>
@@ -351,11 +401,27 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
           <button onClick={()=>setWaiting(true)}>{waiting?'完成后请再次确认':'等待工作结束'}</button>
           <button onClick={()=>ask('stop')}>停止相关工作</button>
         </>}
-        {problem==='expired'&&<button onClick={back}>重新连接</button>}</div>}
+        {problem==='expired'&&<button onClick={()=>boundExpired?replace(true):back()}>重新连接</button>}</div>}
       {(footer||hint)&&<div className="ma-footer"><small className="ma-grow">{hint}</small>{footer}</div>}
     </section>
-    {confirm&&<div className="ma-shade"><div role="alertdialog" aria-modal="true" aria-label={actions[confirm][0]} className="ma-dialog ma-stack">
-      <strong>{actions[confirm][0]}</strong><p>{actions[confirm][1]}</p><div className="ma-bar"><button autoFocus onClick={()=>ask(undefined)}>取消</button><button className="ma-primary" onClick={confirmed}>{actions[confirm][2]}</button></div>
-    </div></div>}
+    {confirm&&<dialog ref={modal} role="alertdialog" aria-modal="true" aria-label={actions[confirm][0]}
+      className="ma-dialog ma-stack"
+      onCancel={e=>{e.preventDefault();ask(undefined);}}
+      onKeyDown={e=>{
+        e.stopPropagation();
+        if(e.key==='Escape'&&!e.nativeEvent.isComposing){e.preventDefault();ask(undefined);}
+        if(e.key==='Tab'){
+          const choices=Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled'));
+          const at=choices.indexOf(document.activeElement as HTMLButtonElement);
+          e.preventDefault();
+          choices[(at+(e.shiftKey?-1:1)+choices.length)%choices.length]?.focus();
+        }
+      }}>
+      <strong>{actions[confirm][0]}</strong><p>{actions[confirm][1]}</p>
+      <div className="ma-bar">
+        <button type="button" onClick={()=>ask(undefined)}>{confirm==='denied'?'返回':'取消'}</button>
+        <button type="button" className="ma-primary" onClick={confirmed}>{actions[confirm][2]}</button>
+      </div>
+    </dialog>}
   </div>;
 }

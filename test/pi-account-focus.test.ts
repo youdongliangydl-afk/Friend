@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { build } from 'esbuild';
+import { chromium } from 'playwright-core';
+
+const executablePath=process.env.FRIEND_STYLE_BROWSER;
+test('account editor restores its exact trigger, dialogs stay modal and bulk selection excludes denied models', {
+  skip: !executablePath && 'set FRIEND_STYLE_BROWSER for the isolated renderer',
+  timeout: 60_000,
+},async t=>{
+  const bundle=await build({
+    bundle:true,platform:'browser',format:'iife',jsx:'automatic',write:false,outdir:'out',
+    stdin:{resolveDir:process.cwd()+'/src/pi/renderer',loader:'tsx',contents:`
+      import {createRoot} from 'react-dom/client';
+      import {AccountServices} from './AccountServices';
+      const catalog=Array.from({length:16},(_,i)=>({id:'fixture-'+i,denied:i===2}));
+      const account={company:'custom',accountId:'local',label:'测试网关',baseUrl:'https://fixture.invalid',
+        api:'openai-completions',provider:'custom',method:'key',state:'active',region:'本机',profiles:[],catalog};
+      const settings={profiles:[],modelAccounts:{services:[account],defaults:{}}};
+      window.actions=[];
+      window.friendPi={act:async a=>{
+        window.actions.push(a.op);
+        if(a.op==='manage')return {account,catalog};
+        if(a.op==='catalog')return {catalog:catalog.map(x=>({...x,denied:false}))};
+        throw Error('Unexpected request');
+      }};
+      createRoot(document.querySelector('main')).render(<AccountServices settings={settings}/>);
+    `},
+  });
+  const browser=await chromium.launch({executablePath,headless:true,args:['--disable-background-networking','--use-mock-keychain']});
+  t.after(()=>browser.close());
+  const p=await browser.newPage({offline:true,serviceWorkers:'block',viewport:{width:900,height:680}});
+  p.setDefaultTimeout(6000);
+  const errors:string[]=[];
+  p.on('pageerror',e=>errors.push(e.message));
+  // A local, intercepted secure origin provides the same crypto API as the desktop renderer.
+  await p.route('https://fixture.invalid/',r=>r.fulfill({contentType:'text/html; charset=utf-8',
+    body:'<button>设置后退</button><main></main><button>关闭设置</button>'}));
+  await p.goto('https://fixture.invalid/');
+
+  await p.addStyleTag({content:bundle.outputFiles.find(f=>f.path.endsWith('.css'))!.text});
+  await p.addScriptTag({content:bundle.outputFiles.find(f=>f.path.endsWith('.js'))!.text});
+  const button=(name:string)=>p.getByRole('button',{name,exact:true});
+  await p.locator('.ma-tile').click();
+  await button('更换账号').click();
+  const dialog=p.getByRole('alertdialog');
+  const focused=()=>p.evaluate(()=>document.activeElement?.textContent);
+  assert.equal(await focused(),'取消');
+  for(const [key,label]of [['Tab','继续换号'],['Tab','取消'],['Shift+Tab','继续换号'],['Shift+Tab','取消']]){
+    await p.keyboard.press(key);
+    assert.equal(await focused(),label);
+    assert.ok(await dialog.evaluate(el=>el.contains(document.activeElement)));
+  }
+  await p.keyboard.press('Escape');
+  await dialog.waitFor({state:'hidden'});
+  assert.equal(await focused(),'更换账号');
+  await button('管理模型').click();
+  await p.waitForTimeout(100);
+  assert.deepEqual(errors,[]);
+  const last=p.locator('.ma-item').last().getByRole('button',{name:'编辑',exact:true});
+  for(const action of ['escape','tab','back']){
+    await last.focus();await p.keyboard.press('Enter');
+    await p.locator('.account-editor').waitFor();
+    assert.ok(await p.locator('.account-editor input:focus').count());
+    if(action==='tab')await p.keyboard.press('Tab');
+    if(action==='back')await button('返回').click();
+    else await p.keyboard.press('Escape');
+    await last.waitFor();assert.ok(await last.evaluate(el=>el===document.activeElement));
+  }
+  await button('全选').click();
+  const checked=()=>p.locator('.ma-list input:checked').count();
+  assert.equal(await checked(),15);
+  assert.ok(await p.locator('.ma-list input').nth(2).isDisabled());
+  await button('取消全选').click();assert.equal(await checked(),0);
+  await button('查看原因').click();assert.match(await dialog.innerText(),/fixture-2.*未提供进一步原因/);
+  await p.keyboard.press('Escape');await dialog.waitFor({state:'hidden'});
+  assert.equal(await focused(),'查看原因');
+  await button('查看原因').click();
+  await dialog.getByRole('button',{name:'刷新目录'}).click();
+  await button('查看原因').waitFor({state:'hidden'});
+  await button('全选').click();assert.equal(await checked(),16);
+  const filter=p.getByRole('searchbox');
+  await filter.fill('fixture-15');await button('取消全选筛选结果').click();
+  await filter.fill('');assert.equal(await checked(),15);
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(await p.evaluate(()=>Reflect.get(window,'actions')),['manage','catalog']);
+});
