@@ -141,6 +141,35 @@ test('the Composer model picker uses compact production layout and applies expli
     assert.deepEqual(await ui.calls(), []);
   });
 
+  await t.test('short model names leave enough room to display their full service names', async sub => {
+    const ui = await open({ shortModelNames: true });
+    sub.after(ui.close);
+    await ui.page.evaluate(async () => { await document.fonts.ready; });
+    const clipped: { surface: string; text?: string; clientWidth: number; scrollWidth: number }[] = [];
+    for (const [id, model, service] of [['primary', 'iris-main', '鸢尾服务'], ['other', 'violet-plus', '紫罗兰服务']]) {
+      async function check(surface: string, row: Locator) {
+        for (const [selector, text] of [['.pmp-name > :first-child', model], ['.pmp-service', '· ' + service]]) {
+          const actual = await row.locator(selector).evaluate(el => ({
+            text: el.textContent?.trim(), clientWidth: el.clientWidth, scrollWidth: el.scrollWidth,
+          }));
+          assert.equal(actual.text, text);
+          assert(actual.clientWidth > 0, `${surface}: ${text} has no visible width`);
+          if (actual.scrollWidth > actual.clientWidth) clipped.push({ surface, ...actual });
+        }
+      }
+      await ui.draw({ profileId: id });
+      await check('composer trigger', ui.trigger);
+      await ui.trigger.click();
+      const choice = ui.panel.locator('.pi-choose-profile');
+      await check('quick menu row', choice);
+      await choice.click();
+      await check('model list row', ui.option(id));
+      await ui.page.mouse.click(1, 1);
+      await ui.panel.waitFor({ state: 'hidden' });
+    }
+    assert.deepEqual(clipped, [], 'each displayed name must fit its available text width');
+  });
+
   await t.test('direct list distinguishes unnamed services sharing a model ID without exposing endpoint secrets', async sub => {
     const ui = await open({ personal: true, permission: 'chat', duplicateModels: true, noReasoning: true });
     sub.after(ui.close);

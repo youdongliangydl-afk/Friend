@@ -33,7 +33,7 @@
   }
   .pi-picker-anchor.pmp-inline {
     flex: 0 1 auto;
-    max-width: min(295px, 60cqi);
+    max-width: min(320px, 60cqi);
   }
   .pmp-inline .pi-model-button {
     min-width: 0;

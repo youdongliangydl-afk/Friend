@@ -12,6 +12,7 @@ export type PickerFixtureOptions = {
   profileId?: string;
   otherProfiles?: number;
   duplicateModels?: boolean;
+  shortModelNames?: boolean;
   noReasoning?: boolean;
   attachments?: string[];
   rejectNextSwitch?: boolean;
@@ -66,10 +67,12 @@ const act: Act = async action => {
 function draw(overrides: PickerFixtureOptions) {
   Object.assign(options, overrides);
   const work = !options.personal;
+  const iris = options.shortModelNames ? { providerName: '鸢尾服务' } : undefined;
+  const violet = options.shortModelNames ? { model: 'violet-plus', providerName: '紫罗兰服务' } : undefined;
   const profiles: Profile[] = [
-    { ...primary, locked: !!options.locked, ...(options.noReasoning && {
+    { ...primary, ...iris, ...(iris && { model: 'iris-main' }), locked: !!options.locked, ...(options.noReasoning && {
       thinkingMode: 'default', reasoningEffort: undefined, reasoningEffortLevels: undefined,
-    }) }, same, other,
+    }) }, { ...same, ...iris }, { ...other, ...violet },
     { ...other, id: 'locked', model: 'Fixture-Locked', locked: true },
     { ...other, id: 'recovering', model: 'Fixture-Recovering', locked: true, unlocking: true },
     ...Array.from({ length: options.otherProfiles ?? 0 }, (_, i) => ({ ...other,
