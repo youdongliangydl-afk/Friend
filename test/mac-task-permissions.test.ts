@@ -55,3 +55,16 @@ test('an enabled preference alone never announces a usable image route', () => {
   assert.match(limited.model, /云端 · 应用信息或电脑感知授权不足/);
   assert.doesNotMatch(limited.model, /视觉资料未授权/);
 });
+
+test('model status omits the duplicate heading without hiding the destination or changing access', () => {
+  const unavailable = {label:'当前模型不可用', destination:'unknown' as const, vision:false, granted:false, readable:false};
+  const info = computerCapabilities({...original, screenModel:unavailable, policy:{...original.policy, screenPerception:true}});
+  assert.equal(info.model, '不可用 · 去向待核对 · 授权待核对');
+  assert.equal(info.screenReady, false);
+  assert.match(info.screenStatus, /待核对模型/);
+  assert.equal(unavailable.label, '当前模型不可用');
+  for (const destination of ['local', 'remote'] as const) {
+    const named = computerCapabilities({...original, screenModel:{...original.screenModel!, label:'当前模型不可用', destination}});
+    assert.equal(named.model, '当前模型不可用 · ' + (destination === 'local' ? '本机' : '云端') + ' · 视觉资料已授权');
+  }
+});

@@ -234,7 +234,7 @@ function DesktopPermissions({ state, info, pending, save, onOpenModel, onOpenSys
           <Switch label="屏幕感知" description={screenText} checked={screen} disabled={screenBusy}
             onChange={() => save({ screenPerception: !screen })} />
         </header>
-        <p id={screenText}>优先读控件，按需查看局部、窗口或屏幕画面。已授权范围内无需逐次确认。</p>
+        <p id={screenText}>可查看局部、窗口或屏幕画面。已授权范围内无需逐次确认。</p>
         <div className="mac-task-status">
           <span role="status" data-active={info.screenReady}>
             {info.screenStatus}

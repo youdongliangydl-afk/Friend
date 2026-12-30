@@ -34,10 +34,11 @@ export function computerCapabilities(state: MacState) {
         ? '明确要求后可共享目标窗口截图' : ''].filter(Boolean).join('，') + '。';
   const destination = screenModel && { local: '本机', remote: '云端', unknown: '去向待核对' }[screenModel.destination];
   const model = screenModel ? [
-    screenModel.label, destination, screenModel.destination === 'unknown' ? '授权待核对' :
+    screenModel.destination === 'unknown' && screenModel.label === '当前模型不可用' ? '不可用' : screenModel.label,
+    destination, screenModel.destination === 'unknown' ? '授权待核对' :
       screenModel.readable === false ? '应用信息或电脑感知授权不足' :
       !screenModel.vision ? '不支持图片' : screenModel.granted ? '视觉资料已授权' : '视觉资料未授权',
-  ].join(' · ') : '当前模型与视觉资料授权待核对';
+  ].join(' · ') : '去向与视觉授权待核对';
   const system = [accessibility ? '辅助功能已授权' : '辅助功能未授权',
     screenCapture ? '录屏已授权' : '录屏未授权'].join(' · ');
   const screenBlocker = state.paused ? '暂停中' :
