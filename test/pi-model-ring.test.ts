@@ -45,21 +45,30 @@ if (executablePath) test('Personal and Work share one main-model ring, live read
       const root = createRoot(document.querySelector('#root'));
       const noop = () => {};
       window.calls = [];
-      const action = async () => { window.calls.push('action'); return {}; };
+      const action = async (request) => {
+        window.calls.push(request ?? 'action');
+        if (request?.type === 'compact' && window.deferCompact) {
+          await new Promise((resolve, reject) => {
+            window.finishCompact = error => error ? reject(Error(error)) : resolve();
+          });
+        }
+        return {};
+      };
       window.friendPi = {
         prepareSession: async () => {}, changed: () => noop, companionChanged: () => noop,
         conversationSources: async () => [],
       };
-      window.draw = ({usage, work = false, showContext = true, model, running, draft = ''}) => {
+      window.draw = ({usage, work = false, showContext = true, model, running, draft = '', history = true}) => {
         const profiles = [
-          {id:'primary', model, active:true, locked:false, baseUrl:'', reasoningEffort:'max'},
+          {id:'primary', model, active:true, locked:false, baseUrl:'', reasoningEffort:'max',
+            thinkingMode:'reasoning-effort', reasoningEffortLevels:['low','medium','high','max']},
           {id:'review', model:'Review', active:false, locked:false, baseUrl:''},
         ];
         const settings = { profiles, defaultMode:'steer', permission:'ask', desktop:{showContext, advisorEnabled:true, theme:'system'} };
         applyAppearance(desktopPrefs(settings));
         const session = { id:work?'work':'personal', kind:work?'chat':'assistant', title:'讨论', workspace:'/fixture',
           model, profileId:'primary', permission:'ask', status:running?'running':'idle', advisorProfileId:work?'review':undefined };
-        const view = { session, messages:[{id:'1',role:'user',text:'整理要点',at:1}], pending:[], delta:'',
+        const view = { session, messages:history?[{id:'1',role:'user',text:'整理要点',at:1}]:[], pending:[], delta:'',
           tools:[], queue:[], contextUsage:usage, metrics:{cacheHitPercent:23,contextPercent:90} };
         root.render(<div data-mode="development" data-workspace-mode={session.id}
           className={'pi-app pi-sidebar-hidden' + (work?'':' pi-assistant-page')}>
@@ -71,7 +80,7 @@ if (executablePath) test('Personal and Work share one main-model ring, live read
                   compactWork={work} workRoot={work} workCall={work?{session,unconfirmed:[]}:undefined}
                   personalMain={!work} personalCall={work?undefined:{start:action}}
                   focusVersion={0} act={action} setDraft={noop} setAttachments={noop}
-                  onSettings={action} onQuoteChange={noop} onSend={action}/>
+                  onSettings={action} onModelOptions={action} onQuoteChange={noop} onSend={action}/>
               </div>
             </div>
           </main>
@@ -91,7 +100,7 @@ if (executablePath) test('Personal and Work share one main-model ring, live read
   await page.setContent('<!doctype html><html lang="zh-CN"><body><div id="root"></div></body></html>');
   await page.addStyleTag({ content: bundle.outputFiles.find(f => f.path.endsWith('/renderer.css'))!.text });
   await page.addScriptTag({ content: bundle.outputFiles.find(f => f.path.endsWith('/stdin.js'))!.text });
-  type Options = {work?: boolean; showContext?: boolean; model?: string; running?: boolean; draft?: string};
+  type Options = {work?: boolean; showContext?: boolean; model?: string; running?: boolean; draft?: string; history?: boolean};
   async function draw(usage: View['contextUsage'], options: Options = {}) {
     await page.evaluate(data => Reflect.get(window, 'draw')(data), { usage, model: binding.model, ...options });
     await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
@@ -121,6 +130,7 @@ if (executablePath) test('Personal and Work share one main-model ring, live read
   const details = page.getByRole('dialog', { name: '上下文详情' });
   const model = page.locator('.pi-model-button');
   const picker = page.getByRole('dialog', { name: '会话模型选项' });
+  const advisorPicker = page.getByRole('dialog', { name: '顾问选项' });
   const voice = page.getByRole('button', { name: '语音输入或持续通话' });
   async function layout(expectedButtons = 5) {
     assert.equal(await ring.count(), 1);
@@ -189,19 +199,48 @@ if (executablePath) test('Personal and Work share one main-model ring, live read
   await model.click();
   await picker.waitFor();
   assert.equal(await details.count(), 0);
-  await picker.getByRole('button', {name: /上下文空间/}).click();
-  await page.locator('.cu-inline').waitFor();
-  await checkBar();
+  assert.equal(await picker.getByRole('button', {name: /上下文空间|压缩设置|立即压缩/}).count(), 0);
   await ring.click();
   await details.waitFor();
+  await checkBar();
   assert.equal(await picker.count(), 0);
+  const settings = details.getByRole('button', { name: '压缩设置' });
+  const compact = details.getByRole('button', { name: '立即压缩' });
+  await page.evaluate(() => Reflect.set(window, 'deferCompact', true));
+  await compact.click();
+  assert(await compact.isDisabled());
+  assert.equal(await compact.getAttribute('aria-busy'), 'true');
+  await page.evaluate(() => Reflect.get(window, 'finishCompact')('压缩请求失败，请重试。'));
+  const failure = details.getByRole('alert');
+  await failure.waitFor();
+  assert.equal(await failure.innerText(), '压缩请求失败，请重试。');
+  await compact.click();
+  await page.evaluate(() => Reflect.get(window, 'finishCompact')());
+  await details.locator('button[aria-busy=true]').waitFor({ state: 'hidden' });
+  assert.equal(await failure.count(), 0);
+  assert(await details.isVisible());
+  assert.equal(await compact.isDisabled(), false);
+  await settings.click();
+  await details.waitFor({ state: 'hidden' });
+  await page.evaluate(() => Reflect.set(window, 'deferCompact', false));
+  await draw(next, {history: false});
+  await ring.click();
+  assert(await compact.isDisabled());
+  await draw(next, {running: true});
+  assert(await compact.isDisabled());
   await draw(next, {showContext: false});
   assert.equal(await ring.count(), 0);
   assert.equal(await details.count(), 0);
   assert.equal(await tip.count(), 0);
   await model.click();
-  await picker.getByRole('button', {name: /上下文空间/}).waitFor();
+  await picker.locator('.pi-choose-profile').press('Shift+F10');
   assert.equal(await picker.getByText(/已用/).count(), 0);
+  await picker.getByRole('button', {name: '上下文空间'}).click();
+  await page.locator('.cu-inline').waitFor();
+  await checkBar();
+  await picker.getByRole('button', {name: '立即压缩'}).click();
+  await picker.getByRole('button', {name: '压缩设置'}).click();
+  await picker.waitFor({ state: 'hidden' });
   await page.mouse.click(1,1);
   await page.mouse.move(1,1);
 
@@ -231,9 +270,9 @@ if (executablePath) test('Personal and Work share one main-model ring, live read
   await draw(initial, {work: true});
   await model.click();
   await picker.locator('.pi-advisor-entry').click();
-  await picker.getByText('选择顾问模型').waitFor();
+  await advisorPicker.getByRole('combobox', { name: '搜索顾问模型' }).waitFor();
   assert.equal(await ring.count(), 1);
-  assert.equal(await picker.locator('.cu-ring').count(), 0);
+  assert.equal(await advisorPicker.locator('.cu-ring').count(), 0);
   await page.mouse.click(1,1);
   await voice.click();
   await page.getByRole('group', { name: '语音方式' }).waitFor();
@@ -284,6 +323,8 @@ if (executablePath) test('Personal and Work share one main-model ring, live read
   await page.keyboard.press('Escape');
   await expanded.waitFor({state: 'hidden'});
   assert.equal(await page.getByRole('textbox', {name: '输入消息'}).inputValue(), draft);
-  assert.deepEqual(await page.evaluate(() => Reflect.get(window, 'calls')), []);
+  const request = { type: 'compact', id: 'personal' };
+  assert.deepEqual(await page.evaluate(() => Reflect.get(window, 'calls')),
+    [request, request, '压缩模型', request, '压缩模型']);
   assert.deepEqual(errors, []);
 });

@@ -83,9 +83,9 @@ test('a connection in progress does not show errors or offer unavailable roles e
   assert.equal(agentUsable(settings({ ...recovering, locked: false }), defaultAgentProfiles()[0]), false);
 });
 
-test('failed automatic restoration points to connection testing and editing without discarding model choices', () => {
+test('failed automatic restoration retains its model, reports the failed connection and keeps it disabled', () => {
   const views = surfaces(unavailable);
-  for (const key of ['library', 'picker', 'reviewer', 'assistant', 'agents', 'role'] as const) {
+  for (const key of ['library', 'reviewer', 'assistant', 'agents', 'role'] as const) {
     assert.match(views[key], /测试连接/);
     assert.match(views[key], /编辑/);
   }
@@ -93,6 +93,7 @@ test('failed automatic restoration points to connection testing and editing with
   assert.doesNotMatch(views.library, /历史连接测试成功|aria-label="测试连接"[^>]*disabled/);
   assert.match(views.library, /<button data-model-origin="edit-saved">编辑<\/button>/);
   assert.match(views.picker, /type="range"[^>]*disabled/);
-  assert.match(views.picker, /<button[^>]*class="pmp-action"[^>]*>(?:(?!<\/button>)[\s\S])*模型设置\s*(?:<svg[^>]*>.*?<\/svg>)?\s*<\/button>/);
+  assert.match(views.picker, /role="status">连接不可用，请检查模型设置。/);
+  assert.match(views.picker, /aria-label="选择模型 · stored-model/);
   assert.match(views.assistant, /stored-model/);
 });

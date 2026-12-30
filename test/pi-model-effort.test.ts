@@ -14,7 +14,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { PiHost } from '../src/pi/host';
 import { nativeModel, streamConfiguredModel, validateModelConfig } from '../src/pi/model-config';
 import { aliasKey } from '../src/pi/renderer/profile-labels';
-import { effortHue, effortPreview, levelLabel, matchingModels, prioritizedModels, recentGroup } from '../src/pi/renderer/model-picker-options';
+import { effortPreview, levelLabel, matchingModels } from '../src/pi/renderer/model-picker-options';
 import {
   configurableReasoningEfforts,
   protocolReasoningEfforts,
@@ -30,14 +30,12 @@ const profile: Profile = {
   reasoningEffort: 'medium', reasoningEffortLevels: levels,
 };
 
-test('the picker keeps the configured order, previews the literal tier and grades each level from cool to warm', () => {
+test('the picker keeps the configured order and previews the literal tier', () => {
   assert.deepEqual(thinkingChoices(profile), levels);
-  const { value, title, hue } = effortPreview(profile, 'max');
-  assert.deepEqual({ value, title, hue }, { value: 4, title: 'Max', hue: 85 });
+  const { value, title } = effortPreview(profile, 'max');
+  assert.deepEqual({ value, title }, { value: 4, title: 'Max' });
   assert.equal(effortPreview(profile, 'max', 5).title, 'Ultra');
-  assert.equal(effortPreview(profile, 'max', 5).hue, 54);
   assert.equal(effortPreview(profile, 'max', 6).title, 'Persistent');
-  assert.equal(effortPreview(profile, 'max', 6).hue, 30);
   assert.equal(effortPreview(profile, 'discontinued').stale, true);
   assert.equal(effortPreview(profile).title, 'Medium');
   assert.equal(levelLabel(profile), 'Default');
@@ -45,24 +43,22 @@ test('the picker keeps the configured order, previews the literal tier and grade
   assert.equal(profile.reasoningEffort, 'medium');
 });
 
-test('slider and advisor share distinct hues for every configured rank, without grading binary modes', () => {
+test('the slider preview addresses every native rank, including dense custom scales', () => {
   for (const size of [2, 3, 4, 6, 7, 9, 13, 32]) {
     const ranks = Array.from({ length: size }, (_, i) => 'custom-' + i);
     const settings = { ...profile, reasoningEffortLevels: ranks };
-    const colors = ranks.map((value, i) => {
-      const hue = effortPreview(settings, value).hue;
-      assert.equal(hue, effortHue(i, ranks.length));
-      assert.equal(hue, effortPreview(settings, ranks[0], i).hue);
-      return hue!;
-    });
-    assert.equal(new Set(colors).size, size);
-    assert.equal(colors[0], 264);
-    assert.equal(colors.at(-1), 30);
-    assert.ok(colors.every((hue, i) => !i || hue < colors[i - 1]));
+    for (const [i, rank] of ranks.entries()) {
+      const committed = effortPreview(settings, rank);
+      const preview = effortPreview(settings, ranks[0], i);
+      assert.equal(committed.index, i);
+      assert.equal(committed.value, i);
+      assert.equal(preview.value, i);
+      assert.equal(preview.title, levelLabel(settings, rank));
+      assert.equal(preview.effective, ranks[0]);
+    }
   }
-  assert.equal(effortPreview(profile, 'removed').hue, undefined);
-  assert.equal(effortHue(0, 1), undefined);
-  assert.equal(effortPreview({ ...profile, thinkingMode: 'enable-thinking' }, 'enabled').hue, undefined);
+  assert.equal(effortPreview(profile, 'removed').index, -1);
+  assert.equal(effortPreview({ ...profile, thinkingMode: 'enable-thinking' }, 'enabled').title, '开启');
 });
 
 test('grouped search matches provider, alias and model together, preserves same-name services and hidden rules', () => {
@@ -79,9 +75,7 @@ test('grouped search matches provider, alias and model together, preserves same-
   assert.deepEqual(search('hidden', hidden.id), [[hidden]]);
   const more = { ...other, id: 'more' };
   const groups = matchingModels([profile, other, hidden, more], aliases, suppressed, undefined, '');
-  const ordered = prioritizedModels(groups, other.id, undefined, [hidden.id, 'removed', profile.id]);
-  assert.deepEqual(ordered.get(recentGroup), [other, profile]);
-  assert.deepEqual([...ordered.values()], [[other, profile], [more]]);
+  assert.deepEqual([...groups.values()], [[profile], [other, more]]);
 });
 
 test('extended effort values must be explicitly configured and never expand fixed or boolean protocols', () => {
@@ -125,21 +119,23 @@ test('Work and Personal render the same graded model selector and only eligible 
       disabled: false, adjust: unexpected, choose: unexpected, manage: unexpected,
       advisor: label === '会话模型' ? { id: profile.id, choice: 'max', choose: unexpected } : undefined,
     }));
-    assert.match(html, /--effort-hue:30/);
+    assert.match(html, /--pmp-ratio:1;--pmp-purple:302/);
     assert.match(html, /aria-valuetext="Persistent"/);
     assert.match(html, /aria-label="恢复默认"/);
+    assert.equal(html.match(/<i data-filled="true"/g)?.length, levels.length);
     assert.equal(html.includes('pi-advisor-entry'), label === '会话模型');
-    if (label === '会话模型') assert.match(html, /graded Max/);
+    if (label === '会话模型') assert.match(html, /graded[^<]*Max/);
   }
   const menu = renderToStaticMarkup(createElement(AdvisorLevelMenu, {
-    profile, choice: 'max', name: 'graded', primary: 'other · Persistent', enabled: false, disabled: false,
+    profile, choice: 'max', name: 'graded', enabled: false, disabled: false,
     onBack: unexpected, onSelect: unexpected, onClose: unexpected,
   }));
-  assert.match(menu, /主模型仍为 .*other · Persistent/);
+  assert.match(menu, /只读 · 用量另计/);
   assert.match(menu, /aria-label="顾问思考强度"/);
   assert.match(menu, /aria-valuetext="Max"/);
-  assert.equal(menu.match(/aria-pressed="true"/g)?.length, 1);
-  assert.equal(menu.match(/aria-pressed=/g)?.length, levels.length);
+  assert.equal(menu.match(/<i data-filled="true"/g)?.length, 5);
+  assert.equal(menu.match(/<i data-filled=/g)?.length, levels.length);
+  assert.doesNotMatch(menu, /aria-pressed=/);
   assert.match(menu, /data-tier="max"/);
   assert.match(menu, /启用顾问/);
 });
@@ -274,7 +270,7 @@ test('real worker uses separate main and advisor choices, persists both, clears 
   assert.deepEqual(await send('off'), [main('ultra')]);
 });
 
-test('切换确认按目标服务显示数据差异，已授权、未就绪及独立 Work 采用各自边界', async () => {
+test('Personal 单轮授权、Work 主模型直切和顾问审阅分别采用各自的数据边界', async () => {
   const { ModelSwitchConfirmation, modelDifference } = await import('../src/pi/renderer/ModelSwitchConfirmation');
   const target = { ...profile, id: 'second', baseUrl: 'https://other.invalid' };
   const boundary = {
@@ -289,10 +285,11 @@ test('切换确认按目标服务显示数据差异，已授权、未就绪及�
   assert.deepEqual(diff.once, { identity: 'destination', revision: 42, attachments: ['/test/file.txt'] });
   const unexpected = () => assert.fail('rendering should not modify a binding or grant');
   const html = renderToStaticMarkup(createElement(ModelSwitchConfirmation, {
-    change: diff, onCancel: unexpected, onConfirm: unexpected,
+    change: diff, retry: true, onCancel: unexpected, onConfirm: unexpected,
   }));
   assert.match(html, /仅本次允许/);
   assert.match(html, /保留原模型/);
+  assert.match(html, /草稿已保留，确认后请再次发送/);
   assert.match(html, /file.txt/);
   assert.doesNotMatch(html, /\/test\//);
   assert.notEqual(modelDifference({ ...boundary, attachments: [] }, target, profile, false)?.scope, diff.scope);
@@ -300,6 +297,7 @@ test('切换确认按目标服务显示数据差异，已授权、未就绪及�
     target, profile, false), undefined);
   assert.throws(() => modelDifference({ ...boundary, personal: undefined }, target, profile, false), /权限状态/);
   const work = { ...boundary, owner: undefined, personal: undefined };
+  assert.equal(modelDifference(work, target, profile, false), undefined);
   assert.equal(modelDifference(work, profile, profile, true), undefined);
   const advisor = modelDifference(work, target, profile, true)!;
   assert.equal(advisor.advisor, true);
