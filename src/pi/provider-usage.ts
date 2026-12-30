@@ -1,3 +1,4 @@
+import type { Balance } from './subscription';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import type { Usage } from '@earendil-works/pi-ai';
@@ -15,7 +16,7 @@ type Attempt = Input & {
 };
 
 export type UsageEvent = Attempt &
-  ({ phase: 'start' } | { phase: 'finish'; elapsedMs: number; httpStatus?: number; tokens?: number });
+  ({ phase: 'start' } | { phase: 'finish'; elapsedMs: number; httpStatus?: number; tokens?: number; balance?: Balance });
 
 type Emit = (event: UsageEvent) => void;
 const sourceContext = new AsyncLocalStorage<UsageSource | 'unrelated'>();
@@ -30,7 +31,7 @@ export function withUsageSource<T>(source: UsageSource | 'unrelated', call: () =
 export class ProviderAttempts {
   private readonly streamId = randomUUID();
   private sequence = 0;
-  private active?: { key: Attempt; start: number; httpStatus?: number };
+  private active?: { key: Attempt; start: number; httpStatus?: number; balance?: Balance };
 
   constructor(
     private readonly input: Input,
@@ -55,7 +56,8 @@ export class ProviderAttempts {
     this.emit({ ...key, phase: 'start' });
   }
 
-  response(status: number) {
+  response(status: number, balance?: Balance) {
+    if (this.active && balance) this.active.balance = balance;
     if (this.active) this.active.httpStatus = status;
     // Do not charge the adapter's backoff timer to a failed request.
     if (status < 200 || status >= 300) this.finish();
@@ -71,6 +73,7 @@ export class ProviderAttempts {
       phase: 'finish',
       elapsedMs: Math.max(0, Math.round(performance.now() - attempt.start)),
       httpStatus: attempt.httpStatus,
+      ...(attempt.balance && { balance: attempt.balance }),
       tokens,
     });
   }

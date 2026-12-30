@@ -91,7 +91,7 @@ import {
 
 export interface Config {
   ready?: Promise<unknown>;
-  reportAccountUsage?:(id:string,status:number|undefined,tokens?:number)=>void;
+  reportAccountUsage?:(id:string,status:number|undefined,tokens?:number,balance?:import('./subscription').Balance)=>void;
   get(): Settings;
   desktop?(): Settings['desktop'];
   model(profileId?: string): OpenAIConfig;
@@ -1748,7 +1748,7 @@ export class PiHost {
             this.bindReviewUsage(s, e.event.requestId);
           this.reviewUsage.record(s.id, e.event);
           if(e.event.phase==='finish'&&e.event.source==='agent'&&s.profileId)
-            this.config.reportAccountUsage?.(s.profileId,e.event.httpStatus,e.event.tokens);
+            this.config.reportAccountUsage?.(s.profileId,e.event.httpStatus,e.event.tokens,e.event.balance);
         } catch { /* Missing cost telemetry cannot cause work to be repeated. */ }
         break;
       case 'modelActivity':

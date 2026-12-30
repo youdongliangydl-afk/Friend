@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AccountInfo, AccountModel, AccountReply, AccountSnapshot, ModelAccountAction, ModelRoute } from './account-contract';
+import { freshBalance, type Balance } from './subscription';
 import { authorizeChatGPT, canUsePlan, refreshChatGPT, revokeChatGPT, type ChatGPTGrant } from './chatgpt-auth';
 import { companyKey, sameAccountRoute } from './model-services';
 import { requestDirectory } from './account-directory';
@@ -311,7 +312,30 @@ export function createModelAccounts(o:Options) {
     for(const p of o.legacy())if(companyKey(p.provider,p.baseUrl)===company)ids.push(p.id);
     if(ids.length&&guard(ids,stop)) throw new Busy();
   }
+  // In-memory only. Changing credentials invalidates even an outstanding read.
+  const balances = new WeakMap<Credential,Balance>();
+  const requests = new WeakMap<Credential,Promise<Balance>>();
+  async function balanceFor(id:string):Promise<AccountReply> {
+    const e=data.entries.find(x=>x.info.accountId===id);
+    const auth=e?.auth;
+    if(!e||!auth||locked||loading||closed||retiring.has(id)||denied.has(auth)||inactive({...e.info,state:state(e)}))return {};
+    const cached=freshBalance(balances.get(auth));
+    if(auth.grant)return {balance:cached};
+    if(!auth.mmx)return {};
+    if(cached && Date.now()-cached.sampledAt<12_000)return {balance:cached};
+    let request=requests.get(auth);
+    if(!request){
+      request=mmxInspect(binding(e),AbortSignal.timeout(12000)).then(r=>r.balance).finally(()=>requests.delete(auth));
+      requests.set(auth,request);
+    }
+    const balance=await request;
+    const latest=current(e.info.company);
+    if(closed||!latest||latest.auth!==auth||latest.info.accountId!==id||retiring.has(id)||denied.has(auth)||inactive({...latest.info,state:state(latest)}))return {};
+    balances.set(auth,balance);
+    return {balance};
+  }
   async function execute(a:ModelAccountAction,guard:AccountGuard):Promise<AccountReply>{
+    if(a.op==='balance')return balanceFor(a.accountId);
     if(a.op==='mmx-check'){
       await mmxCheck(mmxBinding(o.dir,'00000000-0000-0000-0000-000000000000','cn'));
       return {mmx:'ready'};
@@ -510,9 +534,11 @@ export function createModelAccounts(o:Options) {
   // An M Plan 200 is emitted only after a complete, validated message.
   // Other providers require separately recorded usage to prove text use.
   // HTTP 403 alone says nothing about whether an individual model is denied.
-  function report(id:string,status?:number,tokens?:number){
+  function report(id:string,status?:number,tokens?:number,balance?:Balance){
     const e=data.entries.find(x=>x.info.profiles.some(p=>p.id===id));
     if(!e||!e.auth||inactive(e.info)||closed)return;
+    if(e.auth.grant && balance && !denied.has(e.auth) && !retiring.has(e.info.accountId) &&
+        balance.sampledAt >= (balances.get(e.auth)?.sampledAt ?? 0)) balances.set(e.auth,balance);
     const ok=status!==undefined&&status>=200&&status<300&&(!!tokens||!!e.auth.mmx);
     const state=ok?'active':status===401?'expired':status===429?'limited':status===undefined?'offline':undefined;
     if(e.auth.mmx&&e.info.plan&&status===429){

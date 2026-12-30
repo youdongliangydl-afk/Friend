@@ -161,11 +161,12 @@ export function mmxCatalog(region:MmxRegion,q:Dict):{plan:MmxPlan;catalog:Catalo
   });
   return {plan:{region,hints,unavailable,exhausted,general},catalog};
 }
+import { miniMaxBalance } from './subscription';
 export async function mmxInspect(b:MmxBinding,signal?:AbortSignal){
   await mmxCheck(b,signal);
   const subject=await mmxStatus(b,signal);
   const q=await run(b,['quota','show'],signal);
-  return {...mmxCatalog(b.region,q),subject};
+  return {...mmxCatalog(b.region,q),subject,balance:miniMaxBalance(q.model_remains)};
 }
 export async function mmxLogout(b:MmxBinding){
   try{await run(b,['auth','logout','--yes']);return true;}catch{return false;}

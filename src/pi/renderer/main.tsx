@@ -4076,6 +4076,7 @@ function App() {
         }}>
         <WorkspaceSidebar
           currentView={mode === 'work' ? view : undefined}
+          meterProfile={mode==='personal' ? companion.view?.mainProfileId : creating ? creation.profileId : selected?.profileId}
           seen={seen}
           snapshot={snapshot}
           selectedId={selected?.id}

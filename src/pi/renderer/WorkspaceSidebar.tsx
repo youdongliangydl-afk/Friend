@@ -1,5 +1,6 @@
 import { isSideChat } from '../side-chat';
 import { AssistantWorkNav, type AssistantWorkController } from './AssistantWorkProject';
+import { SubscriptionMeter } from './SubscriptionMeter';
 import { NavigationGlyph, SidebarChrome } from './SidebarChrome';
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { Icon } from '../../renderer/Icons';
@@ -59,6 +60,7 @@ type Props = {
   seen: Record<string, string>;
   selectedId?: string;
   currentView?: View;
+  meterProfile?: string;
   act: Act;
   select: (id: string) => void;
   onNew: (workspace?: string, choose?: boolean) => void;
@@ -89,6 +91,7 @@ export function WorkspaceSidebar({
   seen,
   selectedId,
   currentView,
+  meterProfile,
   act,
   select,
   onNew,
@@ -241,6 +244,8 @@ export function WorkspaceSidebar({
     snapshot.chatSchedules?.filter((rule) => rule.enabled).map((rule) => rule.sessionId),
   );
   const prefs = desktopPrefs(snapshot.settings);
+  const meter = <SubscriptionMeter settings={snapshot.settings} mode={mode} profile={meterProfile}
+    busy={snapshot.sessions.some(s=>s.id===selectedId && (s.status==='running'||s.status==='starting'))}/>;
   const selectedWorkspace = snapshot.sessions.find(s => s.id === selectedId)?.workspace;
   const hint = (label: string, id: ShortcutId) => {
     const shortcut = shortcutLabel(id, prefs);
@@ -1098,6 +1103,7 @@ export function WorkspaceSidebar({
           >
             <NavigationGlyph name="settings" size={18} />设置
           </button>
+          {meter}
         </div>
       </aside>
     );
@@ -1241,6 +1247,7 @@ export function WorkspaceSidebar({
         >
           <NavigationGlyph name="settings" size={18} />设置
         </button>
+        {meter}
       </div>
     </aside>
   );

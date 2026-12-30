@@ -28,6 +28,7 @@ export type AccountSnapshot = {
   locked?: boolean;
 };
 export type ModelAccountAction =
+  | { type:'account'; op:'balance'; accountId:string }
   | { type:'account'; op:'mmx-check' }
   | { type:'account'; op:'mmx-progress'; attempt:string }
   | { type:'account'; op:'begin'; attempt:string; route:ModelRoute; apiKey?:string; headers?:Record<string,string>;
@@ -40,6 +41,7 @@ export type ModelAccountAction =
   | { type:'account'; op:'disconnect'|'revoke'|'stop'; accountId:string; confirmed:true }
   ;
 export type AccountReply = {
+  balance?:import('./subscription').Balance;
   mmx?:import('./mmx-contract').MmxStatus;
   challenge?:string;
   account?:AccountInfo;

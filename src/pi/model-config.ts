@@ -14,6 +14,7 @@ import { modelApi, nativeBaseUrl } from './model-endpoint';
 import { validReasoningEffort } from './session-thinking';
 import { planRequest } from './plan-request';
 import { requestCounters } from './context-counters';
+import { chatPlanBalance } from './subscription';
 import { quotaResetAt } from './quota-signal';
 import { withModelProxy } from './model-proxy';
 
@@ -345,7 +346,8 @@ export async function streamConfiguredModel(
       attempts?.start();
       try {
         const response = await send;
-        attempts?.response(response.status);
+        attempts?.response(response.status, model.provider === 'friend-chatgpt' && (response.ok || response.status === 429)
+          ? chatPlanBalance(response.headers) : undefined);
         if (captureQuota && !options?.signal?.aborted && !init?.signal?.aborted)
           captureQuota(quotaResetAt(response));
         return response;
