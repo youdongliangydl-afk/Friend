@@ -254,3 +254,24 @@ test('official general pool, explicit denials, ambiguous groups, recovery and op
   }
  }
 });
+
+import {contextCounters} from '../src/pi/context-counters';
+test('MiniMax forwards cache lifetime and terminal totals to the original counter verifier',async()=>{
+  const base={input_tokens:100,cache_read_input_tokens:900,cache_creation_input_tokens:0,output_tokens:80};
+  const split={ephemeral_5m_input_tokens:30,ephemeral_1h_input_tokens:20};
+  for(const [input,complete,cache,total] of [
+    [base,true,true,1080],
+    [{...base,total_tokens:9999},false,true,undefined],
+    [{...base,cache_creation:split},false,false,undefined],
+    [{...base,cache_creation:split,cache_creation_input_tokens:50,total_tokens:1130},true,true,1130],
+    [{input_tokens:100,output_tokens:80},false,false,undefined],
+  ] as const){
+    const counters=contextCounters('anthropic-messages');
+    for(const event of await readEvents(mmxResponse({...reply(),usage:input},model)))counters.observe(event);
+    const writes='cache_creation_input_tokens' in input?input.cache_creation_input_tokens:0;
+    const reads='cache_read_input_tokens' in input?input.cache_read_input_tokens:0;
+    assert.deepEqual(counters.check({input:100,cacheRead:reads,cacheWrite:writes,output:80,total:180+reads+writes}),
+      {complete,cacheReported:cache});
+    assert.equal(counters.totals().total,total);
+  }
+});

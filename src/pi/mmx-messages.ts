@@ -199,14 +199,25 @@ export function mmxResponse(value: unknown, model: string): Response {
       delta.stop_sequence = m.stop_sequence;
     }
 
-    const usage: Dict = m.usage === undefined ? {} : record(m.usage);
+    const usage: Dict = m.usage == null ? {} : record(m.usage);
     const startUsage: Dict = {};
     const endUsage: Dict = {};
     for (const key of ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]) {
       const n = usage[key];
       if (n !== undefined) startUsage[key] = n === null && key !== "input_tokens" ? null : count(n);
     }
-    if (usage.output_tokens !== undefined) endUsage.output_tokens = count(usage.output_tokens);
+    // Preserve independent consistency checks. The TTL split describes the
+    // same writes, and a reported total must agree with the components.
+    if (usage.cache_creation != null) {
+      const split = record(usage.cache_creation);
+      const ttl: Dict = {};
+      for (const key of ["ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens"]) {
+        if (split[key] != null) ttl[key] = count(split[key]);
+      }
+      startUsage.cache_creation = ttl;
+    }
+    if (usage.total_tokens != null) endUsage.total_tokens = count(usage.total_tokens);
+    if (usage.output_tokens != null) endUsage.output_tokens = count(usage.output_tokens);
 
     const events: string[] = [];
     const emit = (type: string, fields: Dict = {}): void => {
