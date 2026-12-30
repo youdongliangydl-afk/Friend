@@ -255,7 +255,6 @@ function ModelList({
             <span className="pmp-tick">{follow.enabled && <Icon name="check" size={17} />}</span>
             <span>
               跟随默认{active ? ' · ' + displayName(active, aliases, true) : ''}
-              <small>新任务使用当时的默认模型和思考设置</small>
             </span>
           </button>
         )}

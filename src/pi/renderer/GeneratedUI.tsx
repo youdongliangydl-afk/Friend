@@ -776,7 +776,6 @@ function CalculatorCard({
           type="button"
           data-generated-apply
           disabled={!canApply}
-          title="仅更新当前卡片的原方案，不发送消息或修改文件"
           onClick={() => setTrial(previous => applyTrial(card, previous))}
         >
           应用这组数值

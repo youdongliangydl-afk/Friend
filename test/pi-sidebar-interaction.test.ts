@@ -327,13 +327,14 @@ test('Work lifts only filtered visible pins across projects, ignoring old sectio
   assert.equal(prefs.get(organizationKey), JSON.stringify(grouped));
 });
 
-test('role picker explains the built-in choices and enables an explicit return to the general assistant', () => {
+test('role picker names the built-in choices and enables an explicit return to the general assistant', () => {
   const session = { ...chat, agent: defaultAgentProfiles()[2] };
   const html = renderToStaticMarkup(h(SessionRolePicker, { settings, session, view: { ...view, session }, act }));
   assert.match(html, /下一轮生效/);
   assert.match(html, /恢复通用助理/);
   assert.doesNotMatch(html, /value="" disabled|默认助理/);
-  for (const title of ['探索助理', '执行助理', '核验助理', '不改变权限和审批规则']) assert.ok(html.includes(title));
+  for (const title of ['探索助理', '执行助理', '核验助理']) assert.ok(html.includes(title));
+  assert.doesNotMatch(html, /不改变权限和审批规则|data-description=|处理日常问答/);
   const waiting = renderToStaticMarkup(h(SessionRolePicker, {
     settings, session, view: { ...view, session: { ...session, status: 'waiting' } }, act,
   }));

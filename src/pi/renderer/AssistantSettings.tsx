@@ -81,8 +81,8 @@ export function AssistantSettings({
           ? { profileId: profile.id, model: profile.model, choice: owner.thinkingChoice }
           : null,
     });
-  const layout = (key: 'collapseOnAssistant' | 'showAssistantTasks', label: string, hint?: string) => (
-    <Row label={label} hint={hint}>
+  const layout = (key: 'collapseOnAssistant' | 'showAssistantTasks', label: string) => (
+    <Row label={label}>
       <button
         type="button"
         className="pia-switch"
@@ -156,7 +156,7 @@ export function AssistantSettings({
         <p role="status">正在恢复{profile?.unlocking && selected?.unlocking ? '助理和任务' : profile?.unlocking ? '助理' : '任务'}模型连接。</p>
       )}
       {needsAttention && (
-        <p role="status">请在「管理模型」中配置或重新选择模型。</p>
+        <p role="status">{profile?.locked || selected?.locked ? '请在模型设置中测试连接或编辑配置。' : '请配置或重新选择模型。'}</p>
       )}
       {warning && <p role="alert">{warning}</p>}
       <div className="pia-setting-heading">
@@ -164,11 +164,7 @@ export function AssistantSettings({
       </div>
       <div className="pia-setting-group">
         {layout('collapseOnAssistant', '进入助理时收起左侧栏')}
-        {layout(
-          'showAssistantTasks',
-          '在左侧栏显示助理任务',
-          '关闭后保留当前打开和已接管的会话，其他任务仍可搜索或筛选。',
-        )}
+        {layout('showAssistantTasks', '在左侧栏显示助理任务')}
       </div>
     </section>
   );

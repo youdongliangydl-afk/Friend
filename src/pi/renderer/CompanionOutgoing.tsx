@@ -30,17 +30,17 @@ function Receipt({ item, mailScope, busy, run }: {
     </header>
     {item.status === 'queued' && <p>Apple Mail 已接受本次发送请求，投递还待核实。</p>}
     {item.status === 'accepted' && <p>飞书消息 ID <code>{item.providerId}</code></p>}
-    {item.status === 'unknown' && <p>已保留本次提交记录，暂时无法确认是否发出。相同内容已暂停重发。</p>}
+    {item.status === 'unknown' && <p>发送结果未知，已暂停重发。</p>}
     {item.status === 'rejected' && <p>请核对发件账户、收件人和应用连接后重新预览。</p>}
     {waiting && !item.stopped && item.kind === 'mail' && (
       <p>{mailScope ? '下次仅在「' + mailScope + '」中核对。' : '邮件读取权限已关闭。'}
-        可在「应用与服务」选择同一发件账户的已发送邮箱，重新核实不会重发。</p>
+        请在「应用与服务」选择同一账号的已发送邮箱。</p>
     )}
     {item.checkedAt !== undefined && <p>上次核实 <time dateTime={new Date(item.checkedAt).toISOString()}>{timestamp.format(item.checkedAt)}</time></p>}
     {item.verification === 'matching' && <p>已查到发件人、对象和内容一致的记录。{!item.stopped && '请在原应用确认投递情况，再停止跟进。'}</p>}
     {item.verification === 'missing' && <p>在已授权范围内暂未查到一致的记录，发送结果仍待核实。</p>}
     {item.verification === 'unavailable' && <p>暂时无法读取核实记录，请在{channel[item.kind]}中查看。</p>}
-    {waiting && (item.stopped ? <p>已停止跟进，相同内容仍不会重复发送。</p> : <div className="companion-outgoing-actions">
+    {waiting && (item.stopped ? <p>已停止跟进。</p> : <div className="companion-outgoing-actions">
       <button type="button" className="companion-button" disabled={busy}
         onClick={() => run({ op: 'outgoingVerify', id: item.id })}>重新核实记录</button>
       <button type="button" className="companion-button is-plain" disabled={busy}
@@ -112,7 +112,7 @@ export function CompanionOutgoing({ view, run, card }: Props) {
   }, [focus, card?.revisionId]);
   useEffect(() => {
     if (!conflict) return;
-    setError('已保留你正在编辑的内容。请完成修改，再核对收件人和全文。');
+    setError('请先完成修改，再核对收件人和全文。');
     void run({ op: 'outgoingCancel', id: conflict }).catch(() => {});
   }, [conflict, run]);
 
@@ -231,7 +231,7 @@ export function CompanionOutgoing({ view, run, card }: Props) {
       </div>
     </header>
     {reminder}
-    {edits && card.revisionId && <p role="status">保留了你正在编辑的内容。最新改稿可在对话中查看。</p>}
+    {edits && card.revisionId && <p role="status">对话中有新改稿。</p>}
     <div className="companion-outgoing-contact">
       <span>{channel[draft.kind]} · {validTo ? draft.to : draft.kind === 'mail' ? '请补充收件人邮箱' : '请选择收件会话'}</span>
       <button className="companion-button is-link" type="button" disabled={busy}
@@ -274,7 +274,7 @@ export function CompanionOutgoing({ view, run, card }: Props) {
         <button type="button" className="companion-button is-primary" disabled={blocked || !instruction.trim()}
           onClick={() => execute({ op: 'outgoingRevise', body: draft.body, instruction, location }, next => {
             const body = next.outgoing?.revisionText;
-            if (!body) throw Error('暂时没有收到改稿，原稿已保留。');
+            if (!body) throw Error('暂未收到改稿。');
             setUndo(draft.body);
             setEdits({ ...draft, body });
             setInstruction(undefined);

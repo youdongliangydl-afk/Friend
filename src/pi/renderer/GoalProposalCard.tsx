@@ -52,7 +52,7 @@ export function GoalProposalCard(props:Props) {
     if (Object.keys(problems).length) return review(fields, problems);
     if (!props.goal) return props.confirm(goalDraft(fields, confirmationId));
     const change = goalChange(fields, props.goal);
-    if (Object.keys(change).length === 1) return setError('和原安排相同。可以继续改，或保留原安排。');
+    if (Object.keys(change).length === 1) return setError('安排没有变化。');
     props.confirm(change);
   }
   const hasIssues = Object.keys(issues).length > 0;

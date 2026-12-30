@@ -112,6 +112,9 @@ async function openMenu(page: Page) {
   assert.ok(stable, 'fractional widths should not trigger a resize loop');
   assert.equal(await menu(page).evaluate(node => node.scrollWidth <= node.clientWidth + 1), true);
   assert.doesNotMatch(await menu(page).innerText(), /对象字段|布尔字段/);
+  const providerDefault = menu(page).getByRole('button', { name: '服务商默认', exact: true });
+  assert.equal(await providerDefault.getAttribute('title'), null);
+  assert.ok(['true', 'false'].includes(await providerDefault.getAttribute('aria-pressed') ?? ''));
 }
 async function closeMenu(page: Page) {
   await page.keyboard.press('Escape');

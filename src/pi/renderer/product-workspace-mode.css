@@ -7,12 +7,6 @@
   margin-top: 12px;
 }
 
-.pi-empty-hint {
-  margin-top: 10px;
-  color: var(--pi-secondary);
-  font-size: 13px;
-}
-
 /* The board is a page of the main area, never a drawer over the chat. */
 .pi-personal-board-page {
   display: flex;

@@ -5,17 +5,16 @@ import { Icon } from '../../renderer/Icons';
 import { CaptureSettings } from './CaptureSettings';
 import './storage-settings.css';
 
-const categories: { id: StorageCategory; name: string; hint: string; effect: string; color: string }[] = [
-  { id: 'conversations', name: '对话记录', hint: '历史消息、分支和会话资料', color: 'var(--pi-brand)',
-    effect: '归档只整理列表，保留对话和附件。导出助理副本也会保留本机记录。' },
+const categories: { id: StorageCategory; name: string; hint: string; effect?: string; color: string }[] = [
+  { id: 'conversations', name: '对话记录', hint: '历史消息、分支和会话资料', color: 'var(--pi-brand)' },
   { id: 'cache', name: '附件与图片缓存', hint: '附件暂存、历史截图与粘贴内容', color: '#b19bc9',
-    effect: '暂存中可能有待发送内容。截图与粘贴缓存可单独管理，清理后无法找回未另存的副本。' },
+    effect: '可能包含待发送内容。清理后无法恢复未另存的副本。' },
   { id: 'files', name: '我的文件', hint: '临时工作区和事项资料副本', color: '#57a899',
-    effect: '这里可能保存着唯一的成果副本。请先打开文件夹核对并另存，清理预览缓存不会移除这些文件。' },
+    effect: '删除前请备份唯一的成果副本。' },
   { id: 'browser', name: '浏览器与预览缓存', hint: '浏览偏好及应用网页数据', color: '#d3a25a',
-    effect: '只清理应用的网页资源缓存。下次预览可能需要重新联网加载，登录信息、项目文件和历史消息保留。' },
+    effect: '清理后再次预览可能需要联网。' },
   { id: 'other', name: '其他', hint: '应用设置、索引和数据库', color: '#a0a5ae',
-    effect: '用于保存设置、会话状态和恢复进度。手动删除可能导致数据丢失，清理预览缓存会保留这些数据。' },
+    effect: '手动删除可能导致数据丢失。' },
 ];
 const day = 86_400_000;
 
@@ -89,7 +88,7 @@ export function StorageSettings({
     setNotice('');
     try {
       await window.friendPi.clearPreviewCache(confirmBytes);
-      setNotice('已清理网页预览缓存。正在使用的资源可能会重新缓存。');
+      setNotice('已清理网页预览缓存。');
     } catch (error) {
       setNotice(error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '') : '清理失败，请重新统计。');
     } finally {
@@ -138,7 +137,7 @@ export function StorageSettings({
     setNotice('');
     try {
       await archiveSession(s.id);
-      setNotice(`已归档「${s.title}」，可在设置的归档会话中恢复。`);
+      setNotice(`已归档「${s.title}」。`);
     } catch (value) {
       setNotice(value instanceof Error ? value.message : '归档失败，请核对会话状态。');
     } finally {
@@ -261,7 +260,7 @@ export function StorageSettings({
                   <div className="pi-storage-part" key={part.name}><span>{part.name} · {part.count} 个文件</span>
                     <span title={part.bytes + ' B'}>{size(part.bytes)}</span></div>)}
                 {report && !report.details[item.id].length && <small>未统计到此类文件。</small>}
-                <p>{item.effect}</p>
+                {item.effect && <p>{item.effect}</p>}
                 {item.id === 'conversations' && onExport &&
                   <button type="button" className="pi-storage-text-button" onClick={onExport}>导出与迁移</button>}
                 {item.id === 'files' &&

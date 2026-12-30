@@ -449,14 +449,14 @@ test('An empty board and a failed read are different states', () => {
   const empty = renderToStaticMarkup(
     createElement(BoardListView, { status: 'ready', refreshing: false, dropped: 0, message: '', items: [], onOpenDetail: () => {}, onRetry: () => {} }),
   );
-  assert.match(empty, /还没有任务/);
+  assert.match(empty, /暂无委托/);
   assert.equal((empty.match(/class="pi-board-row"/g) ?? []).length, 0);
   const failed = renderToStaticMarkup(
     createElement(BoardListView, { status: 'error', refreshing: false, dropped: 0, message: '进度暂时无法读取', items: [], onOpenDetail: () => {}, onRetry: () => {} }),
   );
   assert.match(failed, /role="alert"/);
   assert.match(failed, /重新读取/);
-  assert.doesNotMatch(failed, /还没有任务/);
+  assert.doesNotMatch(failed, /暂无委托/);
 });
 
 test('A planning task without an execution explains itself and offers no fake entry', () => {
@@ -801,7 +801,7 @@ test('local details show the associated execution, escaped draft and independent
   }));
   assert.match(html, /关联分工.*准备日报/);
   assert.match(html, /reader@friend.invalid/);
-  assert.match(html, /未对外发送/);
+  assert.match(html, /模拟收件人.*reader@friend.invalid.*本机模拟/);
   assert.match(html, /&lt;正文&gt;/);
   assert.match(html, /版本 a{12}/);
   assert.match(html, /回执 receipt-1/);

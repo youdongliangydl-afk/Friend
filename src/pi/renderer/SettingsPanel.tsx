@@ -1312,11 +1312,6 @@ export function SettingsPanel({
             {section === '文件预览' && <Group title="预览行为">{filePreviewFields}</Group>}
             {section === '联网' && (
               <section className="pi-settings-section" aria-label="联网">
-                <div className="pi-settings-section-heading">
-                  <div>
-                    <h2>联网</h2>
-                  </div>
-                </div>
                 <form className="pi-settings-form is-plain" onSubmit={saveWeb}>
                   <label data-pref-anchor="搜索服务">
                     搜索服务

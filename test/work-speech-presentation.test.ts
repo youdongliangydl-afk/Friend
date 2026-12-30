@@ -68,7 +68,7 @@ test('expired dictation leaves one dismissible notice and the editable draft, wi
   const ended=model({session:{...session,status:'idle'},call:undefined,receipt:undefined,signal:undefined,notice:{kind:'expired'}});
   const check:Message={role:'tool',id:'test',at:4,text:'ok',tool:'run_tests',outcome:'ok'};
   const html=compose(ended,[],[check]);
-  assert.match(html,/wf-expired.*本轮检查已结束.*未收音。下面的草稿已保留。.*关闭语音提示.*<textarea.*这份草稿单独保留/s);
+  assert.match(html,/wf-expired.*本轮检查已结束.*未收音。.*关闭语音提示.*<textarea.*这份草稿单独保留/s);
   assert.doesNotMatch(html,/开始口述|开始通话|wf-level|正在听|口述一次调整/);
   const noDraft=compose(ended,[],[],'');
   assert.match(noDraft,/本轮任务已结束/);

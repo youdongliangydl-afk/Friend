@@ -64,7 +64,7 @@ export function WorkSpeech({
     return <section className="wf-expired" role="status">
       <Icon name="check" size={19}/>
       <div><strong>{completedCheck ? '本轮检查已结束' : '本轮任务已结束'}</strong>
-        <p>已退出本次调整，未收音。{hasDraft && '下面的草稿已保留。'}</p>
+        <p>已退出本次调整，未收音。</p>
       </div>
       <button type="button" onClick={model.dismiss} aria-label="关闭语音提示">×</button>
     </section>;
@@ -170,7 +170,7 @@ function DeliveryCheck({model,issue,pending}: {model:WorkCall; issue:Issue; pend
     <strong role="status">{status==='received'?'工作会话已收到':status==='queued'?'已排队，等待工作会话确认':
       checking?'正在查询原消息…':status==='unknown'?'核对后仍无法确认是否收到':'暂时无法确认是否收到'}</strong>
     {issue.excerpt && <p>「{issue.excerpt}」</p>}
-    {!known && <small>先核对这条消息，避免重复发送。</small>}
+    {!known && <small>重发前请核对。</small>}
     <footer>
       <details><summary>查看详细记录</summary><code>{issue.requestId}</code></details>
       <button type="button" onClick={()=>emptyList(!pending())}>查看待处理消息</button>
@@ -180,7 +180,7 @@ function DeliveryCheck({model,issue,pending}: {model:WorkCall; issue:Issue; pend
           show(await model.recheck(issue));
         }}>重新核对</button>}
     </footer>
-    {empty && <p role="status">当前会话暂无待处理消息。请以原请求的核对结果为准。</p>}
+    {empty && <p role="status">暂无待处理消息</p>}
   </section>;
 }
 

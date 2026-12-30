@@ -4,19 +4,18 @@ import type { Action, Session, Settings, View } from '../shared';
 import { agentUsable, roleAssignable, roleBlockReason } from './session-role-model';
 import './session-role.css';
 
-const roles: Record<string, [string, string]> = {
-  explore: ['探索助理', '查找资料，梳理项目现状'],
-  worker: ['执行助理', '按要求完成具体任务'],
-  verifier: ['核验助理', '对照要求检查结果和遗漏'],
+const roles: Record<string, string> = {
+  explore: '探索助理',
+  worker: '执行助理',
+  verifier: '核验助理',
 };
 const presets = defaultAgentProfiles();
 
-function roleDetails(agent: AgentProfile) {
+function roleTitle(agent: AgentProfile) {
   const preset = presets.find(item => item.id === agent.id);
   if (!preset || !roles[agent.id] || preset.name !== agent.name || preset.prompt !== agent.prompt)
-    return { title: agent.name, description: '使用自定义角色说明' };
-  const [title, description] = roles[agent.id];
-  return { title: title + '  ' + agent.name, description };
+    return agent.name;
+  return roles[agent.id] + '  ' + agent.name;
 }
 
 type Props = {
@@ -77,7 +76,7 @@ export function SessionRolePicker({ session, view, settings, act }: Props) {
           <option value="" disabled={!!current && !canRestore} data-role="general"
             data-description={current && !canRestore
               ? defaultModel?.unlocking ? '正在恢复默认模型连接' : '请在模型设置中测试连接或编辑默认模型'
-              : '处理日常问答和综合任务'}>
+              : undefined}>
             {current ? '恢复通用助理' : '通用助理'}
           </option>
           {agents.map((agent) => {
@@ -85,10 +84,10 @@ export function SessionRolePicker({ session, view, settings, act }: Props) {
             const recovering = (agent.profileId
               ? settings.profiles.find(profile => profile.id === agent.profileId)
               : defaultModel)?.unlocking;
-            const { title, description } = roleDetails(agent);
+            const title = roleTitle(agent);
             return (
               <option key={agent.id} value={agent.id} disabled={!usable}
-                data-role={agent.id} data-description={description} aria-label={title + '，' + description}>
+                data-role={agent.id}>
                 {title}{recovering ? '（恢复中）' : usable ? '' : '（不可用）'}
               </option>
             );

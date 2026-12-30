@@ -19,7 +19,7 @@ const render = (activity: FreefallActivity) => renderToStaticMarkup(createElemen
 test('One-off viewing exposes the bounded area and model before consent and never grants control', () => {
   assert.equal(canViewOnce(request),true);
   const html = render(request);
-  assert.match(html,/盘点.*局部画面.*蓝框.*示例模型 · 本机.*仅此一次.*口述或粘贴文字.*拒绝.*允许看一次/s);
+  assert.match(html,/盘点.*局部画面.*蓝框.*示例模型 · 本机.*仅此一次.*仅共享所选区域，禁止操作电脑.*拒绝.*允许看一次/s);
   assert.doesNotMatch(html,/允许本次任务|仅允许本次|允许后续操作|hidden-token|<img/);
   for (const change of [{ scopeLabel:'  ' }, { expiresAt:0 }, { modelLabel:undefined }, { uncertain:true },
     { perceptionRegion:undefined }, { perceptionRegion:{...request.perceptionRegion!,x:1000} },

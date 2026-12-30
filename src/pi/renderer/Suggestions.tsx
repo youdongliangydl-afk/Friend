@@ -126,7 +126,6 @@ export function NextSentence({
       <button
         type="button"
         aria-label="填入下一句建议"
-        title="也可按 Tab、→ 或 Enter 键填入"
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => choose(text)}
       >

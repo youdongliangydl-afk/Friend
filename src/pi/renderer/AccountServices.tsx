@@ -73,6 +73,7 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
   const focus=useRef<HTMLElement|null>(null);
   const triggers=useRef(new Map<Page,{control?:string;tag:string;label:string;scroll:number}>());
   const returning=useRef<Page|undefined>(undefined);
+  const previousPage=useRef(page);
   function rememberFocus(control:HTMLElement){
     triggers.current.set(page,{
       control:control.dataset.maTrigger,tag:control.tagName,
@@ -83,17 +84,26 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
   useLayoutEffect(()=>{
     const panel=body.current;
     if(!panel)return;
+    const changed=previousPage.current!==page;
+    previousPage.current=page;
+    const section=panel.closest('section')??panel;
     const before=returning.current===page?triggers.current.get(page):undefined;
     returning.current=undefined;
     panel.scrollTop=before?.scroll??0;
     if(page==='editor'){
       panel.querySelector<HTMLInputElement>('.account-editor input:not([readonly]):enabled')?.focus();
     }else if(before){
-      const controls=Array.from(panel.querySelectorAll<HTMLElement>('button:enabled,input:enabled,select:enabled'));
+      const controls=Array.from(section.querySelectorAll<HTMLElement>('.ma-body button:enabled,.ma-body input:enabled,.ma-body select:enabled,.ma-footer button:enabled'));
       const original=controls.find(el=>before.control
         ? el.dataset.maTrigger===before.control
         : el.tagName===before.tag && (el.ariaLabel||el.innerText)===before.label);
-      (original??controls[0])?.focus();
+      (original??controls[0]??section.querySelector<HTMLElement>('.ma-back'))?.focus();
+    }else if(changed){
+      // When navigation removes its trigger, keep Escape within the account flow.
+      // Never focus a submit or authorization action automatically.
+      const tile=panel.querySelector<HTMLButtonElement>('button.ma-tile:enabled');
+      const back=section.querySelector<HTMLButtonElement>('.ma-back:enabled');
+      (tile??back??section.querySelector<HTMLElement>('h1'))?.focus({preventScroll:true});
     }
   },[page]);
   useLayoutEffect(()=>{
@@ -147,7 +157,7 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
     if(saved)return;
     if(confirm){ask(undefined);return;}
     if(page==='mmx-login'||page==='mmx-check'||(page==='key'&&route.provider.startsWith('minimax'))){
-      stopDraft();go('mmx');return;
+      restoreFocus('mmx');stopDraft();go('mmx');return;
     }
     const priorPage=page==='editor'||page==='assign'?'models':page==='plan'||(page==='key'&&route.provider==='openai')?'method':
       page==='account'||page==='legacy'||page==='advanced'||page==='start'?'settings':page==='login'?'plan':account?'account':'start';
@@ -469,13 +479,16 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
       if(control){rememberFocus(control);focus.current=control;}
     }}
     onKeyDown={e=>{
-    if(e.key==='Escape'&&!e.nativeEvent.isComposing&&(!top||confirm)&&!(busy&&page==='assign')){e.stopPropagation();e.preventDefault();back();}
-  }}>
+      if(e.defaultPrevented || confirm || e.nativeEvent.isComposing || e.key!=='Escape')return;
+      if(!top && !(busy&&page==='assign')){
+        e.stopPropagation();e.preventDefault();back();
+      }
+    }}>
     {initial&&<svg aria-hidden="true" className="ma-waves" viewBox="0 0 1440 550" preserveAspectRatio="none" fill="none">{Array.from({length:21},(_,i)=>
       <path key={i} d={'M-120 '+(180+i*10)+' C290 '+(5+i*31)+' 490 '+(682-i*13)+' 960 '+(334+i*5)+' S1430 '+(72+i*17)+' 1580 '+(128+i*8)} stroke="currentColor" strokeWidth=".7" opacity={.65-i*.022}/>)}</svg>}
     <section className="ma-panel" aria-label={title} inert={!!confirm}>
       {page!=='settings'&&<div className="ma-heading"><div className="ma-line">{!top&&!saved&&<button className="ma-back" aria-label="返回" disabled={busy&&page==='assign'} onClick={back}>‹</button>}
-        <h1 className="ma-grow">{title}</h1>{initial&&<span className="ma-brand"><FriendMark size={28}/>Friend</span>}</div>
+        <h1 className="ma-grow" tabIndex={-1}>{title}</h1>{initial&&<span className="ma-brand"><FriendMark size={28}/>Friend</span>}</div>
         {desc&&<p>{desc}</p>}</div>}
       <div className="ma-body" ref={body}>{main}</div>
       {(message||snapshot.locked||busy)&&<div className="ma-alert" role="status">{snapshot.locked?'无法解锁账号，请检查系统密钥存储。':busy?'正在处理…':message}
@@ -484,11 +497,11 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
           <button onClick={()=>ask('stop')}>停止相关工作</button>
         </>}
         {problem==='expired'&&<button onClick={()=>boundExpired?replace(true):back()}>重新连接</button>}</div>}
-      {(footer||hint)&&<div className="ma-footer"><small className="ma-grow">{hint}</small>{footer}</div>}
+      {(footer||hint)&&<div className="ma-footer">{hint&&<small className="ma-grow">{hint}</small>}{footer}</div>}
     </section>
     {confirm&&<dialog ref={modal} role="alertdialog" aria-modal="true" aria-label={actions[confirm][0]}
       className="ma-dialog ma-stack"
-      onCancel={e=>{e.preventDefault();ask(undefined);}}
+      onCancel={e=>{e.stopPropagation();e.preventDefault();ask(undefined);}}
       onKeyDown={e=>{
         e.stopPropagation();
         if(e.key==='Escape'&&!e.nativeEvent.isComposing){e.preventDefault();ask(undefined);}

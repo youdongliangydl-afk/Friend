@@ -60,18 +60,12 @@ export function AssistantPluginsPanel({
       <section className="pia-plugin-settings" aria-label="助理插件" data-pref-anchor="插件">
         <h3>尚未安装插件</h3>
         <div className="settings-plugin-start">
-          <div>
-            让助理按预设步骤完成任务
-            <button className="pi-button" type="button" aria-label="添加技能" onClick={() => manage('Skill')}>
-              ＋ 添加技能
+          <button className="pi-button" type="button" aria-label="添加技能" onClick={() => manage('Skill')}>
+            ＋ 添加技能
             </button>
-          </div>
-          <div>
-            连接外部工具或服务
-            <button className="pi-button" type="button" aria-label="添加 MCP" onClick={() => manage('mcp')}>
-              ＋ 添加 MCP
+          <button className="pi-button" type="button" aria-label="添加 MCP" onClick={() => manage('mcp')}>
+            ＋ 添加 MCP
             </button>
-          </div>
         </div>
       </section>
     );

@@ -172,7 +172,6 @@ function HandoffEditor({ session, act, onClose, onCreated, projects }: Props) {
         <header className="pi-handoff-heading">
           <div>
             <h2>转至新会话继续</h2>
-            <p>提炼当前会话的文字历史，生成可编辑的续接草稿。</p>
           </div>
           <button
             className="pi-icon-button"
@@ -223,7 +222,7 @@ function HandoffEditor({ session, act, onClose, onCreated, projects }: Props) {
             {picking && <span role="status">正在打开文件夹选择器…</span>}
             {crossProject && (
               <p className="pi-handoff-target-note" role="note">
-                在目标项目新建独立会话，只带入当前审核草稿。权限重置为逐项审批，确认发送后才会执行。原会话和历史记录保留在原项目。
+                仅将草稿带入目标项目，权限重置为逐项审批。
               </p>
             )}
           </div>
@@ -240,13 +239,13 @@ function HandoffEditor({ session, act, onClose, onCreated, projects }: Props) {
             />
           </label>
           <p className="pi-handoff-scope">
-            使用当前会话配置的模型。历史较长时优先保留末尾，并标注截断。摘要仅包含用户文字与可见助手回复，附件、工具详情和未发送草稿不参与生成。
+            当前模型将读取对话文字。
           </p>
           <div className="pi-handoff-generate">
             <button className="pi-button" onClick={() => void generate()} disabled={!!busy || picking}>
               {busy === 'generate' ? '正在生成…' : hasDraft || error ? '重新生成交接草稿' : '生成交接草稿'}
             </button>
-            {busy === 'generate' && <span role="status">正在提炼对话历史，可取消</span>}
+            {busy === 'generate' && <span role="status">正在提炼对话历史</span>}
           </div>
           {hasDraft && (
             <label className="pi-handoff-label pi-handoff-preview">
@@ -268,11 +267,6 @@ function HandoffEditor({ session, act, onClose, onCreated, projects }: Props) {
           )}
         </div>
         <footer className="pi-handoff-footer">
-          <p>
-            {crossProject
-              ? '跨项目交接会在目标项目创建独立会话，草稿不会自动发送。'
-              : '在同一工作区创建普通会话。草稿会留在新会话输入框，待你检查并发送。'}
-          </p>
           <div>
             <button
               className="pi-button"

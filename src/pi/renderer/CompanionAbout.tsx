@@ -39,7 +39,7 @@ function ProfileSettings({ prefs, run }: { prefs: CompanionProps['view']['prefs'
       <details className="memory-profile-settings">
         <summary>
           <span className="memory-profile-icon"><Icon name="single" size={20} /></span>
-          <span><strong>称呼</strong><small>你希望 Friend 怎么称呼你</small></span>
+          <span><strong>称呼</strong></span>
           <span>{prefs.name || '未设置'} <Icon name="compose" size={16} /></span>
         </summary>
         <form className="memory-form" onSubmit={(event) => void save(event)}>

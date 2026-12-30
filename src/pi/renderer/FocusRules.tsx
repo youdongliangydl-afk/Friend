@@ -47,7 +47,7 @@ export function FocusRules({ view, run }: Pick<CompanionProps, 'view' | 'run'>) 
       const patch = changeRule(prefs, draft.field, draft.before, draft.confirm ? undefined : draft.value);
       await run({ op: 'update', patch });
       setDraft(undefined);
-      setNotice(draft.confirm ? '已删除这条规则，其他规则保留。' : '已更新「' + labels[draft.field] + '」。');
+      setNotice(draft.confirm ? '已删除规则' : '已更新「' + labels[draft.field] + '」。');
     } catch (reason) {
       setError(errorText(reason));
     } finally {
@@ -56,7 +56,7 @@ export function FocusRules({ view, run }: Pick<CompanionProps, 'view' | 'run'>) 
   }
   const editor = draft && (
     <form className="memory-source-panel memory-form" onSubmit={save}>
-      {draft.confirm ? <p>删除「{draft.before}」？只移除这条{labels[draft.field]}规则，其他偏好和记忆保留。</p> :
+      {draft.confirm ? <p>删除{labels[draft.field]}规则「{draft.before}」？</p> :
         <input aria-label={(draft.before ? '修改' : '添加') + labels[draft.field]} autoFocus maxLength={512}
           value={draft.value} placeholder="输入主题" disabled={busy} onChange={e => setDraft({ ...draft, value: e.target.value })} />}
       {error && <p role="alert" className="memory-danger">{error}</p>}
@@ -107,7 +107,7 @@ export function FocusRules({ view, run }: Pick<CompanionProps, 'view' | 'run'>) 
                 {expanded && <div className="memory-source-panel">
                   <div className="memory-source-meta">
                     {source ? (source.quote ? '你的直接指令' : '个人助理设置') + ' · ' + date.format(source.at)
-                      : '原有个人偏好，未保存设置时间和原句。'}
+                      : '来源未记录'}
                   </div>
                   {source?.quote && <p>“{source.quote}”</p>}
                   <div className="memory-buttons memory-align-end">
@@ -123,7 +123,7 @@ export function FocusRules({ view, run }: Pick<CompanionProps, 'view' | 'run'>) 
               <button type="button" className="pi-button" onClick={() => setDraft(undefined)}>返回清单</button>
             </div>}
           {!prefs[field].length && draft?.field !== field &&
-            <p className="memory-hint">{field === 'focus' ? '还没有指定重点。' : '还没有排除规则。排除仅作用于主动推荐。'}</p>}
+            <p className="memory-hint">{field === 'focus' ? '暂无重点' : '暂无排除规则'}</p>}
         </section>
       ))}
     </>

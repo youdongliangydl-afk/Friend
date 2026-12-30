@@ -105,12 +105,12 @@ test('Mac search uses row titles and resolves nested chat settings without toggl
 test('Overview precedes advanced controls. Pause and resume are next to the title and remain distinct', () => {
   const common = { busy: false, toggle: noAction, open: noAction };
   const summary = render(h(MacComputerHeading, { ...common, state, overview: true }));
-  assert.match(summary, /当前窗口、前台操作、截图均已关闭。.*?查看设置/);
+  assert.match(summary, /电脑操作.*?全部关闭.*?查看设置/);
   assert.doesNotMatch(summary, /授权|请求权限|暂停电脑操作/);
   const ready = render(h(MacComputerHeading, { ...common, state, overview: false }));
-  assert.match(ready, /电脑操作.*?全部关闭.*?暂停会保留各项设置。.*?暂停电脑操作/);
+  assert.match(ready, /电脑操作.*?全部关闭.*?暂停电脑操作/);
   const paused = { ...state, paused: true };
-  assert.match(render(h(MacComputerHeading, { ...common, state: paused, overview: false })), /解除暂停.*?不会重放/);
+  assert.match(render(h(MacComputerHeading, { ...common, state: paused, overview: false })), /电脑操作已暂停.*?窗口操作、前台操作和截图均关闭.*?解除暂停/);
   assert.match(render(h(MacComputerHeading, { ...common, overview: false,
     state: { ...paused, policy: { ...paused.policy, control: 'read' } } })), /恢复电脑操作/);
   for (const title of ['当前窗口', '当前窗口截图']) {

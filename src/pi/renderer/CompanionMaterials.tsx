@@ -124,7 +124,6 @@ function Picker({ view, run, onSelect, onManual, onSettings, model, modelLabel, 
     </header>
     <div className="cm-scroll" key={preview?.token ?? 'sources'}>
       {!preview ? <>
-        <p>仅在本机预览所选来源，不会开启持续关注。</p>
         <div className="cm-kinds">
           {sources.map(kind => {
             const grant = view.prefs.grants[kind];
@@ -138,13 +137,13 @@ function Picker({ view, run, onSelect, onManual, onSettings, model, modelLabel, 
         <label>
           <input type="checkbox" disabled={pending} checked={busyOnly} aria-label="只看忙闲时间"
             onChange={event => setBusyOnly(event.target.checked)} />
-          <span>只看忙闲时间<small>系统日历仅提供忙闲时段。</small></span>
+          <span>只看忙闲时间</span>
         </label>
       </> : expired ? <p role="alert">预览已过期，请重新选来源。</p>
         : preview.items.length === 0 ? <p role="status">{busyOnly
-          ? '没有识别到明确时段。可以重新选来源，或手动补充时间。' : '没有可选资料。请检查来源范围或手动补充。'}</p>
+          ? '未识别时段，请重选来源或补充时间。' : '没有可选资料。请检查来源范围或手动补充。'}</p>
         : <>
-          <p>最多选择 8 条。回到主对话发送消息时，所选资料才会交给{modelLabel || '当前模型'}。</p>
+          <p>最多 8 条，发送时交给{modelLabel || '当前模型'}。</p>
           {preview.items.map(item => <Fragment key={item.id}>
             <label>
               <input type="checkbox" disabled={pending || (!ids.includes(item.id) && ids.length >= 8)}

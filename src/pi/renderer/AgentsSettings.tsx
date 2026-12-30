@@ -57,7 +57,7 @@ export function AgentsSettings({
   const usable = agentModelAvailable(model) && !model.unlocking && (!draft.choice || choices.includes(draft.choice));
   const modelHint = model?.unlocking
     ? '正在恢复模型连接。'
-    : '请在模型设置中检查连接。';
+    : model?.locked ? '请在模型设置中测试连接或编辑配置。' : '请先连接模型。';
   const saveable = !!draft.name.trim() && !!draft.prompt.trim() && (!draft.profileId || usable);
   const ordered = [...agents].sort((left, right) => Number(right.pinned) - Number(left.pinned));
   const bound = roleSessions(sessions, draft.id);

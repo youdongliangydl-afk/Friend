@@ -59,7 +59,7 @@ export function GoalCreation({view, run, onChat, onDismiss, goalRequest}:GoalPro
     <GoalProposalCard initial={goalRequest} pending={action.pending} confirm={confirm} dismiss={onDismiss} />
     {action.error && <p role="alert" className="companion-error">{action.error}</p>}
     {duplicate && <div className="companion-actions">
-      <p>已有同名目标「{duplicate.title}」，保留原有进展和跟进安排。</p>
+      <p>已有同名目标「{duplicate.title}」。</p>
       <button className="companion-button" type="button" onClick={() => onChat(duplicate)}>查看已有目标</button>
     </div>}
   </section>;
@@ -103,10 +103,10 @@ type Panel = Decision | 'progress' | 'change' | 'manage';
 
 function decision(goal:Goal, action:Decision):[string,string] {
   switch (action) {
-    case 'pause': return ['停止整个目标的跟进，保留进展和资料。直到你手动恢复。', '确认暂停'];
+    case 'pause': return ['暂停整个目标，直至手动恢复。', '确认暂停'];
     case 'resume': return [goalRhythm(goal) + '。按现有授权恢复跟进，错过的周期会合并核对。', '确认恢复'];
     case 'cancel': return [`不再跟进，保留 ${goal.progressLog?.length ?? 0} 条本人进展和 ${goal.results.length} 份资料。结束后不能从原计划恢复。`, '确认结束'];
-    case 'complete': return ['确认你已实现目标，停止后续跟进并保留已有记录。', '确认目标已实现'];
+    case 'complete': return ['确认目标已实现并停止跟进？', '确认目标已实现'];
     case 'stopRound': return [goal.followup === 'once' ? '停止单次跟进，保留成果并暂停。' :
       '仅停止当前这一轮，后续仍按原安排跟进。', '确认停止本轮'];
     case 'skipNext': return [`只跳过 ${goalWhen(goal.due)}，下次在 ${goalWhen(nextGoalDate(goal))} 跟进。`, '确认跳过'];
@@ -130,10 +130,10 @@ function ManageGoal({goal, open}: {goal:Goal; open:(type?:Panel)=>void}) {
             : '只跳过 ' + goalWhen(goal.due) + '，保留后续安排。'}</p>
           <button type="button" className="companion-button" disabled={last || reached} onClick={() => open('skipNext')}>跳过这一次</button>
         </div>}
-        <div><p>保留进展，直到你手动恢复。</p><button type="button" className="companion-button" onClick={() => open('pause')}>暂停整个目标</button></div>
+        <div><p>需手动恢复</p><button type="button" className="companion-button" onClick={() => open('pause')}>暂停整个目标</button></div>
       </>}
     <div><p>已达成目标，结束跟进。</p><button type="button" className="companion-button" onClick={() => open('complete')}>标记目标已实现</button></div>
-    <div><p>停止后续跟进，保留已有记录。</p><button type="button" className="companion-button is-danger" onClick={() => open('cancel')}>结束目标</button></div>
+    <div><p>结束后不可恢复</p><button type="button" className="companion-button is-danger" onClick={() => open('cancel')}>结束目标</button></div>
     <button type="button" className="companion-button is-plain" onClick={() => open()}>返回目标</button>
   </div>;
 }

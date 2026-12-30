@@ -18,8 +18,8 @@ export function computerCapabilities(state: MacState) {
   ].filter(Boolean).join('，');
   const missing = [
     !accessibility && '辅助功能未授权',
-    !freefallReady && 'Freefall 组件未就绪',
-    inputPosting === false ? 'Freefall 尚未获准控制鼠标和键盘' : inputPosting !== true && '键鼠权限待核对',
+    !freefallReady && '电脑控制组件未就绪',
+    inputPosting === false ? '键鼠控制未授权' : inputPosting !== true && '键鼠权限待核对',
     inputMonitoring !== true && '输入监控未授权',
     (policy.visual || policy.screenPerception) && !screenCapture && '录屏未授权',
   ].filter(Boolean).join(' · ');
@@ -27,7 +27,7 @@ export function computerCapabilities(state: MacState) {
   const canUse = canRead && policy.control === 'interact';
   const canUseForeground = canUse && policy.foreground && freefallReady && inputMonitoring && inputPosting;
   const ability = !canRead ? (policy.screenPerception ? '窗口操作和前台键鼠不可用。' :
-    '助理目前无法读取或操作目标窗口，也不能代你使用鼠标和键盘。') :
+    '窗口读取和控制不可用。') :
     [canUse ? '后台可读取和操作目标窗口' : '后台只能读取目标窗口控件',
       canUseForeground ? '前台操作需在主对话确认范围' : '不能代你使用前台键鼠',
       policy.visual && screenCapture && screenModel?.vision && screenModel.granted && screenModel.destination !== 'unknown'

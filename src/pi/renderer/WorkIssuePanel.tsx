@@ -196,7 +196,7 @@ function Check({
       {historical && <p className="wi-history">
         {locations.length === 1 && <>{locations[0].path}{locations[0].line && ' · 第 ' + locations[0].line + ' 行'}　</>}
         {match && comparison ? '当时 ' + quantity(comparison.actual) + '　目标 ' + quantity(comparison.expected)
-          : '之后有新记录，请以对应版本的回执为准。'}
+          : '已有更新记录'}
       </p>}
       {match && (
         <button className="wr-retest" data-passed={match.after.status === 'passed'} type="button" onClick={() => revisit(match.after.row)}>

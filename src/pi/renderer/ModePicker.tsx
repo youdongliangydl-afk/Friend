@@ -506,14 +506,13 @@ export function ModeSettings({ modes, defaultId, onDefault, onRemove }: ModeSett
           ))}
         </div>
         <button type="button" aria-expanded={expanded} aria-controls={uid + '-usage'}
-          onClick={() => setExpanded(!expanded)}>{expanded ? '收起说明' : '说明与示例'}</button>
+          onClick={() => setExpanded(!expanded)}>{expanded ? '收起示例' : '使用示例'}</button>
       </div>
       {expanded && (
         <div className="mp-usage" id={uid + '-usage'}>
           {builtins.map((mode) => (
             <div key={mode.id}>
               <strong>{mode.name}</strong>
-              <p>{mode.description}</p>
               {isBuiltin(mode.id) && <ul>{BUILTIN_USAGE[mode.id].map((line) => <li key={line}>{line}</li>)}</ul>}
             </div>
           ))}

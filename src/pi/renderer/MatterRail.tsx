@@ -401,7 +401,7 @@ export function MatterRail(props: Props) {
             </div>)}
           {props.onHistory && <button type="button" className="personal-matter-link personal-history-entry" onClick={props.onHistory}>
             <span className="companion-art"><Icon name="history" size={18}/></span>
-            <span><strong>查找历史成果</strong><small>按文件名、版本或交付时间查找</small></span>
+            <span><strong>查找历史成果</strong></span>
             <Icon name="forward" size={14}/>
           </button>}
           <nav className="pa-rail__links" aria-label="事项资料">

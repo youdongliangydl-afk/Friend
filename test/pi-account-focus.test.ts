@@ -13,6 +13,7 @@ test('account editor restores its exact trigger, dialogs stay modal and bulk sel
     stdin:{resolveDir:process.cwd()+'/src/pi/renderer',loader:'tsx',contents:`
       import {createRoot} from 'react-dom/client';
       import {AccountServices} from './AccountServices';
+      import {FirstConnection} from './FirstConnection';
       const catalog=Array.from({length:16},(_,i)=>({id:'fixture-'+i,denied:i===2}));
       const account={company:'custom',accountId:'local',label:'测试网关',baseUrl:'https://fixture.invalid',
         api:'openai-completions',provider:'custom',method:'key',state:'active',region:'本机',profiles:[],catalog};
@@ -24,7 +25,9 @@ test('account editor restores its exact trigger, dialogs stay modal and bulk sel
         if(a.op==='catalog')return {catalog:catalog.map(x=>({...x,denied:false}))};
         throw Error('Unexpected request');
       }};
-      createRoot(document.querySelector('main')).render(<AccountServices settings={settings}/>);
+      const root=createRoot(document.querySelector('main'));
+      window.firstRun=()=>root.render(<FirstConnection settings={{...settings,modelAccounts:{services:[],defaults:{}}}} onDone={async()=>{}}/>);
+      root.render(<AccountServices settings={settings}/>);
     `},
   });
   const browser=await chromium.launch({executablePath,headless:true,args:['--disable-background-networking','--use-mock-keychain']});
@@ -54,6 +57,7 @@ test('account editor restores its exact trigger, dialogs stay modal and bulk sel
   await p.keyboard.press('Escape');
   await dialog.waitFor({state:'hidden'});
   assert.equal(await focused(),'更换账号');
+  assert.deepEqual(await p.evaluate(()=>Reflect.get(window,'actions')),[]);
   await button('管理模型').click();
   await p.waitForTimeout(100);
   assert.deepEqual(errors,[]);
@@ -72,9 +76,16 @@ test('account editor restores its exact trigger, dialogs stay modal and bulk sel
   assert.equal(await checked(),15);
   assert.ok(await p.locator('.ma-list input').nth(2).isDisabled());
   await button('取消全选').click();assert.equal(await checked(),0);
+  const draft=p.locator('.ma-list input').first();
+  await draft.check();
+  assert.equal(await checked(),1);
   await button('查看原因').click();assert.match(await dialog.innerText(),/fixture-2.*暂不可用.*刷新目录/);
   await p.keyboard.press('Escape');await dialog.waitFor({state:'hidden'});
   assert.equal(await focused(),'查看原因');
+  assert.ok(await draft.isChecked());
+  assert.equal(await checked(),1);
+  assert.deepEqual(await p.evaluate(()=>Reflect.get(window,'actions')),['manage']);
+  await draft.uncheck();
   await button('查看原因').click();
   await dialog.getByRole('button',{name:'刷新目录'}).click();
   await button('查看原因').waitFor({state:'hidden'});
@@ -84,4 +95,36 @@ test('account editor restores its exact trigger, dialogs stay modal and bulk sel
   await filter.fill('');assert.equal(await checked(),15);
   assert.deepEqual(errors,[]);
   assert.deepEqual(await p.evaluate(()=>Reflect.get(window,'actions')),['manage','catalog']);
+
+  // Start the actual first-connection flow. Enter must never leave the page focused on BODY.
+  await p.evaluate(()=>Reflect.get(window,'firstRun')());
+  const openai=p.locator('.ma-tiles button').filter({hasText:'OpenAI'}).first();
+  await openai.waitFor();
+  // Unmounting the previous managed catalog cancels its open draft exactly once.
+  await p.waitForFunction(()=>Reflect.get(window,'actions').includes('cancel'));
+  assert.deepEqual(await p.evaluate(()=>Reflect.get(window,'actions')),['manage','catalog','cancel']);
+  const isFocused=(el:typeof openai)=>el.evaluate(node=>node===document.activeElement);
+  for(const [width,height] of [[1312,880],[900,680],[720,544]]){
+    await p.setViewportSize({width,height});
+    for(const step of ['direct','tab','nested']){
+      await openai.focus();
+      await p.keyboard.press('Enter');
+      const plan=p.locator('.ma-body button').filter({hasText:'使用 ChatGPT 套餐'}).first();
+      await plan.waitFor();
+      assert.ok(await isFocused(plan));
+      if(step==='tab')await p.keyboard.press('Tab');
+      if(step==='nested'){
+        await p.keyboard.press('Enter');
+        await button('前往浏览器授权').waitFor();
+        assert.ok(await isFocused(button('返回')));
+        await p.keyboard.press('Escape');
+        await plan.waitFor();
+        assert.ok(await isFocused(plan));
+      }
+      await p.keyboard.press('Escape');await openai.waitFor();
+      assert.ok(await isFocused(openai),width+' '+step);
+    }
+  }
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(await p.evaluate(()=>Reflect.get(window,'actions')),['manage','catalog','cancel']);
 });

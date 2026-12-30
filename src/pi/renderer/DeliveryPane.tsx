@@ -138,8 +138,7 @@ function ReaderContents({ entry, card, readOnly, close, view, onPreview, returnT
   const navigation = doc && <DeliveryPageControls doc={doc} at={at} move={move} continuous={!table && sheetPreview(doc)} />;
   const chatReturn = returnToChat && (
     <footer className="fr-footer fr-chat-return">
-      <span>{doc?.earlier ? '前轮读取，仅供查看。' : doc?.role === 'source' ? '来源只读。' :
-        '可在主对话追问，或明确要求另存新版。'}</span>
+      {(doc?.earlier || doc?.role === 'source') && <span>{doc.earlier ? '历史版本 · 只读' : '来源只读'}</span>}
       {askAboutFile && doc?.role === 'result' && !doc.earlier &&
         <button type="button" data-ask-version onClick={() => askAboutFile({ path: doc.path, version: doc.version })}>
           <Icon name="reply" size={14} />引用这版追问
@@ -208,7 +207,7 @@ function ReaderContents({ entry, card, readOnly, close, view, onPreview, returnT
       {!withCall && chatReturn}
       {!returnToChat && (
         <footer className="fr-footer">
-          {sent ? <span role="status"><Icon name="check" size={16} />修改已提交。可在任务面板查看进度。</span> :
+          {sent ? <span role="status"><Icon name="check" size={16} />修改已提交</span> :
             canEdit ? (
               <>
                 <span>{target ? targetLabel(target) : doc ? '点击行号选择一行' : '请先选中正文'}</span>

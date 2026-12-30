@@ -22,13 +22,11 @@
   border-bottom: 1px solid var(--pi-line);
 }
 .pi-handoff-heading h2 {
-  margin: 0 0 5px;
+  margin: 0;
   font-size: 18px;
   font-weight: 650;
 }
-.pi-handoff-heading p,
-.pi-handoff-scope,
-.pi-handoff-footer p {
+.pi-handoff-scope {
   margin: 0;
   font-size: 12px;
   line-height: 1.65;

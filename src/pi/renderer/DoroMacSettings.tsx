@@ -310,12 +310,11 @@ export function MacComputerHeading({ state, overview, busy, pending, toggle, ope
         <div>
           <MacSettingsIcon label="电脑操作" />
           <h3 id="doro-mac-heading">{perceptionOnly ? '电脑感知与操作' : '电脑操作'}</h3>
-          {state && !overview && <span className={'doro-mac-state' + (state.paused ? ' is-paused' : '')}>
+          {state && <span className={'doro-mac-state' + (state.paused ? ' is-paused' : '')}>
             {macStateLabel(state)}
           </span>}
         </div>
-        {info && state && <p>{overview ? '当前窗口、前台操作、截图均已关闭。' :
-          state.paused ? info.preferences : perceptionOnly ? '两项权限独立设置，默认都关闭。' : '暂停会保留各项设置。'}</p>}
+        {info && state?.paused && !overview && <p>{info.preferences}</p>}
       </div>
       {info && state && (overview ? (
         <button type="button" className="mac-open-settings" onClick={open}>查看设置</button>
@@ -494,27 +493,27 @@ export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSe
             {!perceptionOnly && <>
             <MacOption title="当前窗口" navigation={navigation}
               value={{ off: '关闭', read: '读取', interact: '操作' }[policy.control]}>
-              <Row description="读取可查看目标窗口控件。操作还允许点按、滚动、拖动和输入。你切回目标应用时，助理会停止后台操作。">
+              <Row description="允许操作后可点按、滚动、拖动和输入。切回目标应用即停止。">
                 <ChoiceGroup label="当前窗口操作" value={policy.control} choices={controlChoices}
                   disabled={busy} onChange={(control) => save({ control })}/>
               </Row>
             </MacOption>
             <MacOption title="Freefall 前台操作" navigation={navigation} value={policy.foreground ? '开启' : '关闭'}>
               <Row description={state.freefallReady !== true ? '原生组件未就绪，请检查 Friend 版本并刷新权限。' :
-                  '开启后将同时允许后台窗口操作。首次操作前须在主对话确认目标和范围。接手键鼠即可停止。'}>
+                  '同时允许后台操作。首次需确认目标和范围，接手键鼠即停止。'}>
                 <Switch label="Freefall 前台操作" checked={policy.foreground === true}
                   disabled={busy || (!policy.foreground && state.freefallReady !== true)}
                   onChange={() => save(policy.foreground ? { foreground: false } : { control: 'interact', foreground: true })}/>
               </Row>
             </MacOption>
             <MacOption title="当前窗口截图" navigation={navigation} value={policy.visual ? '开启' : '关闭'}>
-              <Row description="需同时允许读取窗口。仅在本轮明确要求截图时，才把目标窗口截图交给支持图片且已获授权的对话模型。此项不会开启屏幕感知。">
+              <Row description="需允许读取窗口。按本轮请求将截图交给已授权的对话模型。">
                 <Switch label="当前窗口截图" checked={policy.visual} disabled={busy} onChange={() => save({ visual: !policy.visual })}/>
               </Row>
             </MacOption>
             {state.sharedDesktop !== undefined && (
               <MacOption title="共享桌面" navigation={navigation} value={state.sharedDesktop ? '开启' : '关闭'}>
-                <Row description="开启后，完整授权的标准或 PTC 会话及其子任务可依次操作后台应用。仅对新会话生效，关闭后立即撤销。">
+                <Row description="新建的完整授权会话及其子任务可依次操作后台应用。关闭即撤销。">
                   <Switch label="共享桌面" checked={state.sharedDesktop}
                     disabled={busy || (!state.sharedDesktop && (state.paused || state.policy.control !== 'interact'))}
                     onChange={() => void run(state.sharedDesktop ? 'unshareDesktop' : 'shareDesktop')}/>
@@ -526,7 +525,7 @@ export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSe
                 <div className="ff-system-actions-panel">
                   <div className="ff-system-copy">
                     <span role="status" data-ready={!info.missing}>{info.missing || '辅助功能、输入监控与键鼠事件可用'}</span>
-                    <p>请本人在「系统设置」的「隐私与安全性」中核对 Friend Computer Use，返回后刷新权限。</p>
+                    <p>请在「隐私与安全性」核对 Friend Computer Use，再刷新权限。</p>
                   </div>
                   <div className="ff-system-actions">
                     <button className="pi-button" type="button" onClick={() => void run('reveal')} disabled={busy}>
@@ -575,7 +574,7 @@ export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSe
               </div>
             )}
             <MacOption title="消息感知" navigation={navigation} value={legacyChats.length ? '升级后已停用' : '已停用'}>
-              <Row description="旧版飞书和微信角标感知已停用。飞书资料可在「应用与服务」另行授权读取。">
+              <Row description="旧版角标感知已停用。">
                 {onOpenSources && <button className="pi-button" type="button" disabled={busy} onClick={onOpenSources}>
                   前往应用与服务
                 </button>}
@@ -620,7 +619,7 @@ export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSe
               <Row
                 description={
                   <>
-                    旧版目录动态摘要已停用。可以在「应用与服务」指定要读取的文件夹。
+                    目录动态摘要已停用。
                     {state.folder && <span>旧目录：{state.folder}</span>}
                   </>
                 }

@@ -146,7 +146,7 @@ test('settings present editable send, reverse and newline commands with a choice
   assert.equal(html.match(/<select/g)?.length, 3);
   assert.match(html, /引导命令/);
   assert.match(html, /排队命令/);
-  assert.match(html, /按 ⌥ Enter/);
+  assert.match(html, /aria-label="发送快捷键".*?<option value="altEnter" selected="">⌥ Enter<\/option>/s);
   assert.match(html, /恢复输入快捷键/);
 });
 

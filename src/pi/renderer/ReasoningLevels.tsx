@@ -125,7 +125,7 @@ export function ReasoningLevels({ value, disabled, invalid, onChange }: Props) {
     <div className="rl-field" ref={root} onKeyDown={navigate}>
       <div className="rl-heading">
         <span>推理等级</span>
-        {selected.length > 0 && <small title={effort} aria-live="polite">默认 {effort}</small>}
+        {selected.length > 0 && <small aria-live="polite">默认 {effort}</small>}
       </div>
       <div className="rl-control" data-open={active} data-invalid={invalid || undefined}>
         <button ref={trigger} type="button" className="rl-trigger" name="reasoningEffort" aria-label="推理等级"
@@ -147,7 +147,7 @@ export function ReasoningLevels({ value, disabled, invalid, onChange }: Props) {
       </div>
       <div className="rl-menu" role="dialog" aria-label="选择推理等级" id={id} ref={menu} popover="manual">
         <div className="rl-top">
-          <button type="button" title="不指定推理等级，交给服务商决定" aria-pressed={mode === 'default'} onClick={() => {
+          <button type="button" aria-pressed={mode === 'default'} onClick={() => {
             onChange(switchReasoning('default'));
             close();
           }}>服务商默认</button>

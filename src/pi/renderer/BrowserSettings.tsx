@@ -115,7 +115,6 @@ export function BrowserSettings() {
   return (
     <div className="pi-browser-settings" aria-label="浏览器设置">
       <section className="pref-block">
-        <h2>浏览器</h2>
         <div className="pref-block-rows">
           <label className="pref-row" data-pref-anchor="允许应用操作内置浏览器">
             <span>

@@ -193,14 +193,14 @@ export function CompanionData({view, run, erasePage}: CompanionProps & {erasePag
         : headings[panel]}</h2>
       {panel === 'clear' && <p>将永久删除此电脑上的 Friend 助理数据。</p>}
       {panel === 'migrate' && <>
-        <p>在这台电脑上备份，再到新电脑选择备份并核对恢复差异。可阅读副本无法用于恢复。</p>
-        <DataRow icon="chat" title="主对话文字、记忆和事项历史" hint="仅文字快照，每份正文最多 1 MiB。">
+        <p>仅备份文件可用于恢复。</p>
+        <DataRow icon="chat" title="主对话文字、记忆和事项历史" hint="每份正文最多 1 MiB">
           <span>可迁移</span>
         </DataRow>
-        <DataRow icon="folder" title="Work 项目原件、PDF 和附件" hint="需另行复制到新设备。">
+        <DataRow icon="folder" title="Work 项目原件、PDF 和附件">
           <span>需另存</span>
         </DataRow>
-        <DataRow icon="shield" title="账号、权限和偏好" hint="需重新连接、授权并配置偏好。">
+        <DataRow icon="shield" title="账号、权限和偏好">
           <span>需重设</span>
         </DataRow>
       </>}

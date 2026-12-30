@@ -126,14 +126,12 @@ export function McpEditor({ empty, busy, anchor, serial, perform, saved }: Props
             onClick={() => open('添加一个服务')}>
             <Icon name="terminal" size={24} />
             <strong>本机服务</strong>
-            <small>需要启动命令和参数。</small>
             <span>配置本机 ›</span>
           </button>
           <button type="button" disabled={disabled} data-pref-anchor="远程服务"
             onClick={() => open('添加一个服务', true)}>
             <Icon name="globe" size={24} />
             <strong>远程服务</strong>
-            <small>需要服务地址和授权。</small>
             <span>配置远程 ›</span>
           </button>
         </div>
@@ -176,7 +174,7 @@ export function McpEditor({ empty, busy, anchor, serial, perform, saved }: Props
           }}
         >
           <h3>{panel === '添加一个服务' ? http ? '远程服务' : '本机服务' : panel}</h3>
-          <p className="pi-settings-hint">预览不会运行命令或连接服务。请先核对配置和来源，再授权。</p>
+          <p className="pi-settings-hint">授权前请核对配置和来源。</p>
           {panel === '添加一个服务' ? (
             <>
               <label>
@@ -269,7 +267,7 @@ export function McpEditor({ empty, busy, anchor, serial, perform, saved }: Props
               <p className="pi-settings-hint">
                 {replace
                   ? '未列出的服务将被移除。已保存的私密参数不会回显。清空时填写 {"mcpServers":{}}。'
-                  : '只添加新服务，保留已有配置。同名服务不会覆盖。'}
+                  : '仅添加新服务，跳过同名项。'}
               </p>
             </>
           )}

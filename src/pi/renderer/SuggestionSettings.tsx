@@ -25,7 +25,7 @@ function WaitSeconds({ prefs, busy, change }: Props) {
     <label className="pref-row" data-pref-anchor="等待时间">
       <span>等待时间
         <small>超时选推荐项 A</small>
-        {invalid && <small role="alert">请输入 1 至 3600 之间的整数，已保留原设置。</small>}
+        {invalid && <small role="alert">请输入 1 至 3600 之间的整数。</small>}
       </span>
       <span style={{ whiteSpace: 'nowrap' }}>
         <input type="number" min={1} max={3600} step={1} aria-label="等待秒数" style={{ width: '6em' }}

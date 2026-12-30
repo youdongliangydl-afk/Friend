@@ -44,7 +44,7 @@
 .ma-root .ma-mark{width:46px;height:46px;display:inline-grid;place-items:center;border:1px solid var(--line);border-radius:15px;flex:none;
   background:var(--paper);color:var(--ink);box-shadow:0 2px 5px #28466906}
 .ma-mark svg{width:32px;height:32px}
-.ma-root .ma-footer{flex:none;border-top:1px solid var(--line);margin-top:22px;padding-top:18px}
+.ma-root .ma-footer{justify-content:flex-end;flex:none;border-top:1px solid var(--line);margin-top:22px;padding-top:18px}
 .ma-root .ma-bar{justify-content:flex-end;flex-wrap:wrap}
 .ma-root button.ma-primary{background:var(--act);color:var(--on);border-color:transparent;min-height:38px;padding-inline:18px}
 .ma-root button.ma-primary:hover:not(:disabled){background:var(--act);color:var(--on);filter:brightness(1.07)}

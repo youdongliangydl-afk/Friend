@@ -5,20 +5,11 @@
   overscroll-behavior: contain;
 }
 .pia-plugin-settings .settings-plugin-start {
-  padding: 0 14px;
-  border-radius: 13px;
-  margin-top: 14px;
-  background: var(--pi-surface);
-}
-.settings-plugin-start > div {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   gap: 12px;
-  justify-content: space-between;
-  padding: 14px 0;
+  flex-wrap: wrap;
+  margin-top: 14px;
 }
-.settings-plugin-start > div + div { border-top: 1px solid var(--pi-line); }
 .pia-plugin-settings .pia-plugin-status { white-space: nowrap; }
 .pia-plugin-settings .pia-plugin-status select { width: auto; max-width: 80%; }
 .pref-row .compression-explainer p,

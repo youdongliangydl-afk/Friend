@@ -3311,7 +3311,7 @@ function App() {
               }
               try {
                 await act({ type: 'task', taskId: task.id, op: 'takeover' });
-                setSessionNotice('已接管，可在 Work 原会话继续。');
+                setSessionNotice('已接管');
               } catch { /* act surfaces the original error. */ }
             }}/> : undefined}
           readingMemory={mainPersonal ? personalReading : ordinary && !side ? workReading.forSession(id) : undefined}
@@ -3420,7 +3420,6 @@ function App() {
             const target = historicalMatter(matterIndex, reference);
             return (
               <button type="button" className="pi-quoted-task"
-                title="只查看事项，不改变当前引用"
                 onClick={() => browseMatter(target?.key)}>
                 <Icon name="reply" size={14} />
                 {target ? matterLabel(target) : '暂时无法查看这件事'}
@@ -3608,7 +3607,7 @@ function App() {
                       modeRef.current !== 'personal' || originalRef !== taskRefsLive.current[id]) return;
                     if (!canPick()) return;
                     const files = mergeDraftPaths(attachmentProject(current.session), [...(attachments[id] ?? []), ...paths]);
-                    if (files.length > 8) return setSessionNotice('一次最多补 8 份文件，也可以直接放进项目目录。');
+                    if (files.length > 8) return setSessionNotice('一次最多补 8 份文件。');
                     if (decision.matterId) chooseMatter('matter:' + decision.matterId);
                     supply.bind(id, files, decision);
                     setAttachments(a => ({ ...a, [id]:mergeDraftPaths(attachmentProject(current.session), [...(a[id] ?? []), ...paths]) }));
@@ -4426,9 +4425,6 @@ function App() {
                         打开项目
                       </button>
                     </div>
-                  )}
-                  {!error && workEmpty && (workScope?.sessions.length ?? 0) > 0 && (
-                    <p className="pi-empty-hint">已归档的会话可在左侧「查看归档」中恢复。</p>
                   )}
                 </div>
               </div>

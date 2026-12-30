@@ -223,7 +223,6 @@ function CollaborationContent({ ownerId, onOpenMatter }: Props) {
             </section>
             <section className="pi-board-block" aria-label="办事范本">
               <h3>办事范本</h3>
-              <p className="pi-board-hint">只在同一项目的同类任务中复用已确认的格式。本次要求优先，事实、收件人和权限均需重新核对。</p>
               {view.templates.map((template) => (
                 <div key={template.id} className="pi-collaboration-card">
                   <strong>{collaborationKinds[template.kind]} · {collaborationLayouts[template.layout]} · {template.enabled ? '已启用' : '已停用'}</strong>
@@ -250,7 +249,7 @@ function CollaborationContent({ ownerId, onOpenMatter }: Props) {
                   </div>
                   {forgetting === template.id + ':' + template.revision && (
                     <div className="pi-collaboration-confirm" role="group" aria-label="忘记此范本">
-                      <p>将删除此范本及其复用记录，无法恢复。原事项、会话和已发送的任务保持不变。</p>
+                      <p>删除此范本及复用记录？删除后无法恢复。</p>
                       <div className="pi-board-toolbar">
                         <button type="button" className="pi-button" disabled={busy}
                           onClick={() => void run({ op: 'forget', ownerId, id: template.id, revision: template.revision })
@@ -262,7 +261,7 @@ function CollaborationContent({ ownerId, onOpenMatter }: Props) {
                   )}
                   {template.lastRead && (
                     <p className="pi-board-hint">
-                      最近读取 {formatDeskTime(template.lastRead.at)}。读取后是否送达分工，以收件记录为准。
+                      最近读取 {formatDeskTime(template.lastRead.at)}
                       {template.lastRead.matterId &&
                         <button type="button" className="pi-button" onClick={() => onOpenMatter(template.lastRead!.matterId!)}>
                           查看读取事项

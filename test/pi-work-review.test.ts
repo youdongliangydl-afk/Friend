@@ -79,7 +79,7 @@ test('pausing and unpausing bind only to one actual failed operation, not its ca
   assert.equal(projected(failure, false, 'error',{ operationId: 'not-a-digest', manifestHash: 'bad' }).testManifestHash, undefined);
   assert.equal(projected(failure, false, 'error',{ operationId: 'bad' }).testOperationId, undefined);
   const html = render(h(ReviewPause, { view: v, row: earlier, onOpen: noop, verify: async () => {} }));
-  assert.match(html, /项目测试未通过.*ui\/cards.html:17.*查看检查记录.*8 px.*28 px.*待核实.*不会重跑.*已核实，解除暂停/s);
+  assert.match(html, /项目测试未通过.*ui\/cards.html:17.*查看检查记录.*8 px.*28 px.*待核实.*已核实，解除暂停/s);
 });
 
 test('an exact later result is linked in history and grouped in progress without hiding rows after filtering', () => {
