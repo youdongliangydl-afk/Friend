@@ -16,6 +16,8 @@
   background:color-mix(in srgb,var(--paper) 95%,transparent);border:1px solid var(--edge);border-radius:23px;
   box-shadow:0 22px 68px light-dark(#2a558b18,#010c1f48),0 2px 5px #28466906;backdrop-filter:blur(16px)}
 .ma-heading{padding:0 0 21px;flex:none}
+/* Leave room for the back button's focus ring at the top of the settings scrollport. */
+.ma-root:not(.ma-welcome) .ma-heading{padding-top:4px}
 .ma-welcome .ma-heading{-webkit-app-region:drag}
 .ma-root .ma-heading h1{font:600 clamp(19px,3.5cqi,23px)/1.36 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;color:var(--ink);margin:0}
 .ma-root p,.ma-root small{margin:0;color:var(--muted);line-height:1.55;overflow-wrap:anywhere}
@@ -34,7 +36,7 @@
 .ma-root button:hover:not(:disabled,.ma-primary,.ae-switch){background:var(--pale);color:var(--blue);border-color:color-mix(in srgb,var(--blue) 46%,var(--edge))}
 .ma-root button:disabled{opacity:.48;cursor:default}
 .ma-root :is(button,summary,select,input):focus-visible{outline:2px solid var(--act);outline-offset:2px}
-.ma-root .ma-panel button.ma-back{font-size:26px;line-height:1;width:34px;padding:0;border:0}
+.ma-root .ma-panel button.ma-back{display:inline-grid;place-items:center;scroll-margin-block:4px;font-size:26px;line-height:1;width:34px;padding:0;border:0}
 .ma-root .ma-panel button.ma-tile,.ma-root button.ma-row{width:100%;display:flex;align-items:center;text-align:left;gap:14px;
   justify-content:space-between;color:var(--ink);border-radius:15px;min-height:78px;padding:14px 18px;font-size:15px}
 .ma-root .ma-tiles button.ma-tile{min-height:90px;font-size:16px}
@@ -60,8 +62,8 @@
 .ma-root .ma-body :is(input:not([type=checkbox],[type=radio]),select){
   border:1px solid var(--edge);background:var(--paper);color:var(--ink);border-radius:9px;padding:8px 10px;
   min-height:38px;width:100%;font:400 14px/1.45 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;text-overflow:ellipsis}
-.ma-root .ma-body :is(select:disabled,input:read-only:not([type=checkbox])){background:var(--tint);color:var(--muted);opacity:1}
-.ma-root .ma-stack input[type=checkbox]:not(.pref-switch){width:16px;height:16px;accent-color:var(--act);flex:none}
+.ma-root .ma-body :is(select:disabled,input:read-only:not([type=checkbox],[type=radio])){background:var(--tint);color:var(--muted);opacity:1}
+.ma-root .ma-stack input:is([type=checkbox],[type=radio]):not(.pref-switch){width:16px;height:16px;margin:0;accent-color:var(--act);flex:none}
 .ma-root .ma-note,.ma-root .ma-warn,.ma-alert{border-radius:11px;padding:12px 14px;background:var(--tint);color:var(--sub);font-size:13px}
 .ma-root .ma-warn{background:light-dark(#fff4df,#433623);color:light-dark(#895110,#ffda9c)}
 .ma-alert{margin-top:12px;color:var(--blue);overflow:auto;max-height:110px}
@@ -98,5 +100,4 @@
 .ma-root .ma-line>button{flex-shrink:0}
 .ma-root .mmx-choice{padding:14px 16px;min-height:48px;background:var(--paper);border:1px solid var(--line);border-radius:14px;cursor:pointer;flex:1}
 .ma-root .mmx-choice:has(input:checked){background:var(--tint);border-color:var(--act);color:var(--blue)}
-.ma-root .mmx-choice input{accent-color:var(--act);margin:0;flex:none}
 .ma-root .mmx-code{display:block;text-align:center;font-size:22px;padding:14px 10px;letter-spacing:2px;color:var(--blue);background:var(--tint);border-radius:14px;overflow-wrap:anywhere;user-select:none}

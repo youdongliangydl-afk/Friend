@@ -164,7 +164,7 @@
   color: var(--pi-ink);
   font-weight: 500;
 }
-.pi-settings-panel input,
+.pi-settings-panel input:where(:not([type=radio], [type=checkbox])),
 .pi-settings-panel select,
 .pi-settings-panel textarea {
   background: var(--pi-paper);
