@@ -69,8 +69,6 @@ export function AccountModelEditor({
 }) {
   const methodSelect = useRef<HTMLSelectElement>(null);
   const levelSelect = useRef<HTMLSelectElement>(null);
-  const source=(key:'contextWindow'|'maxOutputTokens'|'supportsImages'|'reasoningEffortLevels')=>
-    value[key]===undefined?'未指定':catalog&&JSON.stringify(catalog[key])===JSON.stringify(value[key])?'服务商目录':'手动设置';
   const editableId = manual && value.source !== 'catalog';
   const chatCompletions = route.api === 'openai-completions';
   const thinkingMode = value.thinkingMode;
@@ -184,13 +182,13 @@ export function AccountModelEditor({
         <legend>会话预算</legend>
         <div className="ae-grid ae-token-pair">
           <NumberField
-            label={'上下文窗口 · '+(value.contextWindow?source('contextWindow'):'会话默认')}
+            label="上下文窗口"
             value={value.contextWindow}
             placeholder="32768"
             onChange={(n) => change('contextWindow', n)}
           />
           <NumberField
-            label={'最大输出 · '+(value.maxOutputTokens?source('maxOutputTokens'):'会话默认')}
+            label="最大输出"
             value={value.maxOutputTokens}
             placeholder="4096"
             onChange={(n) => change('maxOutputTokens', n)}
@@ -199,7 +197,7 @@ export function AccountModelEditor({
       </fieldset>
 
       <fieldset className="ae-section">
-        <legend>推理等级 · {source('reasoningEffortLevels')}</legend>
+        <legend>推理等级</legend>
         {!subscription && (
           <label className="ae-field">
             <span>推理方式</span>
@@ -296,7 +294,7 @@ export function AccountModelEditor({
       </fieldset>
 
       <fieldset className="ae-section">
-        <legend>图片附件 · {source('supportsImages')}</legend>
+        <legend>图片附件</legend>
         <div className="ae-chips" role="group" aria-label="图片输入支持情况">
           {([
             ['unknown', '未指定'],

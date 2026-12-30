@@ -14,7 +14,10 @@ test('account editor restores its exact trigger, dialogs stay modal and bulk sel
       import {createRoot} from 'react-dom/client';
       import {AccountServices} from './AccountServices';
       import {FirstConnection} from './FirstConnection';
-      const catalog=Array.from({length:16},(_,i)=>({id:'fixture-'+i,denied:i===2}));
+      const catalog=Array.from({length:16},(_,i)=>({
+        id:'fixture-'+i,denied:i===2,
+        ...(i===15?{contextWindow:65536,maxOutputTokens:8192,reasoningEffortLevels:['low','high'],supportsImages:true}:{}),
+      }));
       const account={company:'custom',accountId:'local',label:'测试网关',baseUrl:'https://fixture.invalid',
         api:'openai-completions',provider:'custom',method:'key',state:'active',region:'本机',profiles:[],catalog};
       const settings={profiles:[],modelAccounts:{services:[account],defaults:{}}};
@@ -66,6 +69,15 @@ test('account editor restores its exact trigger, dialogs stay modal and bulk sel
     await last.focus();await p.keyboard.press('Enter');
     await p.locator('.account-editor').waitFor();
     assert.ok(await p.locator('.account-editor input:focus').count());
+    if(action==='escape'){
+      const editor=p.locator('.account-editor');
+      assert.equal(await editor.getByRole('spinbutton',{name:'上下文窗口',exact:true}).inputValue(),'65536');
+      assert.equal(await editor.getByRole('spinbutton',{name:'最大输出',exact:true}).inputValue(),'8192');
+      for(const name of ['推理等级','图片附件']){
+        assert.equal(await editor.getByRole('group',{name,exact:true}).count(),1);
+      }
+      assert.doesNotMatch(await editor.innerText(),/服务商目录|手动设置|会话默认/);
+    }
     if(action==='tab')await p.keyboard.press('Tab');
     if(action==='back')await button('返回').click();
     else await p.keyboard.press('Escape');
