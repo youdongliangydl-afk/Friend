@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { enterPersonal, expectDirectSelection, openModelList } from './pi-model-picker-fixture.mjs';
+import { openModelSettings, savedModelRow } from './pi-model-editor-fixture.mjs';
 import { once } from 'node:events';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -55,7 +57,7 @@ const groupServer = createServer(async (request, response) => {
 groupServer.listen(0, '127.0.0.1');
 await once(groupServer, 'listening');
 const groupEndpoint = { origin: `http://127.0.0.1:${groupServer.address().port}` };
-const client = await isolatedApp(base, exe);
+const client = await isolatedApp(base, exe, { hidden: true });
 let page, app;
 const state = () => page.evaluate(() => window.friendPi.snapshot());
 const act = (action) => page.evaluate((value) => window.friendPi.act(value), action);
@@ -86,19 +88,10 @@ async function launch() {
 }
 async function settings() {
   await page.keyboard.press('Meta+,');
-  await page
-    .getByRole('navigation', { name: '设置导航' })
-    .getByRole('button', { name: '模型', exact: true })
-    .click();
-  await page.getByRole('heading', { name: '模型供应商' }).waitFor();
+  await openModelSettings(page);
+  await savedModelRow(page, 'environment');
 }
-async function openPicker(trigger) {
-  await trigger.click();
-  await page.locator('.pmp-panel').waitFor();
-  const quick = page.locator('.pi-choose-profile');
-  if (await quick.isVisible()) await quick.click();
-  await pickerSearch().waitFor();
-}
+const openPicker = (trigger) => openModelList(page, trigger);
 async function closePicker() {
   await page.keyboard.press('Escape');
   if (await page.locator('.pmp-panel').isVisible()) await page.keyboard.press('Escape');
@@ -146,8 +139,7 @@ try {
   await openPicker(modelButton());
   await option(customId).click();
   await eventually(async () => (await chat()).profileId === customId, '会话未绑定自定义模型');
-  await page.locator('.pmp-quick').waitFor();
-  await closePicker();
+  await expectDirectSelection(page);
   const before = (await state()).settings.profiles;
   const beforeRequests = requests();
 
@@ -210,11 +202,25 @@ try {
   await row(customId).getByText('我的测试模型', { exact: true }).waitFor();
   proof.checks.push('别名及真实 ID 搜索、空态、分组折叠、Esc 清空与取消编辑');
 
-  await button('返回会话').click();
+  await button('关闭设置').click();
   assert.match(await modelButton().getAttribute('title'), /我的测试模型/);
+  await modelButton().press('Shift+F10');
+  const tools = page.getByRole('group', { name: '模型操作', exact: true });
+  await tools.getByRole('button', { name: '复制型号 ID', exact: true }).waitFor();
+  await tools.getByRole('button', { name: '设置显示别名', exact: true }).click();
+  const field = page.locator('.pmp-alias-form').getByRole('textbox', { name: '模型显示别名' });
+  assert.equal(await field.inputValue(), '我的测试模型');
+  await field.fill('放弃修改');
+  await field.press('Escape');
+  await tools.waitFor();
+  await closePicker();
   await openPicker(modelButton());
+  assert.equal(await tools.count(), 0, '模型操作不应占用搜索列表');
+  assert.equal(await page.locator('.pmp-panel').getByRole('button', { name: '设置显示别名' }).count(), 0);
   assert.equal(await option(customId).getAttribute('aria-selected'), 'true');
-  assert.deepEqual(await pickerOrder(), [customId, peerId], '当前或最近使用的型号应先于服务内排序');
+  await option(customId).locator('.pmp-tick svg').waitFor();
+  assert.equal(await page.locator('.pmp-options [role="option"][aria-selected="true"]').count(), 1);
+  assert.deepEqual(await pickerOrder(), sortedOrder, '当前已绑定的隐藏型号应保留在原服务组的排序位置');
   await option(customId).getByText('我的测试模型', { exact: true }).waitFor();
   await shot('02-bound-hidden-model');
   await closePicker();
@@ -227,10 +233,11 @@ try {
   assert.equal(request.body.model, customModel);
   await eventually(async () => (await chat()).status === 'idle', '会话未完成');
   await openPicker(modelButton());
+  const calls = requests();
   await option(primaryId).click();
-  await button('确认切换').click();
+  await expectDirectSelection(page);
   await eventually(async () => (await chat()).profileId === primaryId, '会话未切换型号');
-  await closePicker();
+  assert.deepEqual(requests(), calls, '跨服务切换不可重发之前的对话');
   await openPicker(modelButton());
   await pickerSearch().fill(customModel);
   await page.getByText('没有匹配的模型', { exact: true }).waitFor();
@@ -242,21 +249,19 @@ try {
   await closePicker();
   proof.checks.push('普通会话保留已绑定隐藏模型并真实执行，切换后隐藏模型退出可选列表');
 
-  await button('个人助理').click();
-  await button('助理设置').click();
-  await openPicker(button('助理模型'));
+  await enterPersonal(page);
+  await openPicker(modelButton());
   await option(primaryId).waitFor();
   await option('environment').waitFor();
   assert.equal(await option(customId).count(), 0);
   await shot('04-assistant-picker');
   await closePicker();
-  await page.getByRole('combobox', { name: '模型模式' }).selectOption('custom');
-  await openPicker(button('任务模型'));
+  await button('Work Agent').click();
+  await openPicker(modelButton());
   assert.equal(await option(customId).count(), 0);
   await option(primaryId).waitFor();
   await closePicker();
-  await button('关闭助理设置').click();
-  proof.checks.push('助理模型与任务模型选择器尊重本机菜单偏好');
+  proof.checks.push('Personal 主对话和切回后的 Work 选择器均尊重本机菜单偏好');
 
   await client.closeWindow();
   await launch();
@@ -284,15 +289,15 @@ try {
   assert.equal(await visibility(customId).isChecked(), true);
   await setAlias(customId, '');
   await row(customId).getByText(customModel, { exact: true }).waitFor();
-  await button('返回会话').click();
+  await button('关闭设置').click();
   await openPicker(modelButton());
-  assert.deepEqual(await pickerOrder(), [customId, peerId], '当前或最近使用的型号应先于服务内排序');
+  assert.deepEqual(await pickerOrder(), sortedOrder, '重新显示后应按服务内保存的顺序列出');
   await pickerSearch().fill(customModel);
   await option(customId).getByText(customModel, { exact: true }).waitFor();
   await shot('06-restored');
   await pickerSearch().press('Escape');
   await closePicker();
-  proof.checks.push('重启保留隐藏、别名及同组顺序，窄窗深色布局，重新显示并恢复原型号 ID，选择器置顶最近使用');
+  proof.checks.push('重启保留隐藏、别名及同组顺序，窄窗深色布局，重新显示并恢复原型号 ID，选择器按服务内排序');
 
   for (const endpoint of [base, custom, peer, primary]) {
     assert.deepEqual(endpoint.errors, []);

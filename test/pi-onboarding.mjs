@@ -1,5 +1,5 @@
 import { deferred, eventually, fixture, isolatedApp, lastUser, model } from './pi-desktop-fixture.mjs';
-import { fillConnection, savedModelRow } from './pi-model-editor-fixture.mjs';
+import { fillConnection, openModelSettings, savedModelRow } from './pi-model-editor-fixture.mjs';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -169,8 +169,7 @@ try {
   await chat('测试首次连接', 'UI connection verified', 3);
   await shot('02-chat');
   await page.keyboard.press('Meta+Comma');
-  await page.getByRole('navigation', { name: '设置导航' })
-    .getByRole('button', { name: '模型设置', exact: true }).click();
+  await openModelSettings(page);
   const row = await savedModelRow(page, saved.id);
   await page.locator('.pi-model-profile').first().waitFor();
   await noUnlock();
@@ -205,7 +204,8 @@ try {
       '输入区等级未同步');
   }
   await openPicker('max');
-  await page.getByRole('group', { name: '主模型档位' }).getByRole('button', { name: 'Low', exact: true }).click();
+  for (let i = levels.indexOf('max'); i > levels.indexOf('low'); i--) await slider.press('ArrowLeft');
+  assert.equal(await slider.getAttribute('aria-valuetext'), 'Low');
   await eventually(async () => (await session()).thinkingChoice === 'low', '未切换为 low');
   await closePicker('low');
   checkRequests(3);

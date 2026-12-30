@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { openModelSettings } from './pi-model-editor-fixture.mjs';
 import { eventually, fixture, isolatedApp, repo } from './pi-desktop-fixture.mjs';
 
 const output = resolve(process.env.FRIEND_PI_TEST_OUTPUT ?? 'output/playwright', 'early-compaction');
@@ -18,7 +19,6 @@ let page;
 const snapshot = () => page.evaluate(() => window.friendPi.snapshot());
 const button = (name) => page.getByRole('button', { name, exact: true });
 const settings = () => page.getByRole('main', { name: '设置', exact: true });
-const settingsNav = () => page.getByRole('navigation', { name: '设置导航' });
 const search = () => page.getByRole('combobox', { name: '搜索设置', exact: true });
 const slider = () => page.getByRole('slider', { name: '自动压缩阈值滑杆' });
 const value = () => page.getByRole('spinbutton', { name: '自动压缩阈值百分比' });
@@ -38,7 +38,7 @@ async function openSettings() {
   await settings().waitFor();
 }
 async function modelSettings() {
-  await settingsNav().getByRole('button', { name: '模型设置', exact: true }).click();
+  await openModelSettings(page);
   await button('高级设置').click();
   await button('Auto').waitFor();
 }
@@ -49,7 +49,7 @@ async function closeSettings() {
 
 try {
   server = await fixture(() => '已连接');
-  client = await isolatedApp(server, process.argv[2]);
+  client = await isolatedApp(server, process.argv[2], { hidden: true });
   await launch();
 
   await openSettings();

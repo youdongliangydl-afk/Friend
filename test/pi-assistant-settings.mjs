@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { expectDirectSelection, openModelList } from './pi-model-picker-fixture.mjs';
 import { join, resolve, dirname } from 'node:path';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import {
@@ -109,14 +110,15 @@ async function select(label, v) {
   }
   const effort = label.endsWith('思考模式');
   const role = label.replace('思考模式', '');
-  await b(role).click();
   if (effort) {
+    await b(role).click();
     const range = page.getByRole('slider', { name: '推理等级' });
     await range.waitFor();
     await range.press(v === 'low' ? 'ArrowLeft' : 'ArrowRight');
   } else {
-    await page.locator('.pi-choose-profile').click();
+    await openModelList(page, b(role));
     await page.locator('[role="option"][data-profile-id="' + v + '"]').click();
+    await expectDirectSelection(page);
   }
   await eventually(async () => {
     const record = await owner();
@@ -126,9 +128,11 @@ async function select(label, v) {
         : { profileId: record.profileId, choice: record.thinkingChoice };
     return (effort ? binding.choice : binding.profileId) === v;
   }, '设置未生效 ' + label);
-  await page.locator('.pmp-quick').waitFor();
-  await page.keyboard.press('Escape');
-  await page.locator('.pmp-panel').waitFor({ state: 'hidden' });
+  if (effort) {
+    await page.locator('.pmp-quick').waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('.pmp-panel').waitFor({ state: 'hidden' });
+  }
 }
 async function toggle(label, on) {
   await sw(label).click();

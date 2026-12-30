@@ -1,5 +1,6 @@
 // Build the Pi desktop first, then run node test/pi-companion-model-change-desktop.mjs.
 import assert from 'node:assert/strict';
+import { enterPersonal, expectDirectSelection, openModelList } from './pi-model-picker-fixture.mjs';
 import { eventually, fixture, model } from './pi-desktop-fixture.mjs';
 import { addModelService, fillConnection, modelEditorClient } from './pi-model-editor-fixture.mjs';
 
@@ -12,7 +13,7 @@ try {
   const page = await client.launch();
   page.setDefaultTimeout(10_000);
   const button = (name, scope = page) => scope.getByRole('button', { name, exact: true });
-  const nav = page.getByRole('complementary', { name: '个人助理导航' });
+  const nav = await enterPersonal(page);
   const settings = page.getByRole('navigation', { name: '设置导航' });
   const matrix = page.getByRole('table', {name:'各服务的五类数据授权'});
   const edit = label => matrix.getByRole('columnheader').filter({hasText:label}).getByRole('button').click();
@@ -28,8 +29,6 @@ try {
     await button('确认授权').click();
     await matrix.waitFor();
   };
-  await button('Personal Agent').click();
-  await button('跳过').click();
   await openScope();
   await edit(currentLabel(model, first));
   await allowChat();
@@ -41,8 +40,32 @@ try {
   await button('保存模型', form).click();
   await form.waitFor({ state: 'hidden' });
   await page.getByText('连接测试通过，型号已保存', { exact: false }).first().waitFor();
-  await button('数据授权', settings).click();
+  await button('关闭设置').click();
+  await button('主对话', nav).click();
+  const trigger = page.locator('.pi-model-button:visible');
+  const choose = async (name, once) => {
+    await openModelList(page, trigger);
+    const option = page.locator('.pmp-option').filter({ has: page.getByText(name, { exact: true }) });
+    await option.waitFor();
+    if (once) await option.getByText('仅本轮授权 · 对话与引用', { exact: true }).waitFor();
+    else assert.doesNotMatch(await option.innerText(), /仅本轮授权/);
+    await option.click();
+    await expectDirectSelection(page);
+    await eventually(async () => page.evaluate(expected => {
+      return window.friendPi.snapshot().then(snapshot =>
+        snapshot.sessions.find(session => session.id === snapshot.assistantId)?.model === expected);
+    }, name), '主对话模型切换失败');
+  };
+  const input = page.getByRole('textbox', { name: '输入消息', exact: true });
+  const draft = '切换服务前保留草稿';
+  await input.fill(draft);
+  await choose(otherModel, true);
+  assert.equal(await input.inputValue(), draft);
+  assert.equal(second.requests.length, 1, '仅授权下一轮，选择时不应发送');
+  await choose(model, false);
+  await openScope();
   await edit(currentLabel(otherModel, second));
+  await page.getByText('已授权 0 类数据', { exact: true }).waitFor();
   await page.getByRole('switch', { name: '应用信息', exact: true }).click();
   await allowChat();
   await button('关闭设置').click();
@@ -50,14 +73,8 @@ try {
   await button('主对话', nav).click();
 
   for (const [name, endpoint, count] of [[otherModel, second, 2], [model, first, 1]]) {
-    await page.locator('.pi-model-button:visible').click();
-    if (!await page.locator('.pmp-options:visible').isVisible())
-      await page.locator('.pi-choose-profile:visible').click();
-    await page.locator('.pmp-option:visible').filter({ has: page.getByText(name, { exact: true }) }).click();
-    await eventually(async () => page.evaluate(expected => {
-      return window.friendPi.snapshot().then(snapshot =>
-        snapshot.sessions.find(session => session.id === snapshot.assistantId)?.model === expected);
-    }, name), '主对话模型切换失败');
+    await choose(name, false);
+    assert.equal(await input.inputValue(), draft);
     await openScope();
     const label = currentLabel(name, endpoint);
     await matrix.getByRole('columnheader').filter({hasText:label}).getByText('当前模型').waitFor();

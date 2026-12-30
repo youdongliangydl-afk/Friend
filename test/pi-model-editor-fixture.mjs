@@ -18,10 +18,19 @@ export async function modelEditorClient(server) {
   };
 }
 
-export async function addModelService(page) {
+export async function openModelSettings(page) {
+  const accounts = await page.evaluate(async () => !!(await window.friendPi.snapshot()).settings.modelAccounts);
   await page.getByRole('navigation', { name: '设置导航' })
-    .getByRole('button', { name: '模型设置', exact: true }).click();
-  await page.getByRole('heading', { name: '模型服务', exact: true }).waitFor();
+    .getByRole('button', { name: accounts ? '模型服务' : '模型设置', exact: true }).click();
+  if (accounts) {
+    await page.getByRole('region', { name: '模型服务', exact: true })
+      .getByRole('button', { name: /^高级设置/ }).click();
+  }
+  await page.locator('.pi-model-settings').getByRole('heading', { name: '模型服务', exact: true }).waitFor();
+}
+
+export async function addModelService(page) {
+  await openModelSettings(page);
   await page.getByRole('button', { name: '添加服务', exact: true }).click();
   const form = page.locator('.pi-model-form');
   await form.getByRole('heading', { name: '添加供应商及首个模型' }).waitFor();

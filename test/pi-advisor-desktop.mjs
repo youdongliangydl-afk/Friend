@@ -1,5 +1,6 @@
 // Two separate SSE providers, real Pi workers, and a restart of the same isolated desktop.
 import assert from 'node:assert/strict';
+import { enterPersonal, openAdvisorList } from './pi-model-picker-fixture.mjs';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import {
@@ -42,7 +43,7 @@ const reviewer = await fixture((body) => {
   if (JSON.stringify(body.messages).includes('用一句话')) return '{"status":"clear"}';
   return JSON.stringify({ status: 'advice', advice: correction });
 }, 'Friend-Review');
-const client = await isolatedApp(primary, exe);
+const client = await isolatedApp(primary, exe, { hidden: true });
 let app, page;
 const input = () => page.getByRole('textbox', { name: '输入消息', exact: true });
 const b = (name) => page.getByRole('button', { name, exact: true });
@@ -87,14 +88,10 @@ async function settings() {
   await page.locator('select[aria-label="默认顾问模型"]').waitFor();
 }
 const back = async () => {
-  await b('返回会话').click();
+  await b('关闭设置').click();
   await input().waitFor();
 };
-const pick = async () => {
-  await page.locator('.pi-model-button').click();
-  await page.locator('.pi-advisor-entry').click();
-  await page.getByText('选择顾问模型', { exact: true }).waitFor();
-};
+const pick = () => openAdvisorList(page);
 const opt = (label) => page.locator('.pi-advisor-options button').filter({ hasText: label });
 const reviewCalls = () => reviewer.requests.filter((r) => lastUser(r.body) !== 'Reply with OK.');
 try {
@@ -107,6 +104,8 @@ try {
     type: 'model',
     op: 'testAndSave',
     model: 'Friend-Review',
+    thinkingMode: 'reasoning-effort',
+    reasoningEffort: 'medium',
     baseUrl: reviewer.origin + '/v1',
     apiKey: 'friend-pi-desktop-fixture-key',
     provider: 'openai-compatible',
@@ -134,8 +133,15 @@ try {
   await shot('03-choose');
   await opt('Friend-Review').click();
   assert.ok(!(await view(first)).session.advisorProfileId);
+  const advisorLevel = page.getByRole('slider', { name: '顾问思考强度', exact: true });
+  await advisorLevel.press('ArrowRight');
+  assert.equal(await advisorLevel.getAttribute('aria-valuetext'), 'High');
   await b('启用顾问').click();
-  await b('确认切换').click();
+  const confirm = page.getByRole('dialog', { name: '允许 Friend-Review 只读审阅当前会话？', exact: true });
+  await confirm.waitFor();
+  assert.equal(reviewCalls().length, 0, '独立授权前不应调用顾问');
+  assert.ok(!(await view(first)).session.advisorProfileId);
+  await confirm.getByRole('button', { name: '确认切换', exact: true }).click();
   await page.locator('.pi-advisor-entry').filter({ hasText: 'Friend-Review' }).waitFor();
   await shot('04-selected');
   await page.keyboard.press('Escape');
@@ -146,6 +152,8 @@ try {
   assert.equal(reviewCalls().length, 1);
   const check = reviewCalls()[0].body;
   assert.equal(check.model, 'Friend-Review');
+  assert.equal(check.reasoning_effort, 'high');
+  assert.equal(primary.requests[1].body.reasoning_effort, undefined);
   assert.equal(toolNames(check).length, 0);
   assert.ok(JSON.stringify(check.messages).includes('A1 设计已完成'));
   assert.ok(JSON.stringify(check.messages).includes('启动基线'));
@@ -227,7 +235,7 @@ try {
   assert.ok(await page.locator('.pi-settings-panel').evaluate((x) => x.scrollWidth <= x.clientWidth + 1));
   await shot('09-narrow');
   await back();
-  await b('个人助理').click();
+  const personal = await enterPersonal(page);
   const a = await eventually(async () => (await snap()).assistantId, '助理未启动');
   await assert.rejects(act({ type: 'advisor', id: a, profileId: profile.id }), /未启用顾问/);
   assert.ok(!(await view(a)).session.advisorProfileId);
@@ -235,10 +243,12 @@ try {
   assert.equal(await b('收起工作台抽屉').isVisible(), false);
   await input().fill('窄窗里先写一段，不发送');
   await shot('10-narrow-chat');
-  await b('我的事项').click();
-  await b('关闭我的事项').waitFor();
-  await shot('11-drawer');
-  await b('关闭我的事项').click();
+  await personal.getByRole('button', { name: '我的事项', exact: true }).click();
+  const matters = page.getByRole('complementary', { name: '我的事项', exact: true });
+  await matters.waitFor();
+  await shot('11-matters');
+  await personal.getByRole('button', { name: '主对话', exact: true }).click();
+  await matters.waitFor({ state: 'hidden' });
   assert.equal(await input().inputValue(), '窄窗里先写一段，不发送');
   await page.locator('.pi-model-button').first().click();
   await page.locator('.pi-model-popover').waitFor();

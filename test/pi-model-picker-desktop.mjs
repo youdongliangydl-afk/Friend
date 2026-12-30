@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { enterPersonal, expectDirectSelection, openModelList } from './pi-model-picker-fixture.mjs';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
@@ -55,9 +56,10 @@ try { window.localStorage.getItem('friend-lag'); } catch (e) {
 }
 </script></body></html>`;
 const lagFixture = `
-import { useSyncExternalStore } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ModelPicker } from './src/pi/renderer/ModelPicker.tsx';
+import { saveModelMenuVisibility } from './src/pi/renderer/profile-labels.ts';
 
 const makeProfile = (id, model, active) => ({
   id,
@@ -90,9 +92,14 @@ async function choose(profile) {
   binding = { profileId: profile.id, model: profile.model };
   emit();
 }
+// The assignment picker is no longer mounted by the desktop shell. Exercise its
+// shared component here and check the actual assignment separately via the host.
+const hidden = makeProfile('lag-hidden', 'hidden-model', false);
+saveModelMenuVisibility(hidden, false);
 function App() {
   useSyncExternalStore(subscribe, snapshot);
-  return (
+  const [follow, setFollow] = useState(false);
+  return (<>
     <ModelPicker
       label="会话模型"
       profiles={profiles}
@@ -102,7 +109,10 @@ function App() {
       adjust={adjust}
       manage={() => {}}
     />
-  );
+    <ModelPicker label="任务模型" profiles={[...profiles, hidden]} binding={binding}
+      disabled={false} choose={choose} adjust={adjust} manage={() => {}}
+      follow={{ enabled: follow, select: async () => setFollow(true) }} />
+  </>);
 }
 window.lag = {
   binding: () => ({ ...binding }),
@@ -219,6 +229,8 @@ async function runLagRegression(app) {
     await extra.locator('.pi-choose-profile').click();
     await frame();
     await extra.locator('[data-profile-id="lag-b"]').click();
+    await expectDirectSelection(extra);
+    await extra.locator('.pi-model-button').click();
     await frame();
     await slider.waitFor();
     snapshot = await log();
@@ -232,6 +244,23 @@ async function runLagRegression(app) {
     await echo('high');
     assert.equal(await shown(), 'High');
     lag.checks.push('切换 profile 后按新 profile 提交并可回显');
+    await slider.press('Escape');
+    const task = extra.getByRole('button', { name: '任务模型', exact: true });
+    await openModelList(extra, task);
+    await extra.locator('[data-profile-id="lag-a"]').waitFor();
+    assert.equal(await extra.locator('[data-profile-id="lag-hidden"]').count(), 0);
+    const follow = extra.locator('.pmp-follow');
+    await follow.click();
+    await expectDirectSelection(extra);
+    assert.match(await task.innerText(), /跟随默认 · model-a/);
+    const search = await openModelList(extra, task);
+    assert.equal(await slider.count(), 0);
+    assert.equal(await follow.getAttribute('aria-selected'), 'true');
+    assert.equal(await search.getAttribute('aria-activedescendant'), await follow.getAttribute('id'));
+    await search.press('ArrowDown');
+    await search.press('ArrowUp');
+    await extra.locator('.pmp-follow[data-keyboard=true]').waitFor();
+    lag.checks.push('任务模型遵守隐藏设置，点选跟随默认后收起，重开时键盘定位正确');
     snapshot = await log();
     lag.commits = snapshot.commits;
     lag.chooses = snapshot.chooses;
@@ -272,7 +301,7 @@ const plan = await fixture((body) => {
     : tool('task_create', { title: '核对安排', goal: '确认读书会时长。' }, 'delegate');
 }, 'Friend-Planner');
 const flash = await fixture((body) => '已确认' + lastUser(body), 'Friend-Flash');
-const client = await isolatedApp(base, exe);
+const client = await isolatedApp(base, exe, { hidden: true });
 let page, app;
 const state = () => page.evaluate(() => window.friendPi.snapshot());
 const act = (a) => page.evaluate((v) => window.friendPi.act(v), a);
@@ -314,16 +343,17 @@ try {
     worker = profiles.find((p) => p.model === 'Friend-Flash');
   const id = (await state()).sessions.find((t) => t.kind === 'chat').id;
   const session = async () => (await state()).sessions.find((t) => t.id === id);
-  const model = page.locator('.pi-model-button').first(),
-    list = page.locator('.pi-choose-profile'),
-    slider = page.getByRole('slider', { name: '推理等级' }),
-    search = page.getByRole('combobox', { name: '搜索模型或供应商' });
-  const pick = async (filter, confirm = false) => {
-    await list.click();
-    await search.fill(filter);
-    await search.press('Enter');
-    if (confirm) await button('确认切换').click();
-    await page.locator('.pmp-quick').waitFor();
+  const model = page.locator('.pi-model-button:visible');
+  const slider = page.getByRole('slider', { name: '推理等级', exact: true });
+  const requests = () => [base, plan, flash].map(endpoint => endpoint.requests.length);
+  const pick = async (trigger, target) => {
+    const before = requests();
+    const field = await openModelList(page, trigger);
+    await field.fill(target.model);
+    await page.locator(`[role="option"][data-profile-id="${target.id}"]`).waitFor();
+    await field.press('Enter');
+    await expectDirectSelection(page);
+    assert.deepEqual(requests(), before, '选择模型不可自动发送');
   };
   const submit = async (text, endpoint, field, expected) => {
     await input().fill(text);
@@ -335,8 +365,9 @@ try {
   };
   const draft = '核对第一版';
   await input().fill(draft);
-  await model.click();
-  await list.click();
+  const before = requests();
+  const search = await openModelList(page, model);
+  assert.equal(await search.getAttribute('placeholder'), '搜索');
   await search.fill('无匹配的模型');
   await page.getByText('没有匹配的模型', { exact: true }).waitFor();
   await search.press('Escape');
@@ -348,10 +379,13 @@ try {
     await search.press('ArrowDown');
   await shot('01-search');
   await search.press('Enter');
-  await button('确认切换').click();
-  await slider.waitFor();
-  assert.equal((await session()).profileId, planner.id);
+  await expectDirectSelection(page);
+  await eventually(async () => (await session()).profileId === planner.id, '键盘切换主模型未生效');
+  assert.deepEqual(requests(), before, '有草稿时切换主模型不可自动发送');
   assert.equal(await input().inputValue(), draft);
+  await model.click();
+  await slider.waitFor();
+  assert.equal(await page.locator('.pmp-quick').getByRole('button', { name: '上下文空间' }).count(), 0);
   proof.checks.push('搜索、空态、Esc 清空、键盘选中和保留草稿');
   const box = await slider.boundingBox(),
     y = box.y + box.height / 2;
@@ -384,8 +418,9 @@ try {
   await close();
   await submit('核对第二版', plan, 'reasoning_effort', 'medium');
   proof.checks.push('拖动只在松手时生效，连续按键、End、恢复默认及实际强度');
+  await pick(model, worker);
+  await eventually(async () => (await session()).profileId === worker.id, '有历史时跨服务未直接切换');
   await model.click();
-  await pick('Friend-Flash', true);
   await button('关闭').and(page.locator('.pmp-flags button')).click();
   await eventually(async () => (await session()).thinkingChoice === 'disabled', '未关闭思考');
   await shot('03-flags');
@@ -402,23 +437,42 @@ try {
   await close();
   await submit('按原设置', flash, 'enable_thinking', true);
   proof.checks.push('布尔开关关闭、服务商默认不传字段、恢复开启');
-  await button('个人助理').click();
-  await button('助理设置').click();
-  await button('助理模型').click();
-  await pick('Friend-Planner');
-  await close();
-  await page.getByRole('combobox', { name: '模型模式' }).selectOption('custom');
-  await button('任务模型').click();
-  await list.click();
-  await page.locator('.pmp-follow').click();
+  const ring = page.locator('.cu-ring:visible');
+  await ring.click();
+  const details = page.getByRole('dialog', { name: '上下文详情', exact: true });
+  await details.getByRole('button', { name: '压缩设置', exact: true }).waitFor();
+  assert.ok(await details.getByRole('button', { name: '立即压缩', exact: true }).isEnabled());
+  await page.keyboard.press('Escape');
+  await details.waitFor({ state: 'hidden' });
+  assert.ok(await ring.evaluate(node => node === document.activeElement));
+  proof.checks.push('压缩入口迁到圆环，Esc 回到圆环');
+  await runLagRegression(app);
+  assert.equal(page.isClosed(), false, '关闭额外窗口后主页面应仍打开');
+  assert.ok((await state()).sessions.length > 0, '额外窗口关闭后主用例仍可读取状态');
+  proof.checks.push('独立隐藏窗口源码 ModelPicker 延迟回显回归（详见 proof.lag）');
+  const personal = await enterPersonal(page);
+  await personal.getByRole('button', { name: '设置', exact: true }).click();
+  await button('数据授权').click();
+  const matrix = page.getByRole('table', { name: '各服务的五类数据授权' });
+  for (const endpoint of [plan, flash]) {
+    await matrix.getByRole('columnheader').filter({ hasText: new URL(endpoint.origin).host })
+      .getByRole('button').click();
+    await page.getByRole('switch', { name: '对话与附件', exact: true }).click();
+    // Both isolated services need the task context for delegation and review.
+    await page.getByRole('switch', { name: '应用信息', exact: true }).click();
+    await button('核对授权').click();
+    await button('确认授权').click();
+    await matrix.waitFor();
+  }
+  await button('关闭设置').click();
+  await pick(model, planner);
+  await eventually(async () => (await owner()).profileId === planner.id, '助理未切换到指定模型');
+  await act({ type: 'assignmentModel', id: (await owner()).id, binding: { followDefault: true } });
   await eventually(async () => (await owner()).assignmentFollowsDefault, '任务没有跟随默认');
-  await page.locator('.pmp-quick').waitFor();
-  assert.equal(await slider.count(), 0);
-  await close();
   await act({ type: 'model', op: 'select', profileId: worker.id });
-  await button('任务模型').getByText('跟随默认 · Friend-Flash', { exact: true }).waitFor();
-  await shot('04-follow');
-  await button('关闭助理设置').click();
+  assert.equal((await state()).settings.profiles.find(p => p.active)?.id, worker.id);
+  assert.equal((await owner()).profileId, planner.id, '全局默认变更不得覆盖助理模型');
+  await shot('04-personal');
   await input().fill('安排核对读书会');
   await input().press('Enter');
   const req = await flash.waitFor((b) => lastUser(b).includes('确认读书会时长'), '任务未使用实际默认模型');
@@ -437,16 +491,11 @@ try {
     25000,
   );
   assert.equal((await owner()).profileId, planner.id);
-  proof.checks.push('跟随默认在新建时读取最新设置，独立派发、核对和汇报');
+  proof.checks.push('通过主进程设置任务跟随默认，新建时读取最新设置，独立派发、核对和汇报');
   await act({ type: 'settings', patch: { desktop: { theme: 'dark' } } });
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(760, 580));
-  await button('助理设置').click();
-  await button('任务模型').click();
-  await list.click();
-  await page.locator('.pmp-follow[aria-selected=true][data-keyboard=true]').waitFor();
-  await search.press('ArrowDown');
-  await search.press('ArrowUp');
-  await page.locator('.pmp-follow[data-keyboard=true]').waitFor();
+  await openModelList(page, model);
+  await page.locator(`[data-profile-id="${planner.id}"][aria-selected=true]`).waitFor();
   assert.ok(
     await page.locator('.pmp-panel').evaluate((el) => {
       const r = el.getBoundingClientRect();
@@ -454,14 +503,10 @@ try {
     }),
   );
   await shot('05-narrow-dark');
-  await search.press('Escape');
+  await page.keyboard.press('Escape');
   await page.locator('.pmp-quick').waitFor();
   await close();
   proof.checks.push('深色窄窗与两级返回');
-  await runLagRegression(app);
-  assert.equal(page.isClosed(), false, '关闭额外窗口后主页面应仍打开');
-  assert.ok((await state()).sessions.length > 0, '额外窗口关闭后主用例仍可读取状态');
-  proof.checks.push('独立隐藏窗口源码 ModelPicker 延迟回显回归（详见 proof.lag）');
   for (const endpoint of [plan, base, flash]) {
     assert.deepEqual(endpoint.errors, []);
     assert.deepEqual(endpoint.blocked, []);

@@ -1,5 +1,6 @@
 // Opt-in live check. The main model and read-only advisor use separate Pi runtimes on the same configured endpoint.
 import assert from 'node:assert/strict';
+import { openAdvisorList } from './pi-model-picker-fixture.mjs';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
@@ -66,10 +67,11 @@ try {
   );
   assert.ok(original.messages.at(-1).text.includes(nonce));
   assert.equal(original.messages.filter((m) => m.role === 'tool').length, 0);
-  await page.locator('.pi-model-button').click();
-  await page.locator('.pi-advisor-entry').click();
-  await page.locator('.pi-advisor-options .pi-model-option-label').first().click();
-  await page.getByRole('button', {name: '启用顾问'}).click();
+  const list = await openAdvisorList(page);
+  const current = list.locator(`[role="option"][data-profile-id="${primary.id}"]`);
+  const hasLevels = (await current.getAttribute('aria-haspopup')) === 'dialog';
+  await current.click();
+  if (hasLevels) await page.getByRole('button', { name: '启用顾问', exact: true }).click();
   await eventually(
     async () => (await view(session.id)).session.advisorProfileId === primary.id,
     '顾问选择未保存',

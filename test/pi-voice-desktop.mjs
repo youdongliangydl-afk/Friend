@@ -34,10 +34,12 @@ async function submitToLoopback(key, shotName) {
   const before = endpoint.requests.length;
   const draft = await input().inputValue();
   await input().press(key);
-  const dialog = page.getByRole('dialog', { name: '使用 ' + model + ' 处理本轮内容？', exact: true });
+  const dialog = page.getByRole('dialog', { name: '允许 ' + model + ' 处理下一轮？', exact: true });
   await dialog.waitFor();
   const host = new URL(endpoint.origin).host;
-  assert.equal(await dialog.locator('p').first().innerText(), host + ' 尚未获准处理以下资料。');
+  assert.equal(await dialog.locator('p').first().innerText(), host + ' 将接收以下内容。');
+  assert.match(await dialog.innerText(), /仅限 5 分钟内在主对话主动发送的下一轮/);
+  assert.match(await dialog.innerText(), /草稿已保留，确认后请再次发送/);
   assert.deepEqual(await dialog.locator('.pmp-difference strong').allTextContents(), ['当前对话与引用']);
   assert.equal(endpoint.requests.length, before);
   await shot(shotName);

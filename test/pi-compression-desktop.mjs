@@ -73,12 +73,10 @@ async function launch() {
   await input().waitFor();
 }
 async function openSettings() {
-  await button('设置').click();
-  await page
-    .getByRole('navigation', { name: '设置导航' })
-    .getByRole('button', { name: '模型设置', exact: true })
-    .click();
-  await button('高级设置').click();
+  await page.locator('.cu-ring:visible').click();
+  const details = page.getByRole('dialog', { name: '上下文详情', exact: true });
+  await details.getByRole('button', { name: '压缩设置', exact: true }).click();
+  await details.waitFor({ state: 'hidden' });
   await select().waitFor();
 }
 async function chooseCompression(id) {
@@ -163,6 +161,9 @@ async function compressConversation({ profileId, prefix, endpoint, summary, scre
   if (endpoint === normal) {
     await input().fill('/compact');
     await page.getByRole('option', { name: /压缩上下文|压缩对话/ }).click();
+    await button('取消命令').waitFor();
+    assert.equal(summaryRequests(normal).length, beforePrimary, '选择命令不应提前执行');
+    await input().press('Enter');
   } else {
     await openSettings();
     await button('手动压缩').click();
@@ -224,7 +225,7 @@ async function compressConversation({ profileId, prefix, endpoint, summary, scre
 }
 
 try {
-  client = await isolatedApp(normal, exe);
+  client = await isolatedApp(normal, exe, { hidden: true });
   await launch();
   await act({
     type: 'settings',

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { expectDirectSelection, openModelList } from './pi-model-picker-fixture.mjs';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { eventually, fixture, lastUser, model } from './pi-desktop-fixture.mjs';
@@ -124,8 +125,7 @@ try {
 
   await button('关闭设置').click();
   const modelButton = page.locator('.pi-model-button:visible');
-  await modelButton.click();
-  await page.locator('.pi-choose-profile').click();
+  await openModelList(page, modelButton);
   await page
     .getByRole('option')
     .and(page.locator(`[data-profile-id="${profile.id}"]`))
@@ -135,6 +135,9 @@ try {
     async () => (await state()).sessions.some((s) => s.profileId === profile.id),
     '模型选择没有生效',
   );
+  await expectDirectSelection(page);
+  assert.equal(server.requests.length, 2, '切换模型不得自动发送');
+  await modelButton.click();
   await slider.waitFor();
   assert.deepEqual(JSON.parse(await slider.getAttribute('data-levels')), levels);
   assert.equal(await slider.inputValue(), '0');
