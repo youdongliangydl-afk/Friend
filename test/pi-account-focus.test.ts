@@ -206,6 +206,33 @@ test('removing the default effort keeps Escape in the editor and preserves the m
     await level.focus();await level.selectOption('high');
     assert.ok(await level.evaluate(el=>el===document.activeElement));
     await p.keyboard.press('Escape');await back();
+    await open();
+    await mode.selectOption('effort');
+    await level.focus();await level.selectOption('max');
+    assert.ok(await level.evaluate(el=>el===document.activeElement));
+    await level.selectOption('');
+    assert.ok(await mode.evaluate(el=>el===document.activeElement));
+    await p.keyboard.press('Escape');await back();
+
+    await open();
+    await mode.selectOption('effort');
+    const chips=p.locator('.ae-chip.ae-selected');
+    const additions=p.locator('.ae-chip:not(.ae-selected)');
+    await chips.last().focus();await p.keyboard.press('Enter');
+    assert.ok(await chips.last().evaluate(el=>el===document.activeElement));
+    await additions.first().focus();await p.keyboard.press('Enter');
+    assert.ok(await level.evaluate(el=>el===document.activeElement));
+    assert.equal(await chips.count(),4);
+    await chips.first().focus();
+    for(const left of [3,2,1,0]){
+      await p.keyboard.press('Enter');
+      assert.equal(await chips.count(),left);
+      const target=left ? chips.first() : mode;
+      assert.ok(await target.evaluate(el=>el===document.activeElement));
+    }
+    assert.equal(await mode.inputValue(),'default');
+    assert.equal(await level.count(),0);
+    await p.keyboard.press('Escape');await back();
     await p.close();
   }
 });

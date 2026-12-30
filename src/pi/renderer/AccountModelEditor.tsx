@@ -68,6 +68,7 @@ export function AccountModelEditor({
   catalog?:CatalogItem;
 }) {
   const methodSelect = useRef<HTMLSelectElement>(null);
+  const levelSelect = useRef<HTMLSelectElement>(null);
   const source=(key:'contextWindow'|'maxOutputTokens'|'supportsImages'|'reasoningEffortLevels')=>
     value[key]===undefined?'未指定':catalog&&JSON.stringify(catalog[key])===JSON.stringify(value[key])?'服务商目录':'手动设置';
   const editableId = manual && value.source !== 'catalog';
@@ -134,7 +135,7 @@ export function AccountModelEditor({
     onChange(next);
   }
 
-  function toggleEffort(level: string) {
+  function toggleEffort(level: string, trigger: HTMLButtonElement) {
     const removing = enabled.includes(level);
     const levels = removing ? enabled.filter((item) => item !== level) : [...enabled, level];
     const next = { ...value };
@@ -142,6 +143,12 @@ export function AccountModelEditor({
     else delete next.reasoningEffortLevels;
     if(!next.reasoningEffort || !levels.includes(next.reasoningEffort)) next.reasoningEffort=levels[0];
     next.thinkingMode=levels.length?'reasoning-effort':'default';
+    // Moving a chip to the other list unmounts its button. Prefer the next
+    // available chip, then the previous one, then the surviving select.
+    const neighbor = trigger.nextElementSibling ?? trigger.previousElementSibling;
+    if (neighbor instanceof HTMLButtonElement) neighbor.focus();
+    else if (levels.length || subscription) levelSelect.current?.focus();
+    else methodSelect.current?.focus();
     onChange(next);
   }
 
@@ -241,7 +248,7 @@ export function AccountModelEditor({
                     type="button"
                     className="ae-chip ae-selected"
                     aria-label={`取消${effortLabels.get(level) ?? level}档位`}
-                    onClick={() => toggleEffort(level)}
+                    onClick={event => toggleEffort(level, event.currentTarget)}
                   >
                     {effortLabels.get(level) ?? level}<span aria-hidden="true">×</span>
                   </button>
@@ -258,7 +265,7 @@ export function AccountModelEditor({
                       type="button"
                       className="ae-chip"
                       aria-label={`添加${effortLabels.get(level) ?? level}档位`}
-                      onClick={() => toggleEffort(level)}
+                      onClick={event => toggleEffort(level, event.currentTarget)}
                     >
                       <span aria-hidden="true">+</span>{effortLabels.get(level) ?? level}
                     </button>
@@ -269,6 +276,7 @@ export function AccountModelEditor({
             <label className="ae-field">
               <span>默认等级</span>
               <select
+                ref={levelSelect}
                 value={currentEffort}
                 onChange={(event) => {
                   const level = event.currentTarget.value || undefined;
