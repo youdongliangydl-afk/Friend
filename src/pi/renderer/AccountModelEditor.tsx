@@ -1,4 +1,5 @@
 // AccountModelEditor.tsx
+import { useRef } from 'react';
 import type { CatalogItem } from '../model-catalog';
 import type { AccountModel, ModelRoute } from '../account-contract';
 import { configurableReasoningEfforts } from '../session-thinking';
@@ -66,6 +67,7 @@ export function AccountModelEditor({
   manual: boolean;
   catalog?:CatalogItem;
 }) {
+  const methodSelect = useRef<HTMLSelectElement>(null);
   const source=(key:'contextWindow'|'maxOutputTokens'|'supportsImages'|'reasoningEffortLevels')=>
     value[key]===undefined?'未指定':catalog&&JSON.stringify(catalog[key])===JSON.stringify(value[key])?'服务商目录':'手动设置';
   const editableId = manual && value.source !== 'catalog';
@@ -195,6 +197,7 @@ export function AccountModelEditor({
           <label className="ae-field">
             <span>推理方式</span>
             <select
+              ref={methodSelect}
               value={mode}
               onChange={({ currentTarget }) => {
                 if (currentTarget.value === 'effort') setMode('effort');
@@ -267,7 +270,12 @@ export function AccountModelEditor({
               <span>默认等级</span>
               <select
                 value={currentEffort}
-                onChange={(event) => change('reasoningEffort', event.currentTarget.value || undefined)}
+                onChange={(event) => {
+                  const level = event.currentTarget.value || undefined;
+                  // The default option removes this field. Keep Escape inside the editor.
+                  if (!level && !subscription) methodSelect.current?.focus();
+                  change('reasoningEffort', level);
+                }}
               >
                 <option value="">服务商默认</option>
                 {defaultChoices.map((level) => (

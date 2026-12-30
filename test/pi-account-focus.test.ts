@@ -128,3 +128,84 @@ test('account editor restores its exact trigger, dialogs stay modal and bulk sel
   assert.deepEqual(errors,[]);
   assert.deepEqual(await p.evaluate(()=>Reflect.get(window,'actions')),['manage','catalog','cancel']);
 });
+
+test('removing the default effort keeps Escape in the editor and preserves the model selection', {
+  skip: !executablePath && 'set FRIEND_STYLE_BROWSER for the isolated renderer',
+  timeout:60_000,
+}, async t=>{
+  const bundle=await build({
+    bundle:true,platform:'browser',format:'iife',jsx:'automatic',write:false,outdir:'out',
+    stdin:{resolveDir:process.cwd()+'/src/pi/renderer',loader:'tsx',contents:`
+      import {createRoot} from 'react-dom/client';
+      import {AccountServices} from './AccountServices';
+      const catalog=[
+        {id:'qa-work-v2',contextWindow:10000,maxOutputTokens:1000,reasoningEffortLevels:['low','medium','high','max'],supportsImages:true},
+        {id:'qa-personal-v2',contextWindow:8192,maxOutputTokens:2048},
+        {id:'local-blocked',denied:true},
+      ];
+      const account={company:'custom',accountId:'local',label:'测试网关',baseUrl:'https://fixture.invalid',
+        api:'openai-completions',provider:'custom',method:'key',state:'active',region:'本机',profiles:[],catalog};
+      const settings={profiles:[],modelAccounts:{services:[account],defaults:{}}};
+      window.actions=[];
+      window.friendPi={act:async a=>{
+        window.actions.push(a.op);
+        if(a.op==='manage')return {account,catalog};
+        throw Error('Unexpected request');
+      }};
+      document.addEventListener('keydown',e=>{if(e.key==='Escape')document.body.dataset.escaped='true'});
+      createRoot(document.querySelector('main')).render(<AccountServices settings={settings}/>);
+    `},
+  });
+  const browser=await chromium.launch({executablePath,headless:true,args:['--disable-background-networking','--use-mock-keychain']});
+  t.after(()=>browser.close());
+  for(const [width,height] of [[1312,880],[900,680],[720,544]]){
+    const p=await browser.newPage({offline:true,serviceWorkers:'block',viewport:{width,height}});
+    p.setDefaultTimeout(6000);
+    await p.route('https://fixture.invalid/',route=>route.fulfill({contentType:'text/html; charset=utf-8',body:'<main></main>'}));
+    await p.goto('https://fixture.invalid/');
+    await p.addStyleTag({content:bundle.outputFiles.find(f=>f.path.endsWith('.css'))!.text});
+    await p.addScriptTag({content:bundle.outputFiles.find(f=>f.path.endsWith('.js'))!.text});
+    const button=(name:string)=>p.getByRole('button',{name,exact:true});
+    await p.locator('.ma-tile').click();
+    await button('管理模型').click();
+    const first=p.locator('.ma-list input[type=checkbox]').first();
+    await first.check();
+    const edit=p.locator('[data-ma-trigger="edit:qa-work-v2"]');
+    const mode=p.locator('.account-editor select').filter({has:p.locator('option[value=effort]')});
+    const level=p.locator('.account-editor label').filter({has:p.getByText('默认等级',{exact:true})}).locator('select');
+    const open=async()=>{
+      await edit.focus();await p.keyboard.press('Enter');await mode.waitFor();
+    };
+    const back=async()=>{
+      await edit.waitFor();
+      assert.ok(await edit.evaluate(el=>el===document.activeElement));
+      assert.ok(await first.isChecked());
+      assert.equal(await p.locator('.ma-list input:checked').count(),1);
+      assert.equal(await p.locator('body').getAttribute('data-escaped'),null);
+      assert.deepEqual(await p.evaluate(()=>Reflect.get(window,'actions')),['manage']);
+    };
+    for(const save of [false,true]){
+      await open();
+      assert.equal(await mode.inputValue(),'effort');
+      assert.equal(await level.inputValue(),'medium');
+      await level.focus();await level.selectOption('');
+      await level.waitFor({state:'detached'});
+      assert.equal(await mode.inputValue(),'default');
+      const focused=await mode.evaluate(el=>el===document.activeElement);
+      if(save)await button('保存型号').click();
+      else await p.keyboard.press('Escape');
+      const state=await p.evaluate(()=>({width:innerWidth,escaped:document.body.dataset.escaped,tag:document.activeElement?.tagName}));
+      t.diagnostic(JSON.stringify({save,focused,...state}));
+      assert.ok(focused,'The remaining reasoning method must own focus');
+      await back();
+    }
+    await open();
+    assert.equal(await mode.inputValue(),'default');
+    assert.equal(await level.count(),0);
+    await mode.selectOption('effort');
+    await level.focus();await level.selectOption('high');
+    assert.ok(await level.evaluate(el=>el===document.activeElement));
+    await p.keyboard.press('Escape');await back();
+    await p.close();
+  }
+});
