@@ -22,7 +22,7 @@ const css = registerHooks({
     return url.endsWith('.css') ? { format: 'module', source: '', shortCircuit: true } : next(url, context);
   },
 });
-const { OpenWorkPlan, WorkPlanDocument } = await import('../src/pi/renderer/WorkPlanDocument');
+const { OpenWorkPlan, WorkPlanDecision, WorkPlanDocument } = await import('../src/pi/renderer/WorkPlanDocument');
 const { PendingRequests, Conversation } = await import('../src/pi/renderer/Conversation');
 css.deregister();
 
@@ -106,19 +106,54 @@ test('Work chat presents a summary, opens the exact read-only revision and cache
   const card = render(h(OpenWorkPlan.Provider, { value: open }, h(PendingRequests, { view, act, onRevisePlan: open })));
   assert.match(card, /查看完整计划/);
   assert.match(card, /按模块整理已合入/);
-  assert.match(card, /修改范围.*只处理本周合入项.*如何验收.*只核对封面.*发布与外发.*只生成本地文稿，不发布。.*修改计划.*按计划执行/s);
+  assert.equal(card.match(/<button /g)?.length, 1);
+  assert.doesNotMatch(card, /修改范围|只处理本周合入项|只核对封面|发布与外发|修改计划|按计划执行|拒绝|Markdown|\d+ 步|等待批准|计划标识/);
   assert.doesNotMatch(card, /逐项核对合入编号|本会话始终允许/);
   const chat = render(h(OpenWorkPlan.Provider, { value: open }, h(Conversation, {
     view, act, onOpenUrl: open, onOpenFile: open, onQuote: open,
   })));
   assert.match(chat, new RegExp('data-plan-id="' + first.id + '"'));
   assert.match(chat, /已撤回/);
+  const waiting = render(h(Conversation, {
+    view: { ...view, messages: [{ id: 'waiting', at: 1, text: '', role: 'tool', running: true,
+      tool: 'confirm_plan', callId: 'confirm' }], pending: [{ ...pending, callId: 'confirm',
+      target: workspace + ' #' + 'b'.repeat(64) }] },
+    act, onOpenUrl: open, onOpenFile: open, onQuote: open,
+  }));
+  assert.ok(!waiting.includes('b'.repeat(64)), 'the progress row must not expose the internal plan identifier');
   const page = (id: string) => render(h(WorkPlanDocument, { view, id }));
   assert.match(page(next.id), /只核对封面/);
   assert.doesNotMatch(page(next.id), /批准本次|逐项核对合入编号/);
   assert.match(page(first.id), /逐项核对合入编号/);
   assert.doesNotMatch(page(first.id), /只核对封面/);
   assert.match(page('missing'), /暂时不可用/);
+  assert.doesNotMatch(page(next.id), /按计划执行|拒绝|修改计划/);
+  const review = (id: string, current = view, session = view.session) => render(h(WorkPlanDecision.Provider,
+    { value: { session, act, onRevisePlan: open } }, h(WorkPlanDocument, { view: current, id })));
+  const detail = review(next.id);
+  assert.match(detail, /目标与范围.*只处理本周合入项.*发布与外发.*只生成本地文稿，不发布。.*验收方法.*只核对封面.*文件、命令和外部操作仍按会话权限处理.*修改计划.*拒绝.*按计划执行/s);
+  assert.doesNotMatch(detail, /逐项核对合入编号|本会话始终允许|等待你在对话中批准|文档信息|SHA-256/);
+  assert.match(review(first.id), /已撤回.*逐项核对合入编号/s);
+  for (const unavailable of [
+    review(first.id), review('missing'), review(next.id, view, { ...view.session, id: 'another' }),
+    review(next.id, view, { ...view.session, workspace: '/other' }),
+    review(next.id, view, { ...view.session, archived: true }),
+    review(next.id, { ...view, session: { ...view.session, managed: true } }),
+    review(next.id, { ...view, session: { ...view.session, privateAssignmentHistory: true } }),
+    review(next.id, { ...view, pending: [{ ...pending, target: '/previous #' + '0'.repeat(64) }] }),
+    review(next.id, { ...view, pending: [{ ...pending, previousProject: true }] }),
+    review(next.id, { ...view, pending: [pending, { ...pending, id: 'another' }] }),
+    review(next.id, { ...view, messages: [{ ...view.messages[0], priorWorkspace: true, planDocument: next }] }),
+    review(next.id, { ...view, pending: [{ ...pending, planDocument: { ...next, stepCount: 0 } }] }),
+  ]) assert.doesNotMatch(unavailable, /按计划执行|拒绝|修改计划/);
+  const inline = (request: Pending) => render(h(PendingRequests,
+    { act, view: { ...view, pending: [request] }, onRevisePlan: open }));
+  assert.match(inline(pending), /<details.*查看完整计划.*只核对封面.*修改计划.*拒绝.*按计划执行.*<\/details>/s);
+  assert.match(inline({ ...pending, planDocument: undefined, detail: '1. 查阅记录\n2. 核对' }),
+    /查看完整计划.*2\. 核对.*按计划执行/s);
+  const invalid = inline({ ...pending, planDocument: { ...next, markdown: '' }, detail: '1. 查阅记录' });
+  assert.match(invalid, /计划不完整.*修改计划.*拒绝/s);
+  assert.doesNotMatch(invalid, /按计划执行/);
   const memory = emptyWorkspaceMemory();
   memory.decks.a = visitTab(visitTab(emptyDeck, workTab('a', { tab: 'plan', messageId: first.id })),
     workTab('a', { tab: 'plan', messageId: next.id }));

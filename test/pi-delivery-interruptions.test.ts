@@ -3234,6 +3234,7 @@ test('a restored panel question continues once with the original authority and a
   const service=restorePreDispatch(f);
   const [card]=service.pending(id);
   assert.equal(card.title,f.prompt.title);
+  assert.equal(card.recoveryEntryId,f.original.entryId);
   assert.notEqual(card.token,f.card.token);
   assert.deepEqual(card.choices.map(c=>c.label),f.prompt.options);
   assert.equal(f.input(id),before);
@@ -3374,7 +3375,7 @@ for (const observation of [
     const [card]=service.pending(id);
     assert.equal(card.allowSupplement,false);
     assert.deepEqual(card.choices,[]);
-    assert.match(card.detail,/工具操作需要核对/u);
+    assert.match(card.detail,/有操作的结果还需要核对.*不会重复执行/u);
     await assert.rejects(service.resolve(id,card.id,card.token,{kind:'supplement',text:'继续'}));
     assert.equal((await service.resolve(id,card.id,card.token,{kind:'reject'})).status,'resolved');
     assert.equal(f.input(id).id,f.original.id);
@@ -3382,7 +3383,7 @@ for (const observation of [
   });
 }
 
-test('a project question with an already dispatched assignment sends the user back to Work',async t=>{
+test('a dispatched assignment can be checked in place without replay or redirection',async t=>{
   const f=preDispatch(t,{priorTools:[capabilityCatalogObservation]});
   const id=f.owner.id;
   await f.call('task_create',{title:'核对本周会场',goal:'核对本周的场地容量后回复。'});
@@ -3390,10 +3391,53 @@ test('a project question with an already dispatched assignment sends the user ba
   const service=restorePreDispatch(f);
   const [card]=service.pending(id);
   assert.equal(card.allowSupplement,false);
-  assert.match(card.detail,/对应 Work 会话/u);
+  assert.equal(card.recoveryEntryId,f.original.entryId);
+  assert.match(card.detail,/只核对这次交办.*不会重新执行/u);
+  assert.doesNotMatch(card.detail,/Work|对应会话/u);
+  assert.equal(card.state,'uncertain');
+  assert.equal(card.canCheck,true);
+  assert.equal(card.canStopChecking,true);
   await assert.rejects(service.resolve(id,card.id,card.token,{kind:'supplement',text:'重新执行'}));
-  assert.equal((await service.resolve(id,card.id,card.token,{kind:'reject'})).status,'resolved');
+  assert.equal((await service.check(id,card.id,card.token)).status,'uncertain');
+  assert.equal(f.records.size,1);
+  assert.equal((await service.stopChecking(id,card.id,card.token)).status,'resolved');
+  assert.equal(restorePreDispatch(f).count(id),0);
   assert.equal(f.input(id).id,f.original.id);
+  assert.equal(f.answers().length,0);
+});
+
+for (const late of [false,true]) test('P07 a published result retires only its matching suspended question · late='+late,async t=>{
+  const f=preDispatch(t);
+  const owner=f.owner.id;
+  await f.call('task_create',{title:'场地人数',goal:'核对本周的场地容量后回复。'});
+  const [task]=f.records.values();
+  const existing=f.input(owner);
+  const run=task.runs.find(r => r.id === task.current)!;
+  assert.ok(run);
+  const publish=()=>{
+    // A synthetic completed worker and its durable report, with the original
+    // delegation, run, session and matter. A title alone cannot satisfy recovery.
+    run.status='done';
+    run.delegationId=f.original.id;
+    task.status='done';
+    const store=Reflect.get(f.manager,'personalDeliveries') as import('../src/pi/personal-delivery').PersonalDeliveryStore;
+    store.publish(owner,f.original.id,Date.now(),[{taskId:task.id,sessionId:task.sessionId,matterId:task.matterId,
+      runId:run.id,title:task.title,summary:'会场可容纳二十人。',files:[],readSources:[]}]);
+  };
+  if(!late) publish();
+  const service=restorePreDispatch(f);
+  if(late){
+    const [check]=service.pending(owner);
+    assert.equal((await service.check(owner,check.id,check.token)).status,'uncertain');
+    publish();
+    assert.equal((await service.check(owner,check.id,check.token)).status,'resolved');
+  }
+  assert.equal(service.count(owner),0);
+  assert.equal(restorePreDispatch(f).count(owner),0);
+  assert.equal(f.reports().length,1);
+  assert.match(f.reports()[0].text,/二十人/);
+  assert.equal(f.records.size,1);
+  assert.equal(f.input(owner),existing);
   assert.equal(f.answers().length,0);
 });
 
@@ -3476,6 +3520,7 @@ test('a recorded Personal answer with a lost IPC acknowledgement restores only a
   const recovered = restorePreDispatch(f);
   const [card] = recovered.pending(id);
   assert.equal(card?.title, f.prompt.title);
+  assert.equal(card.recoveryEntryId, f.original.entryId);
   assert.equal(card.state, 'uncertain');
   assert.equal(card.canCheck, true);
   assert.notEqual(card.token, f.card.token);
@@ -3524,6 +3569,7 @@ test('successive restarts of Personal questions keep both confirmed facts and th
   const second = restorePreDispatch(f);
   const [secondCard] = second.pending(id);
   assert.equal(secondCard?.title, followup.title);
+  assert.equal(secondCard.recoveryEntryId, f.original.entryId);
   assert.deepEqual(secondCard.choices.map(choice => choice.label), followup.options);
   assert.equal(f.input(id), firstInput);
   assert.equal((await second.resolve(id, secondCard.id, secondCard.token,

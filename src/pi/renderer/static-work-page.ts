@@ -131,3 +131,21 @@ export function comparisonPage(before: string, after: string) {
     <div class="fr-info"><span>点选文字或按钮，在两版间核对位置</span><label for="fr-clear">清除选择</label></div>
   </body></html>`;
 }
+
+// A sandbox with an opaque origin cannot expose its native scroll position.
+// In selection mode pin the initial viewport to a CSS snap point. The host
+// supplies only bounded numbers, never scripts, messages or page privileges.
+// Use the root scroller (rather than translating the page or growing the
+// iframe), so viewport units, media queries and fixed footers stay in place.
+export function pinnedStaticPage(page: string, scrollX: number, scrollY: number) {
+  const px = (n: number) => Number.isFinite(n) ? Math.max(0, Math.min(1_000_000, Math.round(n))) : 0;
+  const style = `<style>
+    :root {overflow:hidden!important;scroll-behavior:auto!important;scroll-padding:0!important;scroll-snap-type:both mandatory!important}
+    :root * {scroll-snap-align:none!important}
+    :root::after {all:initial!important;content:""!important;position:absolute!important;
+      top:${px(scrollY)}px!important;left:${px(scrollX)}px!important;
+      width:100vw!important;height:100vh!important;pointer-events:none!important;visibility:hidden!important;
+      scroll-snap-align:start!important}
+  </style>`;
+  return page.replace('</head>', style + '</head>');
+}

@@ -8,22 +8,22 @@
 .companion-chat > :is(.cm-picker, .cm-chosen) { flex-basis: 100%; order: 1; }
 .companion-materials.cm-picker, .companion-materials.cm-chosen {
   min-width: 0;
-  background: var(--companion-card);
-  border: 1px solid var(--companion-edge);
-  border-radius: 10px;
+  background: var(--pa-card, var(--pi-paper));
+  border: 1px solid var(--pa-edge, var(--pi-line));
+  border-radius: 12px;
   font-size: 13px;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.cm-picker { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 8px 12px 10px; }
-.cm-chosen, .cm-picker > :is(header, footer) {
+.cm-picker { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 10px 12px; }
+.cm-chosen, .cm-picker > :is(header, footer), .cm-picker .cm-heading {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
+  gap: 8px;
 }
 .cm-chosen, .cm-picker > header { justify-content: space-between; }
-.cm-chosen { padding: 3px 6px 3px 12px; }
+.cm-chosen { padding: 8px 12px; }
 .cm-chosen span { flex: 1 1 150px; max-height: 5em; overflow: auto; }
 .cm-picker strong { font-size: 14px; font-weight: 600; }
 .cm-picker p, .cm-picker small {
@@ -39,8 +39,7 @@
   overflow: auto;
   scrollbar-width: thin;
   overscroll-behavior: contain;
-  padding: 4px 2px;
-  border-block: 1px solid var(--pi-line);
+  padding: 2px;
 }
 .cm-picker .cm-kinds {
   display: grid;
@@ -69,7 +68,7 @@
   overflow-wrap: anywhere;
 }
 .cm-picker .cm-kinds input:disabled + span { color: var(--pi-secondary); }
-.cm-picker .cm-scroll > label > span { min-width: 0; }
+.cm-picker .cm-scroll > label > span { min-width: 0; white-space: pre-wrap; }
 .cm-picker label {
   display: flex;
   align-items: flex-start;
@@ -78,5 +77,13 @@
   border-radius: 8px;
 }
 .cm-picker label:not(:has(input:disabled)) { cursor: pointer; }
-.cm-picker label:hover:has(input:enabled), .cm-picker label:has(input:checked) { background: var(--pi-surface); }
+.cm-picker label:hover:has(input:enabled), .cm-picker label:has(input:checked) { background: var(--pa-low, var(--pi-surface)); }
 .cm-picker input[type='checkbox'] { flex: none; margin: 3px 0; accent-color: var(--pi-action, var(--pi-brand)); }
+.cm-picker .cm-recipient {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+}
+.cm-picker .cm-recipient > span { font-size: 12px; color: var(--pi-secondary); }
+.cm-picker .cm-recipient > b { font-weight: 500; }

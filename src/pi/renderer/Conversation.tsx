@@ -1,4 +1,5 @@
 import { OutgoingReply } from './CompanionOutgoing';
+import { RecoveredQuestion } from './RecoveredQuestion';
 import { executionTurns } from './execution-model';
 import { WorkExecutionResult } from './WorkExecution';
 import { DeliveryFigure, VerificationReceipt } from './DeliveryReader';
@@ -6,12 +7,13 @@ import { SideChatMessages } from './SideChatHistory';
 import { DoroWelcome } from './DoroWelcome';
 import { FriendMark } from './FriendMark';
 import { Elapsed, LivePlan } from './LiveRun';
-import { PlanScope, PlanSummary } from './WorkPlanDocument';
+import { PlanRequest, PlanSummary } from './WorkPlanDocument';
 import { AdvisorNotes } from './AdvisorNotes';
 import { toolName, toolStatus, toolFailed, duration } from './progress';
 import { FileDelta } from './Changes';
 import { foldReplies } from './goal-stall';
 import { stoppedChat } from './stopped-chat';
+import { PersonalFileApproval } from './PersonalFileApproval';
 import { WriteApproval, SessionPermission } from './WriteApproval';
 import ProjectCandidateDialog from './ProjectCandidateDialog';
 import { ProjectCandidateProgress } from './ProjectCandidateProgress';
@@ -60,7 +62,8 @@ import { quoteMessage, resolveQuote } from '../message-quote';
 import { PersonalDeliveryReceipt, ReviewNotes } from './PersonalDeliveryReceipt';
 import { personalReportMessage, type PersonalDeliveryPresentation } from './personal-delivery-report';
 import { singleUseApproval } from '../approval-safety';
-import { ApprovalImpact, approvalLabels } from './ApprovalImpact';
+import './work-approval.css';
+import { ApprovalImpact, approvalLabels, hasWorkApprovalCard, WorkApprovalImpact } from './ApprovalImpact';
 import { conversationNotice, hidePersonalFailureStatus } from './delivery-notice';
 import { reconcileReading, unreadReplies, type ConversationReading, type ReadingChange } from './conversation-reading';
 export type { ConversationReading } from './conversation-reading';
@@ -129,6 +132,8 @@ export function SessionStatus({ view }: { view: View; settings?: Settings }) {
   const status = view.session.status;
   if (hidePersonalFailureStatus(view)) return null;
   const waiting = view.session.quota;
+  if (!waiting && status === 'waiting' && view.session.kind === 'chat' && !isManagedSession(view.session) &&
+      view.pending.length && view.pending.every(hasWorkApprovalCard)) return null;
   // Panel-only questions are shown by Personal's decision count. A second
   // prompt here would point users to a reply box that is intentionally absent.
   if (!waiting && status === 'waiting' && view.session.kind === 'assistant' &&
@@ -439,7 +444,11 @@ function DelegatedTaskCard({
       >
         <Icon name="swarm" size={16} />
         <span>
-          <strong title={session.title}>{session.title}</strong>
+          <strong title={session.title}>{session.title}
+            {receipt.worktree && (
+              <code className="pwb-overview-tree" title={receipt.worktree}>{receipt.worktree}</code>
+            )}
+          </strong>
           <small>
             {session.agent?.name && session.agent.name + ' · '}
             {session.model}
@@ -740,7 +749,8 @@ function ToolMessage({
   );
   // Display the approval target while waiting. Only confirmed receipt fields are copyable.
   const reviewedTarget = useRef<string | undefined>(undefined);
-  const reported = request ? traceTarget(message, request) : publicTarget;
+  const reported = request?.tool === 'confirm_plan' && request.risk === 'plan'
+    ? undefined : request ? traceTarget(message, request) : publicTarget;
   if (request && reported) reviewedTarget.current = reported;
   const target = reported || reviewedTarget.current;
   const priorWorkspace = isPriorWorkspaceMessage(message);
@@ -1489,6 +1499,8 @@ function ChatMessage({
         )}
         <Evidence message={message} openFile={openFile} openUrl={openUrl} />
       </div>
+      {personal && message.role === 'user' && !message.priorWorkspace && !editing &&
+        <RecoveredQuestion entryId={message.id} ownerId={sessionId} />}
       {reactionMode === 'assistant' && <ReactionBadges {...reactionProps} />}
       {reactionError && (
         <small className="pi-reaction-error" role="alert">
@@ -1721,11 +1733,8 @@ function ToolTrace({
   const running = messages.filter((message) => message.running).length;
   const last = messages.at(-1);
   const publicPath = active?.file || (pending?.risk !== 'execute' && pending?.target);
-  // The full plan target includes its integrity hash. Keep that exact value in
-  // the approval disclosure, not in the collapsed progress label.
-  const target = ordinary && pending?.risk === 'plan' && pending.tool === 'confirm_plan'
-    ? nameOf(view.session.workspace)
-    : publicPath ? nameOf(publicPath) : undefined;
+  const approval = ordinary && !isManagedSession(view.session) && hasWorkApprovalCard(pending);
+  const target = publicPath ? nameOf(publicPath) : undefined;
   const [located, setLocated] = useState<string>();
   const jump = (id: string) => {
     const card = chronology.current?.querySelector<HTMLElement>('[data-message-id="' + CSS.escape(id) + '"]');
@@ -1749,7 +1758,7 @@ function ToolTrace({
       : '共执行 ' + duration(Math.max(0, end - start));
   const operations = traceOperations(messages);
   const overview = traceOverview(messages, view.pending);
-  const summaryDetail = resumed ? traceOverview(remaining, view.pending) : active
+  const summaryDetail = approval ? '' : resumed ? traceOverview(remaining, view.pending) : active
     ? (waiting ? toolName(active.tool) : '') + (target ? (waiting ? ' · ' : '') + target : '')
     : live && last ? '最近 · ' + toolName(last.tool) + ' ' + toolStatus(last)
     : messages.length === 1 && !failures ? toolName(last?.tool) : overview;
@@ -1763,8 +1772,8 @@ function ToolTrace({
               <span className={'pi-status-dot ' + (waiting ? 'is-warning' : 'is-running')} />
             )}
             {summary}
-            {live && <Elapsed since={start} />}
-            {ordinary && <span className="pi-trace-count">{messages.length} 步{running > 1 && ' · ' + running + ' 项并行'}</span>}
+            {live && !approval && <Elapsed since={start} />}
+            {ordinary && !approval && <span className="pi-trace-count">{messages.length} 步{running > 1 && ' · ' + running + ' 项并行'}</span>}
             {resumed && <span> · 等待中断后已汇总</span>}
             {headline.stop && !active && <span> · {toolStatus(headline.stop)}</span>}
             {headline.failures > 0 && <span className="pi-tool-error-count"> · {headline.failures} 项失败</span>}
@@ -2615,7 +2624,7 @@ function ApprovalCard({
   act,
   replaced,
   allowAlways,
-  onRevisePlan,
+  onFileReceipt,
   personal,
 }: {
   personal: boolean;
@@ -2624,11 +2633,9 @@ function ApprovalCard({
   act: Act;
   replaced: boolean;
   allowAlways?: boolean;
-  onRevisePlan?: (text: string) => void;
+  onFileReceipt?: (message: string) => void;
 }) {
-  const plan = !personal && pending.risk === 'plan' && pending.tool === 'confirm_plan';
-  const [editingPlan, editPlan] = useState(false);
-  const [adjustment, adjust] = useState('');
+  const compact = !personal && hasWorkApprovalCard(pending);
   const once = singleUseApproval(pending);
   const review = !personal && pending.kind === 'approval' && pending.risk === 'write' && pending.after !== undefined;
   const labels = personal && pending.kind === 'approval' ? approvalLabels(pending) : undefined;
@@ -2637,7 +2644,7 @@ function ApprovalCard({
   const [reply, setReply] = useState('');
   const [error, setError] = useState('');
   const responding = useRef(false);
-  async function respond(value: boolean | string, alwaysAllowTool = false, revision?: string) {
+  async function respond(value: boolean | string, alwaysAllowTool = false) {
     if (responding.current) return;
     responding.current = true;
     setSubmitting(true);
@@ -2650,27 +2657,31 @@ function ApprovalCard({
         value,
         ...(alwaysAllowTool ? { alwaysAllowTool: true } : {}),
       });
-      if (revision && value === false && plan)
-        onRevisePlan?.('请先修改上一版计划，重新提交给我确认，暂不执行。\n' + revision);
     } catch (e) {
       responding.current = false;
       setError(e instanceof Error ? e.message : String(e));
       setSubmitting(false);
     }
   }
+  if (personal && pending.kind === 'approval' && (pending.risk === 'delete' ||
+      (pending.risk === 'write' && pending.after !== undefined &&
+        (pending.tool === 'edit' || pending.tool === 'project_publish' || !!pending.before)))) {
+    return <PersonalFileApproval pending={pending} sessionId={sessionId} act={act}
+      replaced={replaced} onFileReceipt={onFileReceipt} />;
+  }
   return (
-    <div className="pi-pending-card" data-write-review={review || undefined} data-work-plan={(!personal && pending.risk === 'plan') || undefined} data-request-id={pending.id}>
-      <button className="pi-pending-heading" onClick={() => setExpanded((x) => !x)} aria-expanded={expanded}>
+    <div className="pi-pending-card" data-write-review={review || undefined} data-work-approval={compact || undefined} data-request-id={pending.id}>
+      {!compact && <button className="pi-pending-heading" onClick={() => setExpanded((x) => !x)} aria-expanded={expanded}>
         <Icon name={pending.kind === 'approval' ? 'shield' : 'chat'} size={16} />
         <strong>{pending.kind === 'approval' ? '等待批准' : '需要你的回复'}</strong>
         <span>{pending.risk ? risks[pending.risk] : pending.title}</span>
         <span>{expanded ? '▴' : '▾'}</span>
-      </button>
+      </button>}
       {expanded && (
         <div className="pi-pending-body">
-          {(personal || (once && !review)) && pending.kind === 'approval' && <ApprovalImpact pending={pending} />}
-          {!review && <strong title={pending.target}>{pending.title}</strong>}
-          {review ? (
+          {!compact && (personal || (once && !review)) && pending.kind === 'approval' && <ApprovalImpact pending={pending} />}
+          {!compact && !review && <strong title={pending.target}>{pending.title}</strong>}
+          {compact ? <WorkApprovalImpact pending={pending} /> : review ? (
             <WriteApproval request={pending} replaced={replaced} />
           ) : pending.risk === 'write' && pending.after !== undefined ? (
             <>
@@ -2679,17 +2690,8 @@ function ApprovalCard({
             </>
           ) : (
             <>
-              {!personal && pending.risk === 'plan' ? (
-                <div className="work-plan-steps">
-                  {pending.planDocument ? <PlanSummary document={pending.planDocument} /> : pending.detail.split(/\n(?=\d+\. )/).map((item, i) => {
-                    const step = /^(\d+)\. ([\s\S]+)$/.exec(item);
-                    return step ? <p key={i}><b>{step[1]}</b>{step[2]}</p> : <p key={i}>{item}</p>;
-                  })}
-                  <PlanScope document={pending.planDocument} />
-                  {pending.target && <details><summary>工作目录与计划标识</summary><code className="pi-pending-target">{pending.target}</code></details>}
-                </div>
-              ) : <p>{pending.detail}</p>}
-              {(personal || pending.risk !== 'plan') && pending.target && pending.target !== pending.detail && (
+              <p>{pending.detail}</p>
+              {pending.target && pending.target !== pending.detail && (
                 <code className="pi-pending-target">{pending.target}</code>
               )}
             </>
@@ -2718,21 +2720,7 @@ function ApprovalCard({
           {error && <p className="pi-danger">{error}</p>}
           {pending.kind === 'approval' ? (
             <div className="pi-pending-actions">
-              {plan && editingPlan ? (
-                <>
-                  <label className="work-plan-amend">
-                    退回这版计划，修改要求会加入输入框，确认发送后再重新规划。
-                    <textarea aria-label="修改要求" value={adjustment} disabled={submitting}
-                      placeholder="哪些内容需要调整？" onChange={event => adjust(event.target.value)} />
-                  </label>
-                  <button className="pi-button" disabled={submitting} onClick={() => editPlan(false)}>取消</button>
-                  <button className="pi-button pi-primary" disabled={submitting || !adjustment.trim()}
-                    onClick={() => void respond(false, false, adjustment.trim())}>退回并加入草稿</button>
-                </>
-              ) : <>
-              {plan && onRevisePlan && <button className="pi-button work-plan-edit" disabled={submitting}
-                onClick={() => editPlan(true)}>修改计划</button>}
-              {once && <small className="work-once">仅本次生效 · 需本人确认</small>}
+              {!compact && once && <small className="work-once">仅本次生效 · 需本人确认</small>}
               {allowAlways && !once && (
                 <SessionPermission tool={pending.tool} disabled={submitting} approve={() => void respond(true, true)} />
               )}
@@ -2744,9 +2732,8 @@ function ApprovalCard({
                 disabled={submitting}
                 onClick={() => void respond(true)}
               >
-                {labels?.confirm ?? (plan ? '按计划执行' : once && review ? '批准本次写入' : replaced ? '批准新稿' : '批准本次')}
+                {labels?.confirm ?? (compact && once ? '允许这一次' : once && review ? '批准本次写入' : replaced ? '批准新稿' : '批准本次')}
               </button>
-              </> }
             </div>
           ) : (
             <div className="pi-question-options">
@@ -2791,6 +2778,8 @@ function ApprovalCard({
 export function PendingRequests({ view, act, onRevisePlan }: {
   view: View; act: Act; onRevisePlan?: (text: string) => void;
 }) {
+  const [receipt, setReceipt] = useState<{ owner: string; message: string }>();
+  const fileReceipt = view.session.kind === 'assistant' && receipt?.owner === view.session.id ? receipt : undefined;
   if (view.session.kind !== 'assistant' && isManagedSession(view.session)) return null;
   const pending = view.pending;
   const allowAlways = (request: Pending) =>
@@ -2803,9 +2792,16 @@ export function PendingRequests({ view, act, onRevisePlan }: {
     request.risk === 'write' &&
     !request.previousProject &&
     (request.tool === 'write' || request.tool === 'edit');
-  return pending.length ? (
+  return pending.length || fileReceipt ? (
     <div className="pi-pending-list" aria-live="polite">
-      {pending.map((request) => (
+      {fileReceipt && <div className="pi-decision-receipt">
+        <p className="pi-board-text" role="status">{fileReceipt.message}</p>
+        <button type="button" onClick={() => setReceipt(undefined)}>关闭提示</button>
+      </div>}
+      {pending.map((request) => view.session.kind !== 'assistant' && request.kind === 'approval' &&
+        request.risk === 'plan' && request.tool === 'confirm_plan' ?
+        <PlanRequest key={JSON.stringify([view.session.id, request.id, request.revision, request.planDocument?.id])}
+          request={request} session={view.session} act={act} onRevisePlan={onRevisePlan} /> : (
         <ApprovalCard
           key={JSON.stringify([view.session.id, request.id, request.revision])}
           pending={request}
@@ -2813,7 +2809,7 @@ export function PendingRequests({ view, act, onRevisePlan }: {
           sessionId={view.session.id}
           act={act}
           allowAlways={allowAlways(request)}
-          onRevisePlan={onRevisePlan}
+          onFileReceipt={message => setReceipt({ owner: view.session.id, message })}
           replaced={
             request.risk === 'write' &&
             view.messages.findLast(

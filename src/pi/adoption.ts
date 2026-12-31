@@ -6,7 +6,7 @@ export const handoffOptions = {
   external: '调用外部工具',
 } as const;
 export type HandoffPermission = keyof typeof handoffOptions;
-export type Handoff = { branch: boolean; project: string; permissions: HandoffPermission[] };
+export type Handoff = { branch: boolean; project: string; permissions: HandoffPermission[]; controlVersion?: string; stopped?: boolean; canTakeover?: boolean };
 
 export function requestedPermissions(value: unknown): HandoffPermission[] {
   if (value === undefined) return [];

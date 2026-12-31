@@ -1386,8 +1386,7 @@ export class DeliveryWorkflow {
     this.retry(t, true);
     return true;
   }
-  /** A user retry may replace one interrupted run, never one half of the delegation. */
-  retry(t: Assignment, recovering = false) {
+  private retryTarget(t: Assignment) {
     const row = this.row(t);
     const member = row?.members.find((m) => m.taskId === t.id);
     if (!row || !member || row.hold || row.stopped || row.archived.length ||
@@ -1395,9 +1394,17 @@ export class DeliveryWorkflow {
         !['adopted','received','suspended','failed'].includes(member.state) ||
         (member.role === 'build' && row.candidate) ||
         row.members.some((m) => !this.current(row,m) || this.host.task(m.taskId)?.delegationId !== row.delegationId ||
-          (m !== member && m.state === 'suspended'))) {
-      throw Error('本分工不能单独重试，请从 Personal 原事项发起返工。');
-    }
+          (m !== member && m.state === 'suspended'))) return;
+    return { row, member };
+  }
+  canRetry(t: Assignment) {
+    return !!this.retryTarget(t);
+  }
+  /** A user retry may replace one interrupted run, never one half of the delegation. */
+  retry(t: Assignment, recovering = false) {
+    const target = this.retryTarget(t);
+    if (!target) throw Error('本分工不能单独重试，请从 Personal 原事项发起返工。');
+    const { row, member } = target;
     this.host.pi.catalog.atomic(() => {
       if (recovering) (row.recovered ??= []).push(member.role);
       this.updateTarget(row,member,recovering ?

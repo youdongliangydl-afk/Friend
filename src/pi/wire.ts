@@ -20,6 +20,7 @@ export interface RemoteTool {
 }
 
 export type ToWorker =
+  | import('./job-feedback').JobFeedback
   | {
       type: 'init';
       id: string;
@@ -126,6 +127,7 @@ export type ToWorker =
     };
 
 export type FromWorker =
+  | { type: 'jobsReceived'; jobIds: string[] }
   | ({ type: 'advisor'; userEntryId?: string } & Pick<AdvisorReview, 'status' | 'text'>)
   | { type: 'context'; usage?: View['context']; contextUsage?: View['contextUsage']; metrics?: View['metrics'] }
   | { type: 'ready'; inputReceipts?: true; effectReceipts?: true; companionModelGuard?: true; file: string; piSessionId: string; messages: Message[]; tools: string[] }

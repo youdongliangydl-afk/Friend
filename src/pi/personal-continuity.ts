@@ -17,6 +17,7 @@ type ProjectResolver = (ownerId: string, matterId: string, taskId: string) => Bi
 type Status = PersonalContinuityView['status'];
 interface Plan extends ContinuityContext {
   id: string;
+  createdAt?: number;
   token: string;
   project: string;
   taskTitle?: string;
@@ -39,6 +40,7 @@ interface Plan extends ContinuityContext {
 function projectView(plan: Plan): PersonalContinuityView {
   const {id,token,matterId,project,status,comparisons,summary,input} = plan;
   return {id,token,matterId,project,taskTitle:plan.taskTitle,status,comparisons:comparisons ?? [],summary,
+    ...(plan.createdAt !== undefined && !input.repeatMinutes && {createdAt:plan.createdAt}),
     title:input.title,at:input.at,expiresAt:input.expiresAt,sources:input.sources.map(source=>describeSource(source,!!input.condition)),
     ...(input.repeatMinutes && {
       repeatMinutes:input.repeatMinutes,condition:input.condition,
@@ -109,7 +111,8 @@ export class PersonalContinuity extends PersonalRevisions {
           throw Error(stale);
         return projectView(prior);
       }
-      if (input.at <= this.now()) throw Error('请为首次检查指定未来时间。');
+      const createdAt = this.now();
+      if (input.at <= createdAt) throw Error('请为首次检查指定未来时间。');
       const binding = this.resolveProject(ownerId,matterId,input.taskId);
       if (!binding || !(Number.isSafeInteger(binding.authority) ||
           (typeof binding.authority === 'string' && binding.authority.trim()))) throw Error(revoked);
@@ -117,7 +120,7 @@ export class PersonalContinuity extends PersonalRevisions {
       if (!directory) throw Error(revoked);
       const project = basename(binding.project?.trim() || binding.workspace);
       if (!project) throw Error('请明确要跟进的项目。');
-      const plan: Plan = {ownerId,matterId,requestId,id:randomUUID(),token:randomUUID(),status:'proposed',
+      const plan: Plan = {ownerId,matterId,requestId,createdAt,id:randomUUID(),token:randomUUID(),status:'proposed',
         project,taskTitle:binding.taskTitle?.slice(0,120),directory,authority:binding.authority,input};
       if (!this.accessible(plan)) throw Error(revoked);
       this.db.prepare('INSERT INTO pi_personal_followups(id,owner,request,token,status,data) VALUES (?,?,?,?,?,?)')

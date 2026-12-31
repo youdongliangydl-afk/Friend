@@ -2,6 +2,16 @@ import type { SourceSample } from './companion-contract';
 import { callSourceProcess, sourceDigest, sourceRecord, sourceText, sourceTime, type CheckSource } from './companion-sources-process';
 import { calendarNames } from './companion-calendar-scope';
 import { mailTarget } from './companion-sources-scope';
+import { outgoingEmail } from './companion-outgoing-contract';
+
+// Never infer an address from a subject, a display name, or a forwarded body.
+const senders=new WeakMap<SourceSample,{object:string;sender:string;body:string;direct:true}>();
+export const mailReplyAuthor=(sample:SourceSample)=>senders.get(sample);
+function singleSender(raw:unknown) {
+  if (typeof raw!=='string'||raw.length>=180||/[\p{Cc}\p{Cf}]/u.test(raw)) return;
+  const text=raw.trim();
+  return outgoingEmail(text)??outgoingEmail(/^[^<>@,;:]*<([^<>]+)>$/u.exec(text)?.[1]);
+}
 
 type MacTarget = { kind: 'calendar'; name: string } | { kind: 'mail'; account: string; mailboxes: string[] };
 type MacRequest = MacTarget & { expected?: string };
@@ -231,11 +241,16 @@ export async function readCompanionMac(
       const sender = sourceText(row.sender, 160).replace(/\s+/g, ' ');
       const subject = sourceText(row.title, 160) || '无主题邮件';
       const body = sourceText(row.text, 6_000);
-      samples.push({
+      const sample:SourceSample={
         kind, key: sourceDigest('mail', identity, scope, row.id), title: subject,
         text: [sender && '发件人 · ' + sender, body || subject].filter(Boolean).join('\n'),
         at, categories: ['apps'],
-      });
+      };
+      const address=singleSender(row.sender);
+      if (address && body && body.length<6000 && !body.endsWith('…')) {
+        senders.set(sample,{object:scope,sender:address,body,direct:true});
+      }
+      samples.push(sample);
     }
   }
   check();

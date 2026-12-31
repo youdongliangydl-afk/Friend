@@ -6,6 +6,15 @@
   color: transparent;
   user-select: none;
 }
+.pi-conversation-title {
+  color: var(--pa-accent, var(--pi-brand));
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.pi-conversation-title[data-invalid] {
+  color: var(--pi-danger);
+  text-decoration-style: wavy;
+}
 .pi-conversation-tag {
   pointer-events: auto;
   cursor: pointer;

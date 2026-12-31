@@ -146,7 +146,7 @@ const approval = (request: Pending, model: Session = session) => renderToStaticM
 test('Personal shows its own required approval in quiet mode with original scope, before and after', () => {
   const html = approval(overwrite);
   assert.match(html, /data-request-id="rev-2"/);
-  for (const word of ['pi-approval-impact', '取消', '确认覆盖', 'report.txt', '旧版原文', '新版全文'])
+  for (const word of ['pa-file-review', '取消', '核对覆盖原文件', '覆盖后可能无法撤销', 'report.txt', '旧版原文', '新版全文'])
     assert.ok(html.includes(word), word);
   assert.doesNotMatch(html, /始终允许|自动批准/);
   const external = approval({ ...overwrite, tool: 'mcp_call', risk: 'external', before: undefined, after: undefined,
@@ -158,7 +158,7 @@ test('managed children remain hidden, ordinary Work approvals keep their own lab
   assert.equal(approval(overwrite, { ...session, id: 'child', kind: 'task', managed: true }), '');
   const normal = approval(overwrite, { ...session, id: 'work', kind: 'chat' });
   assert.match(normal, /拒绝.*批准本次/su);
-  assert.doesNotMatch(normal, /pi-approval-impact|确认覆盖/);
+  assert.doesNotMatch(normal, /pi-approval-impact|pa-file-review|核对覆盖原文件|确认覆盖/);
 });
 
 test('a missing historical report cannot be substituted by an unrelated same-name receipt', () => {

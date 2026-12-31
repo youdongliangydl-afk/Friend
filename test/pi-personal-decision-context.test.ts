@@ -53,8 +53,8 @@ test('current and retained text are escaped, paired at the changed line, with fu
   const html = render([{ ...conflict, updated: true }]);
   assert.doesNotMatch(html, /原选择已失效|pi-decision-updated/);
   assert.match(html, /src\/footer.ts.*修改范围重叠/);
-  assert.match(html, /当前项目文件.*第 2 行 · CRLF.*&lt;script&gt;原件&lt;\/script&gt;/);
-  assert.match(html, /助理保留的候选.*第 2 行 · LF.*候选内容/);
+  assert.match(html, /当前文件.*第 2 行 · CRLF.*&lt;script&gt;原件&lt;\/script&gt;/);
+  assert.match(html, /我保留的版本.*第 2 行 · LF.*候选内容/);
   assert.match(html, /查看两份完整内容/);
   assert.doesNotMatch(html, /<script>|const tax|checked=/);
   assert.match(html, /不把候选写入项目/);
@@ -89,7 +89,7 @@ test('two different questions show paths and action effects, without guessing st
   assert.match(html, /\/a\/订单.*仅在所选项目继续.*\/b\/订单/);
   assert.match(html, /拒绝.*结束本次选择.*补充要求.*仅补充本轮要求/);
   assert.match(html, /缺少的资料.*资料\/订单.csv/);
-  assert.match(html, /在访达中显示项目.*仅打开目录.*已补齐，继续.*核对目录后再恢复.*停止等待.*结束待补件的处理/);
+  assert.match(html, /在访达中显示文件夹.*仅打开目录.*已补齐，继续.*核对目录后再恢复.*停止等待.*结束待补件的处理/);
   assert.match(html, /fieldset disabled/);
   assert.doesNotMatch(html, /hidden-|独立工作|已完成|查看关联事项/);
 });
@@ -100,7 +100,7 @@ test('an unavailable feed does not render retained questions, paths, previews or
     feed: { status: 'unavailable', retainedDecisions: [conflict], reload: () => assert.fail('只看不重试') },
   }));
   assert.match(html, /重试/);
-  assert.doesNotMatch(html, /hidden-|页脚|footer|当前项目文件|候选内容|提交决定/);
+  assert.doesNotMatch(html, /hidden-|页脚|footer|当前文件|候选内容|提交决定/);
 });
 
 test('decision receipts do not imply file writes, job completion, replay or a verified unknown effect', () => {

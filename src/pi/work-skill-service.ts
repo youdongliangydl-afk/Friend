@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
 import { capabilityJson } from './capability-runtime';
+import { handleProjectSkill } from './project-skills';
+import type { StoredSession } from './catalog';
 import type { PiHost } from './host';
 import type { createPiSettings } from './settings';
 import { sessionMode, thinkingProfile } from './session-thinking';
-import { workPreview, type WorkDraft, type WorkSkillRequest, type WorkSkillResponse } from './work-skill';
+import { projectSkillSession, workPreview, type WorkDraft, type WorkSkillRequest, type WorkSkillResponse } from './work-skill';
 import { desktopPrefs } from './preferences';
 import type { OpenAIConfig } from './model-config';
 
@@ -35,6 +37,7 @@ export class WorkSkillService {
     private resources: Resources,
     private check: (id: string) => void,
     private requestPreview: (id: string) => Promise<unknown>,
+    private projectSession?: (id: string) => StoredSession,
   ) {}
 
   private source(id: string, reply: string, draft: WorkDraft) {
@@ -53,6 +56,25 @@ export class WorkSkillService {
   }
 
   async handle(request: WorkSkillRequest): Promise<WorkSkillResponse> {
+    if (request.op === 'project') {
+      if (!this.projectSession) throw Error('请先选择普通 Work 项目。');
+      const host = this.host;
+      return handleProjectSkill(request, {
+        db: host.catalog.db,
+        session: this.projectSession,
+        installed: () => host.config.get().skillLibrary?.map(skill => skill.name) ?? [],
+        prepareChange: workspace => {
+          const affected = [...host.catalog.sessions.values()].filter(s =>
+            s.workspace === workspace && projectSkillSession(s) && !host.extension.managed?.(s, true));
+          if (affected.some(s => host.pluginBusy(s.id) || host.jobs.active(s.id) || host.catalog.queue(s.id).length ||
+              host.catalog.unresolved(s.id).length)) throw Error('项目中还有会话正在执行，请结束后再更改技能。');
+          return async () => {
+            await Promise.all(affected.map(s => host.release(s.id)));
+            host.notify();
+          };
+        },
+      });
+    }
     if (request.op === 'detail')
       return { status: 'detail', instructions: this.resources.skillDetail(request.name, request.hash) };
     const { id, reply } = request;

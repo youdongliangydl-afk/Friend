@@ -3,6 +3,7 @@ import type { CompanionRun, CompanionView, Preparation } from '../companion-cont
 import type { PersonalDecision } from '../personal-board-contract';
 import type { PersonalContinuityView } from '../personal-continuity-contract';
 import { errorText } from './personal-bridge';
+import { reviewableDrafts } from './personal-watch';
 
 export const day = 86_400_000;
 
@@ -14,7 +15,7 @@ export function coverFor(id: string) {
 }
 
 export function visiblePreparations(items: readonly Preparation[], now: number) {
-  return items.filter(item => item.state === 'ready' && !item.goalId && item.expires > now)
+  return items.filter(item => item.state === 'ready' && !item.goalId && !item.watchId && item.expires > now)
     .sort((a, b) => b.published - a.published);
 }
 
@@ -50,12 +51,19 @@ export function usePreparationGallery(view: CompanionView | undefined, run: Comp
   const [session, setSession] = useState<{ key: string; seen: Seen }>();
   const seen = session?.key === key ? session.seen : stored;
   const [ignored, setIgnored] = useState<Ignored>();
-  const [issue, setIssue] = useState<{ key: string; text: string }>();
+  const [issue, setIssue] = useState<{ key: string; text: string; watchId?: string }>();
   const [, refresh] = useState(0);
   const now = Date.now();
   const ready = visiblePreparations(view?.preparations ?? [], now);
+  // Watch drafts share read marks and the undo timer but never appear as
+  // recommendations or contribute to the gallery's unread count.
+  const drafts = (view?.watches ?? []).flatMap(w => reviewableDrafts(w, now))
+    .filter(draft => draft.state === 'ready');
+  const actionable = ready.concat(drafts);
   const preview = view?.outgoing?.preview;
   const deadlines = ready.flatMap(item => [item.expires - day, item.expires]);
+  for (const item of drafts) deadlines.push(item.expires);
+  for (const watch of view?.watches ?? []) deadlines.push(watch.deadline);
   if (preview) deadlines.push(preview.expires);
   for (const alert of view?.alerts ?? []) if (alert.conflict) deadlines.push(alert.conflict.until);
   for (const plan of continuity ?? []) if (plan.status === 'proposed') deadlines.push(plan.expiresAt);
@@ -67,9 +75,9 @@ export function usePreparationGallery(view: CompanionView | undefined, run: Comp
   }, [next]);
 
   function markRead(item: Preparation) {
-    if (!view || !ready.includes(item) || seen[item.id] === item.version || item.expires <= Date.now()) return;
+    if (!view || !actionable.includes(item) || seen[item.id] === item.version || item.expires <= Date.now()) return;
     // Persist opaque IDs and versions only. A replacement reuses its ID and first publication date.
-    const next = Object.fromEntries(ready.filter(row => row === item || seen[row.id] === row.version)
+    const next = Object.fromEntries(actionable.filter(row => row === item || seen[row.id] === row.version)
       .map(row => [row.id, row.version]));
     setSession({ key, seen: next });
     try { localStorage.setItem(key, JSON.stringify(next)); } catch { /* In-memory read marks still apply. */ }
@@ -77,7 +85,7 @@ export function usePreparationGallery(view: CompanionView | undefined, run: Comp
 
   // Ignoring retires the private session. Give the user a short undo window *before* asking the host to retire it.
   const hidden = ignored && ignored.owner === view?.owner ?
-    ready.find(p => p.id === ignored.id && p.version === ignored.version) : undefined;
+    actionable.find(p => p.id === ignored.id && p.version === ignored.version) : undefined;
   useEffect(() => {
     if (!ignored) return;
     if (!hidden) { setIgnored(undefined); return; }
@@ -87,7 +95,7 @@ export function usePreparationGallery(view: CompanionView | undefined, run: Comp
       const committing = { ...ignored, committing: true as const };
       setIgnored(committing);
       void run({ op: 'ignore', id: ignored.id, version: ignored.version })
-        .catch(error => setIssue({ key, text: errorText(error) }))
+        .catch(error => setIssue({ key, text: errorText(error), watchId: hidden.watchId }))
         .finally(() => setIgnored(current => current === committing ? undefined : current));
     }, Math.max(0, ignored.until - Date.now()));
     return () => clearTimeout(handle);
@@ -95,10 +103,11 @@ export function usePreparationGallery(view: CompanionView | undefined, run: Comp
 
   return {
     now, hidden, unread: unreadPreparations(ready, seen), markRead,
-    issue: issue?.key === key ? issue.text : '',
+    issue: issue?.key === key && !issue.watchId ? issue.text : '',
+    watchIssue: issue?.key === key && issue.watchId ? { id: issue.watchId, text: issue.text } : undefined,
     undo: ignored?.committing ? undefined : () => setIgnored(undefined),
     ignore(item: Preparation) {
-      if (!view || !ready.includes(item) || hidden || item.expires <= Date.now()) return;
+      if (!view || !actionable.includes(item) || hidden || item.expires <= Date.now()) return;
       setIssue(undefined);
       setIgnored({ owner: view.owner, id: item.id, version: item.version, until: Date.now() + 6000 });
     },

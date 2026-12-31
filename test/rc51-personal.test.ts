@@ -133,7 +133,7 @@ test('only the requested owner decision is available in chat, including stop and
     ownerId, selectedId: missing.id, feed: feed(d, { ...missing, id: 'two', paths: ['另一份.txt'] }),
   }));
   const html = render(missing);
-  assert.match(html, /来稿\/附件.csv.*在访达中显示项目.*已补齐，继续.*停止等待/);
+  assert.match(html, /来稿\/附件.csv.*在访达中显示文件夹.*已补齐，继续.*停止等待/);
   assert.doesNotMatch(html, /内部|分工|private|另一份|独立工作/);
   const uncertain = render({ ...missing, state: 'uncertain', canCheck: true, canStopChecking: true });
   assert.match(uncertain, /核对结果.*结束等待/);

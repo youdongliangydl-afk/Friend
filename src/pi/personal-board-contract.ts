@@ -19,7 +19,8 @@ export interface PersonalDecisionStep {
 
 /** The main process projects only the parts of this decision the owner can still see. */
 export interface PersonalDecisionImpact {
-  kind: 'project' | 'missing' | 'conflict';
+  kind: 'project' | 'missing' | 'conflict' | 'trash';
+  trashPreviews?: Record<string, string>;
   blockedSteps: PersonalDecisionStep[];
   independentSteps?: PersonalDecisionStep[];
   paths?: string[];
@@ -32,6 +33,8 @@ export interface PersonalDecisionImpact {
 }
 
 export interface PersonalDecision extends Partial<PersonalDecisionImpact> {
+  /** Display only. The original visible Personal message, never a decision credential. */
+  recoveryEntryId?: string;
   /** The previously displayed scope is no longer actionable. */
   updated?: boolean;
   id: string;

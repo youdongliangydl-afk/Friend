@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon } from '../../renderer/Icons';
+import { GitIcon } from './GitIcon';
 import type { Message, View } from '../shared';
 import { MeasuredRepair } from './WorkCheckParts';
 import { checkAfterEdit, checkEvidence, retest, workChecks, measuredRepair } from './work-issue-model';
@@ -15,6 +16,7 @@ const contentKinds = {
   terminal: ['terminal', '终端'],
   files: ['folder', '文件'],
   changes: ['changes', '变更'],
+  repository: ['source', 'Git'],
   side: ['chat', '侧边对话'],
 } as const;
 
@@ -168,7 +170,8 @@ function ContentTabs({ items: source, sessionId, browse }: {
                 aria-pressed={item.selected}
                 onClick={() => item.onSelect()}
               >
-                <Icon name={browse && item.kind === 'files' ? 'file' : icon} size={15} />
+                {item.kind === 'repository' ? <GitIcon /> :
+                  <Icon name={browse && item.kind === 'files' ? 'file' : icon} size={15} />}
                 {(!browse || !detail) && <span>{label}</span>}
                 {detail && <span className="work-tab-title">{!browse && '· '}{detail}</span>}
               </button>

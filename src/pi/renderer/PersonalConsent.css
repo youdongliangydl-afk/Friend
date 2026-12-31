@@ -1,0 +1,24 @@
+.pa-reply.pa-consent {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--pa-card, var(--pi-paper));
+  font-size: 13px;
+  line-height: 1.5;
+}
+.pa-consent > strong { font-size: 14px; font-weight: 600; }
+.pa-consent dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px 12px;
+  margin: 0;
+}
+.pa-consent dt { font-size: 12px; color: var(--pi-secondary); }
+.pa-consent dd, .pa-consent .pa-answer-options { margin: 0; }
+.pa-consent details { min-width: 0; }
+.pa-consent details[open] { flex-basis: 100%; }
+.pa-consent summary { width: fit-content; color: var(--pa-accent); cursor: pointer; }
+.pa-consent details > :is(dl, p) { margin: 8px 0 0; }

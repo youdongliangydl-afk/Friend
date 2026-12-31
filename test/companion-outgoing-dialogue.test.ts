@@ -123,7 +123,7 @@ test('N01、M01 复合答复只取正文，跨轮改稿与手改保留同一身�
   assert.equal(active?.draft.body, revised);
   assert.equal(active?.revisionId, 'a2');
   assert.match(await h.review(), /补全/);
-  assert.match(render(h.view()), /给方南.*未发送/);
+  assert.match(render(h.view()), /给方南.*待补充.*收件人邮箱<input.*主题<input/);
   assert.doesNotMatch(render(h.view()), /确认发送|2,100|oc_guess/);
   assert.equal(h.view().preview, undefined);
   const manual = { ...letter, body: revised + '\n辛苦了。' };

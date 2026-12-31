@@ -146,8 +146,8 @@ export function matterReports(
 
 export function matterProgress(group: MatterGroup, asks: PersonalDecision[], latest?: MatterReport) {
   const matterControl = group.tasks.find(task => task.matterControl)?.matterControl;
-  if (matterControl?.phase === 'cancelled') return { label: '已取消', text: '后续工作已停止，已有成果可查看。' };
-  if (matterControl?.phase === 'paused') return { label: '已暂停', text: '下次执行已暂停，已有成果可查看。' };
+  if (matterControl?.phase === 'cancelled') return { label: '已取消', text: '这件事已取消。' };
+  if (matterControl?.phase === 'paused') return { label: '已暂停', text: '后续安排已暂停。' };
   const first = asks[0];
   if (first) return {
     label: first.state === 'uncertain' ? '待核对' : first.state === 'submitting' ? '提交中'
@@ -161,8 +161,14 @@ export function matterProgress(group: MatterGroup, asks: PersonalDecision[], lat
   if (tasks.some(t => t.pausePending && (t.status === 'running' || t.status === 'stopped')) &&
     !tasks.some(t => t.status === 'running' && !t.pausePending))
     return { label: '正在暂停', text: '正在确认当前进度，请稍候。' };
-  if (has('running')) return { label: '进行中', text: '正在处理，完成后会在主对话告诉你。' };
-  if (has('waiting')) return { label: '等待中', text: '还在等待，暂时没有新结果。' };
+  if (has('running')) return { label: '进行中', text: '正在处理，结果会在主对话更新。' };
+  if (has('waiting')) {
+    if (tasks.some(t => t.status === 'waiting' && t.dependencyState === 'blocked'))
+      return { label: '待核对', text: '前面的结果还没通过核对，后续安排暂时无法继续。' };
+    if (tasks.some(t => t.status === 'waiting' && t.dependencyState === 'waiting'))
+      return { label: '等待中', text: '还在等前面的结果，暂时无法继续。' };
+    return { label: '等待中', text: '还在等待，暂时没有新结果。' };
+  }
   if (has('review') || tasks.some(t => t.needsVerification || t.reviewInterrupted))
     return { label: '待核对', text: '结果还需核对。' };
   if (tasks.some(t => t.status === 'stopped' && t.pausedByOwner))

@@ -31,10 +31,11 @@ test('关于你保留称呼和原有资料，统一入口无标题设重点的�
   assert.match(about, /关于你.*记忆.*关注偏好.*不再学习.*称呼.*夏天.*资料整理.*校订问答/);
   const rules = renderToStaticMarkup(createElement(FocusRules, props));
   assert.match(rules, /重点关注.*归档.*不推荐.*旧通知/);
-  assert.doesNotMatch(about + rules, /设为重点|主动偏好/);
+  assert.match(rules, /修改或删除 归档.*修改或删除 旧通知/);
+  assert.doesNotMatch(about + rules, /设为重点|主动偏好|查看来源|你已指定|你明确说过|data-origin/);
 });
 
-test('助理观察只取全局已接受的推测偏好，不提升项目、草稿、事实或本人修正', () => {
+test('其他偏好只取全局已接受的推测偏好，不提升项目、草稿、事实或本人修正', () => {
   const note: TextNote = { id:'p', version:1, scope:'global', scopeId:'*', topic:'饮品', kind:'preference',
     text:'常用热水', state:'accepted', evidence:[], origin:'inferred', updatedAt:123 };
   const visible = observedPreferences([note, {...note, scope:'session'}, {...note, scope:'project'}, {...note, state:'pending'},

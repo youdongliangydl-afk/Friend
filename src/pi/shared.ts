@@ -131,6 +131,8 @@ export function safeReadTargetPath(value: unknown): value is string {
 }
 
 export interface Pending {
+  /** Only projected from a live Personal file approval. */
+  personalFile?: { modified: number; destination?: string };
   /** Set by the host for a one-time write to the previous project. */
   previousProject?: true;
   planDocument?: PlanDocument;
@@ -184,8 +186,12 @@ export type GoalAction = {
   objective?: string;
 };
 export interface Session {
+  /** Display only. A fresh plan limit on this Personal turn, never a new billing route. */
+  personalQuotaUntil?: number;
   /** A display-only label for a live Work step. Never persisted or an authorization. */
   workActivity?: string;
+  /** Live, user-actionable Work request. Display only, never an approval or a durable flag. */
+  workReview?: true;
   goal?: SessionGoal;
   quota?: { resetAt: number; queuedAt: number; state: 'waiting' | 'confirm' | 'blocked'; reason?: string; token?: string };
   advisorProfileId?: string;
@@ -194,6 +200,8 @@ export interface Session {
   agent?: AgentProfile;
   thinkingChoice?: string;
   isChild?: boolean;
+  /** Display-only name of an Agent-managed Git checkout. */
+  delegationWorktreeName?: string;
   /** Background, read-only project diagnosis, shown through its authorized follow-up record. */
   projectDiagnosis?: true;
   managed?: boolean;
@@ -464,6 +472,8 @@ export interface ToolActivity {
   failed: number;
 }
 export interface Task {
+  /** Verified entry of the original request in the owner's main conversation. */
+  personalOriginEntryId?: string;
   handoff?: import('./adoption').Handoff;
   matterControl?: import('./matter-control').MatterControlState;
   /** Desktop-only, process-local authority for exactly one running assignment. */
@@ -679,6 +689,7 @@ export type Action =
   | { type: 'resume'; id: string; checkReceipt?: string }
   | { type: 'fork'; id: string; entryId?: string; side?: boolean }
   | { type: 'promoteSide'; id: string; parentId: string }
+  | { type: 'savePersonalCopy'; id: string; requestId: string }
   | { type: 'answer'; id: string; requestId: string; value: string | boolean; alwaysAllowTool?: boolean }
   | { type: 'revokeToolAllowance'; id: string; tool: string }
   | { type: 'toggleSessionFlag'; id: string; flag: 'archived' | 'pinned' }
@@ -903,6 +914,10 @@ export interface Bridge {
   captureClean(): Promise<CaptureInfo>;
   openCaptures(): Promise<void>;
   searchMessages(query: string, ids: string[]): Promise<SearchPage>;
+  pickWorktreePath(id: string): Promise<string | undefined>;
+  openWorktreeProject(id: string, path: string): Promise<void>;
+  workGit(id: string, request: import('./work-git-contract').WorkGitRequest):
+    Promise<import('./work-git-contract').WorkGitResult>;
   terminal(
     id: string,
     op: 'start' | 'write' | 'resize' | 'close',
@@ -952,7 +967,8 @@ export interface Bridge {
   systemSettings(section: 'login'): Promise<void>;
   filePath(file: File, sessionId?: string): string;
   list(id: string, dir?: string): Promise<string[]>;
-  read(id: string, path: string): Promise<FileResult>;
+  read(id: string, path: string, workspace?: string): Promise<FileResult>;
+  workFileHash(id: string, path: string, workspace: string): Promise<string>;
   workPdfPage(id: string, request: WorkPdfRequest): Promise<WorkPdfPage>;
   documentPreview(id: string, path: string): Promise<DocumentPreviewResult>;
   open(id: string, path: string): Promise<void>;

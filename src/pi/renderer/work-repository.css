@@ -1,0 +1,214 @@
+.pwb-repository {
+  --git-blue: light-dark(#2467da, #93bdff);
+  --git-tint: color-mix(in srgb, var(--git-blue) 9%, var(--pi-paper));
+  --git-green: light-dark(#137452, #89dabe);
+  --git-red: light-dark(#b23844, #ff9eaa);
+  container: git / inline-size;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  & :is(h2, p, pre) { margin: 0; }
+  & h2 { font-size: 20px; font-weight: 600; }
+  & svg { flex: none; }
+  & :is(button, input, textarea, select, code) { min-width: 0; }
+  & button { border-radius: 7px; }
+  & button:hover:not(:disabled) { background-color: var(--pi-fill); }
+  & :disabled { cursor: default; opacity: .53; }
+  & :is(button, select, input, textarea, pre, summary):focus-visible {
+    outline: 2px solid var(--git-blue);
+    outline-offset: 1px;
+  }
+  & :is(small, .pwr-message) { color: var(--pi-secondary); font-size: 13px; }
+  & :is(.pwr-message, .pwr-error) { padding-block: 8px; }
+  & .pwr-error { color: var(--git-red); white-space: pre-wrap; user-select: text; }
+  & :is(pre, code) { font: 13px/1.65 Menlo, Monaco, monospace; user-select: text; }
+  & pre { max-height: 38vh; overflow: auto; padding: 9px 13px; }
+  & :is(.pwr-top, .pwr-top > *, .pwr-row, .pwr-file, .pwr-name, .pwr-pair, .pwr-choice,
+      .pwr-actions, .pwr-diff > header, .pwr-hook label, .pwr-commit) {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+  & .pwr-top {
+    flex-wrap: wrap;
+    border-bottom: 1px solid var(--pi-line);
+    padding-bottom: 12px;
+    min-height: 42px;
+    font-size: 13px;
+    & > * { min-width: 0; }
+    & > :first-child { margin-right: auto; }
+    & > button { padding: 4px 6px; }
+    & .pwr-refresh { font-size: 19px; line-height: 20px; }
+  }
+  & .pwr-pages {
+    background: var(--pi-fill);
+    border-radius: 9px;
+    gap: 1px;
+    padding: 3px;
+    & button { padding: 4px 12px; color: var(--pi-secondary); white-space: nowrap; }
+    & button[aria-pressed=true] {
+      color: var(--git-blue);
+      font-weight: 600;
+      background: var(--pi-paper);
+      box-shadow: 0 1px 3px #1024471c;
+    }
+  }
+  & .pwr-row {
+    min-height: 44px;
+    flex-wrap: wrap;
+    padding-block: 6px;
+    & > :last-child:not(:nth-child(2):is(small)) { margin-left: auto; }
+  }
+  & .pwr-button, & .pwr-link {
+    font-size: 13px;
+    min-height: 34px;
+    border: 1px solid var(--pi-line);
+    background: var(--pi-paper);
+    padding: 5px 13px;
+    border-radius: 8px;
+  }
+  & .pwr-primary:not(:disabled) { border-color: transparent; background: #2467da; color: white; }
+  & .pwr-primary:hover:not(:disabled) { background: #1759c0; }
+  & .pwr-link {
+    flex: none;
+    color: var(--git-blue);
+    background: var(--git-tint);
+    min-height: 28px;
+    padding: 3px 10px;
+    border: 0;
+  }
+  & .pwr-file {
+    min-height: 43px;
+    padding: 4px 10px;
+    border-radius: 8px;
+    gap: 14px;
+    &[data-selected=true] { background: var(--git-tint); color: var(--git-blue); }
+    & .pwr-name { flex: 1; text-align: left; padding: 5px 0; }
+    & .pwr-name > span:first-of-type { white-space: pre-wrap; }
+    & small { flex: none; }
+    & .pwr-count { flex: none; margin-left: auto; font-size: 13px; font-variant-numeric: tabular-nums; }
+    & .pwr-count span:first-child { color: var(--git-green); }
+    & .pwr-count span:last-child { color: var(--git-red); margin-left: 5px; }
+  }
+  & .pwr-box, & .pwr-diff {
+    border: 1px solid var(--pi-line);
+    border-radius: 11px;
+    background: var(--pi-paper);
+    min-width: 0;
+    &:empty { display: none; }
+  }
+  & .pwr-box > * + * { border-top: 1px solid var(--pi-line); border-radius: 0; }
+  & .pwr-diff {
+    margin-top: 17px;
+    overflow: hidden;
+    & > header { min-height: 40px; padding: 6px 13px; border-bottom: 1px solid var(--pi-line); font-size: 13px; }
+    & > header small { margin-left: auto; flex: none; }
+    & > header select { flex: 1; border: 0; }
+    & > p { padding-inline: 13px; }
+  }
+  & .pwr-code {
+    overflow: auto;
+    max-height: min(50vh, 480px);
+    padding-block: 7px;
+    font: 12px/27px Menlo, Monaco, monospace;
+    user-select: text;
+    & > div {
+      display: grid;
+      grid-template-columns: 5ch 5ch 4ch 1fr;
+      align-items: center;
+      white-space: pre;
+      width: max-content;
+      min-width: 100%;
+      padding-inline-end: 10px;
+      & span { text-align: right; opacity: .65; user-select: none; }
+      & b { text-align: center; }
+      &[data-mark="+"] { background: light-dark(#e5f7ed, #154a3a); color: var(--git-green); }
+      &[data-mark="−"] { background: light-dark(#ffebee, #552e33); color: var(--git-red); }
+    }
+  }
+  & .pwr-log {
+    max-height: min(36vh, 266px);
+    overflow: auto;
+    margin: 10px 0;
+    & .pwr-commit {
+      text-align: left;
+      padding: 9px 13px;
+      width: 100%;
+      &[aria-pressed=true] { background: var(--git-tint); }
+      &[aria-pressed=true] .pwr-dot { background: var(--git-blue); }
+      & .pwr-dot {
+        width: 10px;
+        height: 10px;
+        border: 2px solid var(--git-blue);
+        border-radius: 50%;
+        flex: none;
+      }
+      & .pwr-subject { flex: 1; min-width: 0; font-weight: 550; }
+      & small { display: block; font-weight: 400; margin-top: 3px; }
+      & .pwr-ref {
+        max-width: 30%;
+        background: var(--git-tint);
+        color: var(--git-blue);
+        padding: 2px 7px;
+        border-radius: 6px;
+        font-size: 12px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      & code { color: var(--pi-secondary); flex: none; }
+    }
+  }
+  & .pwr-review { width: min(100%, 558px); margin: 17px auto; }
+  & .pwr-review > h2 { margin-bottom: 12px; }
+  & .pwr-pair {
+    padding: 6px 13px;
+    min-height: 48px;
+    & > small:first-child { flex: 0 0 67px; }
+    & > :is(.pwr-link, small:not(:first-child)) { flex: none; margin-left: auto; }
+    & .pwr-green { color: var(--git-green); }
+    & input { border-color: transparent; flex: 1; padding-inline: 3px; }
+  }
+  & .pwr-field { display: grid; gap: 7px; margin-top: 14px; }
+  & :is(input:not([type=checkbox]), textarea, select) {
+    color: var(--pi-ink);
+    background: var(--pi-paper);
+    font: inherit;
+    border: 1px solid var(--pi-line);
+    border-radius: 9px;
+    padding: 8px 12px;
+    resize: vertical;
+    max-width: 100%;
+  }
+  & .pwr-choice, & .pwr-note { margin-top: 15px; }
+  & .pwr-note { padding: 12px 14px; border-radius: 9px; background: var(--git-tint); font-size: 13px; }
+  & .pwr-hook {
+    margin-bottom: 4px;
+    & summary { cursor: pointer; color: var(--git-blue); }
+    & pre { background: var(--pi-paper); border-radius: 7px; margin-block: 6px; }
+  }
+  & input[type=checkbox] { accent-color: var(--git-blue); width: 16px; height: 16px; margin: 0; flex: none; }
+  & .pwr-actions {
+    border-top: 1px solid var(--pi-line);
+    padding-top: 16px;
+    margin-top: 20px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    & small { margin-right: auto; }
+  }
+}
+@container git (width < 410px) {
+  .pwb-repository {
+    & .pwr-pages button { padding-inline: 7px; }
+    & .pwr-file { padding-inline: 3px; gap: 5px; }
+    & .pwr-name { flex-wrap: wrap; gap: 5px; }
+    & .pwr-name span:first-of-type { flex: 1 1 90px; }
+    & .pwr-diff > header { flex-wrap: wrap; }
+    & .pwr-pair { flex-wrap: wrap; }
+    & .pwr-pair input { min-width: 90px; }
+    & .pwr-actions small { flex-basis: 100%; }
+    & .pwr-log .pwr-commit { padding-inline: 6px; gap: 5px; }
+    & .pwr-code > div { grid-template-columns: 4ch 4ch 3ch 1fr; }
+  }
+}

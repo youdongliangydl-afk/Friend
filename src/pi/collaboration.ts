@@ -1,3 +1,6 @@
+import { basename } from 'node:path';
+import { canIsolate, createDelegationWorktree, delegationWorkspace } from './delegation-worktree';
+import { effectDigest } from './tool-effect-contract';
 import { modelReadinessMessage } from './review-interruption';
 import { DurableWaits } from './durable-waits';
 import { SpawnLedger } from './spawn-ledger';
@@ -150,6 +153,25 @@ const tools: RemoteTool[] = [
   },
 ];
 
+const isolatedSpawn: RemoteTool = {
+  ...tools[0],
+  schema: {
+    ...tools[0].schema,
+    properties: {
+      ...(tools[0].schema.properties as object),
+      worktree: {
+        type: 'boolean',
+        description: 'Choose true for parallel edits likely to conflict in a Git project. Creates a detached worktree from HEAD without uncommitted files. Never auto-commits, merges or pushes. Omit to share the current directory, including for readFiles. No directory selection is needed.',
+      },
+    },
+  },
+};
+
+function treeResult(s: StoredSession) {
+  const tree = s.delegationWorktree;
+  return tree && tree.parentWorkspace !== s.workspace ? { worktree: basename(s.workspace), base: tree.base } : {};
+}
+
 function text(value: unknown, max: number) {
   if (typeof value !== 'string' || !value.trim() || value.length > max || value.includes('\0')) {
     throw new Error('委派参数无效');
@@ -168,6 +190,7 @@ export class Collaboration implements HostExtension {
   private readonly checkpoints: AgentCheckpoints;
   private readonly board: TeamBoard;
   private readonly stopping = new Set<string>();
+  private readonly checkouts = new Map<AbortController, { parent: string; key?: string }>();
 
   constructor(
     private readonly host: PiHost,
@@ -252,8 +275,12 @@ export class Collaboration implements HostExtension {
         : [];
     // Tie the schema to capabilities, not to profile lock state or the order of saved models.
     // list_agent_models resolves eligible profiles at the actual point of use.
-    if (this.host.catalog.get(s.id).readFiles) return [];
-    return [...available, ...(this.teamEnabled() ? teamTools : [])];
+    const parent = this.host.catalog.get(s.id);
+    if (parent.readFiles) return [];
+    const offered = canIsolate(this.host, parent, scope.root)
+      ? available.map(tool => tool.name === 'spawn_agent' ? isolatedSpawn : tool)
+      : available;
+    return [...offered, ...(this.teamEnabled() ? teamTools : [])];
   }
 
   async call(
@@ -317,16 +344,59 @@ export class Collaboration implements HostExtension {
       }
       const title = text(args.title, 100);
       const prompt = text(args.prompt, MAX_DELEGATION_PROMPT);
+      if (args.worktree !== undefined && typeof args.worktree !== 'boolean')
+        throw Error('独立工作树选项无效。');
+      const embedded = !this.host.workerPath && callId === undefined && _revision === undefined &&
+        !this.host.currentRequestId?.(s.id);
+      let checkout: Awaited<ReturnType<typeof createDelegationWorktree>> | undefined;
+      if (args.worktree === true) {
+        if (readFiles || !canIsolate(this.host, parent, scope.root))
+          throw Error('仅普通 Work 项目的非只读子任务可使用独立工作树。');
+        const preflight = () => embedded ? undefined : this.spawns.preflight(parent, args, callId, _revision, signal);
+        const intent = preflight();
+        if (!intent?.existing) {
+          const key = intent && JSON.stringify([parent.id, intent.turn, intent.call]);
+          if (key && [...this.checkouts.values()].some(entry => entry.key === key))
+            throw Error('正在准备原子任务，请勿重复派发。');
+          const release = this.tree.reserve(scope.root.id);
+          const control = new AbortController();
+          const pending = AbortSignal.any([signal, control.signal]);
+          this.checkouts.set(control, { parent: parent.id, key });
+          try {
+            const check = () => {
+              pending.throwIfAborted();
+              const live = this.tree.resolve(parent.id);
+              const witness = preflight();
+              if (this.closed || !live || live.root !== scope.root || !this.tree.maySpawn(live) ||
+                  this.host.catalog.sessions.get(parent.id) !== parent || !canIsolate(this.host, parent, live.root) ||
+                  witness?.existing || witness?.turn !== intent?.turn ||
+                  witness?.proof?.scope !== intent?.proof?.scope || witness?.proof?.source !== intent?.proof?.source ||
+                  !this.models().some(p => p.id === profile.id && p.model === profile.model) ||
+                  effectDigest([delegationProfile(this.host.config.get(), args, parent.profileId, parent.workspace)]) !== effectDigest([agent]))
+                throw Error('派发条件已变化，请核对原子任务。');
+            };
+            checkout = await createDelegationWorktree(this.host, parent, pending, check, _revision, callId);
+            check();
+          } finally {
+            this.checkouts.delete(control);
+            release();
+          }
+        }
+      }
       const create = () => {
         this.tree.assertCapacity(scope.root.id);
         const child = this.host.create({
           kind: 'chat',
           title: '子任务 · ' + title,
           parentId: s.id,
-          workspace: parent.workspace,
+          workspace: checkout?.checkout.path ?? parent.workspace,
           profileId: profile.id,
           agent,
         });
+        const tree = checkout ?? parent.delegationWorktree;
+        if (tree) child.delegationWorktree = {
+          ...tree, owner: parent.id, child: child.id, parentWorkspace: parent.workspace,
+        };
         // Store only the independent fallback. Managed authority is resolved at request time.
         if (!agent?.profileId && args.profileId === undefined) child.thinkingChoice = parent.thinkingChoice;
         if (readFiles) child.readFiles = readFiles;
@@ -338,8 +408,7 @@ export class Collaboration implements HostExtension {
       };
       // Compatibility is limited to embedded callers with no executable
       // worker. A live host always requires the brokered turn and Pi call.
-      const claim = !this.host.workerPath && callId === undefined && _revision === undefined && !this.host.currentRequestId?.(s.id)
-        ? undefined : this.spawns.claim(parent, args, callId, _revision, signal, create);
+      const claim = embedded ? undefined : this.spawns.claim(parent, args, callId, _revision, signal, create);
       const child = claim?.child ?? create();
       if (claim?.disposition === 'uncertain') throw Error('请先核对已有子任务，不能重复派发。');
       try {
@@ -371,6 +440,7 @@ export class Collaboration implements HostExtension {
         profileId: child.profileId,
         model: child.model,
         agentId: agent?.id,
+        ...treeResult(child),
       };
     }
 
@@ -528,7 +598,7 @@ export class Collaboration implements HostExtension {
           session.kind !== 'chat' ||
           session.archived ||
           session.taskId ||
-          session.workspace !== parent.workspace
+          !delegationWorkspace(parent, session)
         )
           return [];
         const cursor = this.checkpoints.current(owner, id);
@@ -542,6 +612,7 @@ export class Collaboration implements HostExtension {
             ...(cursor?.current && cursor.reserved && { receiptState: 'reserved', requestId: cursor.request }),
             ...(lastWait && lastWait.state !== 'collected' && { lastWait }),
             title: session.title,
+            ...treeResult(session),
             status: row.status === null ? session.status : String(row.status),
             active: row.status === null && active(session),
             pending: this.host.view(id).pending.length,
@@ -843,7 +914,7 @@ export class Collaboration implements HostExtension {
     else throw new Error('发送模式无效');
     const { session, parent, status, entry } = this.agentLink(owner, id);
     const scope = this.tree.resolve(owner);
-    if (!scope || session.workspace !== parent.workspace)
+    if (!scope || !delegationWorkspace(parent, session))
       throw new Error('只能操作本会话派发且工作区一致的子任务');
     if (session.archived) throw new Error('子会话已归档，无法发送消息');
     if (session.workMode === 'plan') throw new Error('子会话处于计划模式，无法发送消息');
@@ -864,8 +935,10 @@ export class Collaboration implements HostExtension {
       this.host.catalog.unresolved(id).length
     )
       throw new Error('子会话有结果待核实，暂不能发送消息');
-    if (this.checkpoints.current(owner, id)?.current === false)
-      throw new Error('子会话已有独立输入，请重新查看');
+    const cursor = this.checkpoints.current(owner, id);
+    if (cursor?.current === false) throw new Error('子会话已有独立输入，请重新查看');
+    if (session.delegationWorktree && (!cursor || !this.reports.receipts.readable(parent, session, cursor.request)))
+      throw Error('子任务权限或结果来源已变化，请先核对原任务。');
     if (status !== null && active(session)) throw new Error('子会话已有新的运行，状态已变化，请重新查看');
     if (status === 'idle' && entry && this.childAdvanced(id, entry))
       throw new Error('子会话已有新的运行，状态已变化，请重新查看');
@@ -899,7 +972,7 @@ export class Collaboration implements HostExtension {
 
   private result(owner: string, id: string, offset = 0) {
     const link = this.agentLink(owner, id);
-    if (link.session.workspace !== link.parent.workspace || link.session.archived)
+    if (!delegationWorkspace(link.parent, link.session) || link.session.archived)
       throw new Error('子任务已归档或工作区已变化');
     const cursor = this.checkpoints.current(owner, id);
     if (cursor && !this.reports.receipts.readable(link.parent, link.session, cursor.request))
@@ -920,6 +993,7 @@ export class Collaboration implements HostExtension {
     return {
       id,
       title: session.title,
+      ...treeResult(link.session),
       status: link.status ?? session.status,
       active: running,
       ...(answer !== undefined && { entryId: link.entry }),
@@ -995,6 +1069,7 @@ export class Collaboration implements HostExtension {
   }
 
   stopChildren(ownerId: string, ownSettlement = false) {
+    for (const [control, checkout] of this.checkouts) if (checkout.parent === ownerId) control.abort();
     this.reports.cancel(ownerId);
     if (!ownSettlement) this.waits.cancel(ownerId);
     if (this.stopping.has(ownerId)) return;
@@ -1070,6 +1145,7 @@ export class Collaboration implements HostExtension {
   close() {
     if (this.closed) return;
     this.closed = true;
+    for (const control of this.checkouts.keys()) control.abort();
     for (const callbacks of this.waiters.values()) for (const wake of callbacks) wake();
     if (this.host.catalog.db.isOpen) this.waits.closed();
     this.reports.close();

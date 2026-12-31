@@ -1,3 +1,4 @@
+import { delegationWorkspace } from './delegation-worktree';
 import { active, type StoredSession } from './catalog';
 import type { AgentCheckpoints } from './agent-checkpoints';
 import type { ChildReports } from './child-reports';
@@ -47,7 +48,7 @@ export class WaitResults {
       s.archived ||
       s.kind !== 'chat' ||
       s.taskId ||
-      s.workspace !== parent.workspace ||
+      !delegationWorkspace(parent, s) ||
       s.parentId !== owner
     )
       return;

@@ -214,3 +214,26 @@
 .pa-rail .pa-history .pa-edition .pa-report::before,
 .pa-rail .pa-history .pa-edition .pa-report::after { display:none; }
 .pa-rail .pa-edition .pa-report__action { font-size:13px; font-weight:550; }
+
+/* Give the conversation rail a single toolbar. Full-page navigation stays separate. */
+.pa-rail .pa-matter__meta {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0;
+}
+.pa-rail .pa-matter__meta small { min-width: 0; overflow-wrap: anywhere; }
+.pa-rail[data-compact] {
+  .pa-rail__header { padding-block: 8px; min-height: 48px; gap: 8px; }
+  .pa-rail__header h2 { font-size: 16px; }
+  .pa-rail__body { padding-top: 6px; }
+  .pa-group:first-child > h3 { margin-top: 0; }
+  .pa-search { margin: 0 0 12px; }
+  .pa-matter__open { gap: 8px; padding: 12px 14px; }
+  .pa-matter__meta small { font-size: 12px; }
+  .pa-matter__meta .pa-ho-locate {
+    font-size: 12px; color: var(--pa-accent); background: none;
+    padding: 0; border: 0; gap: 2px;
+  }
+  .pa-rail__links {
+    display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 0; margin-top: 8px; border: 0;
+  }
+  .pa-rail__links button { width: auto; padding: 4px; font-size: 12px; color: var(--pi-secondary); }
+}

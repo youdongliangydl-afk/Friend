@@ -11,6 +11,9 @@
   "type": "module",
   "description": "Friend desktop agent and delegated assistant powered by Pi",
   "main": "dist-pi/main.cjs",
+  "bin": {
+    "friend": "scripts/friend.mjs"
+  },
   "scripts": {
     "build": "node scripts/pi-build.mjs",
     "check": "tsc --noEmit",

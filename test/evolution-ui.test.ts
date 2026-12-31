@@ -156,8 +156,11 @@ test('one-off follow-up approval travels only as a fresh owner / plan / token tu
       assert.equal(followupAction('self',{...plan,status},op),undefined);
   const draw=(p:PersonalContinuityView)=>render(createElement(PersonalFollowups,
     {ownerId:'self',plans:[p],selected:p.id,show:forbidden,submit:forbidden}));
-  assert.match(draw(plan),/城市书展.*最晚执行.*按门票去重.*上周.csv.*本周.csv.*不改原件，不外发.*授权跟进一次/);
-  assert.doesNotMatch(draw({...plan,status:'scheduled'}),/授权跟进一次|only-owner/);
+  assert.match(draw(plan),/城市书展.*核对一次.*截止.*按门票去重.*基准 上周.csv.*本期 本周.csv.*授权时读取基准.*只读所列文件.*不外发.*执行前可撤销.*查看一次授权详情/);
+  assert.doesNotMatch(draw(plan),/data-operation="confirm"|授权跟进一次|only-owner/);
+  const scheduled=draw({...plan,status:'scheduled'});
+  assert.match(scheduled,/已安排.*data-operation="revoke".*撤销跟进/);
+  assert.doesNotMatch(scheduled,/授权跟进一次|only-owner/);
   const changed=draw({...plan,status:'completed',comparisons:[
     {label:'馆内',path:'a',status:'incomparable',detail:'截止时间不同',delta:979},
     {label:'馆外',path:'b',status:'new',detail:'首次统计'},

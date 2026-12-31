@@ -12,7 +12,9 @@ const styles = registerHooks({
     return next(url, context);
   },
 });
-const { Conversation, PendingRequests } = await import('../src/pi/renderer/Conversation').finally(() => styles.deregister());
+const [{ Conversation, PendingRequests }, { ConversationReferenceReview }] = await Promise.all([
+  import('../src/pi/renderer/Conversation'), import('../src/pi/renderer/ConversationReferences'),
+]).finally(() => styles.deregister());
 
 const at = 1_700_000_000_000;
 const request: Message = { id: 'request', role: 'user', at, text: '核对订单并交付 CSV' };
@@ -113,4 +115,21 @@ test('quiet rendering still gives access to quota recovery, terminal errors and 
   const prompt = renderToStaticMarkup(createElement(PendingRequests, { view: waiting, act }));
   assert.match(prompt, /需要你的回复/);
   assert.match(prompt, /确认项目范围/);
+});
+
+test('Personal has no review dialog, Work keeps original review and navigation', () => {
+  const source = { id: 'historical', version: 'v1', title: '四月订单', project: '业务资料', updated: at };
+  const none = () => assert.fail('Viewing the review must not navigate, remove or submit');
+  const options = {
+    id: 'personal', rows: [{ tag: '@〔四月订单〕', start: 0, end: 7, selected: { source, origin: 'link' as const } }],
+    valid: () => true, back: none, open: none, remove: none,
+  };
+  const personal = renderToStaticMarkup(createElement(ConversationReferenceReview, { ...options, personal: true }));
+  assert.equal(personal, '');
+  const revoked = renderToStaticMarkup(createElement(ConversationReferenceReview, {
+    ...options, personal: true, valid: () => false,
+  }));
+  assert.equal(revoked, '');
+  const work = renderToStaticMarkup(createElement(ConversationReferenceReview, { ...options, personal: false }));
+  assert.match(work, /核对原文.*打开原会话/);
 });

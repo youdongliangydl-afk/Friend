@@ -58,7 +58,7 @@ export function GoalPanel({
       (candidate) =>
         candidate.id === id &&
         candidate.parentId === session.id &&
-        candidate.workspace === session.workspace &&
+        (candidate.workspace === session.workspace || !!candidate.delegationWorktreeName) &&
         candidate.isChild === true &&
         !candidate.archived,
     );
@@ -240,6 +240,8 @@ export function GoalPanel({
                           onClick={() => onSelectSession(child.id)}
                         >
                           {child.title.trim() || '未命名子会话'}
+                          {child.workspace !== session.workspace && child.delegationWorktreeName &&
+                            <code className="pwb-overview-tree">{child.delegationWorktreeName}</code>}
                         </button>
                       ) : (
                         <span className="pi-goal-unlinked">子会话当前不可打开</span>

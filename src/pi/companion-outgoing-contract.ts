@@ -16,11 +16,34 @@ export function outgoingEmail(raw: unknown): string | undefined {
   return raw.slice(0, at + 1) + raw.slice(at + 1).toLowerCase();
 }
 
+/** Only an explicitly granted sent mailbox may be used for a receipt check.
+ * Unknown local aliases remain manual, even when the account can send. */
+export function outgoingSentScope(scope?: string): boolean {
+  const [, ...folders] = (scope ?? '').split('/').map(part => part.trim());
+  if (folders.length !== 1 && !(folders.length === 2 && /^\[(?:Gmail|Google Mail)\]$/iu.test(folders[0]))) return false;
+  return /^(?:Sent(?: Mail| Messages| Items)?|已发送(?:邮件)?|已傳送(?:郵件)?|寄件備份|已寄出)$/iu.test(folders.at(-1) ?? '');
+}
+
 export type CompanionOutgoingKind = 'mail' | 'lark';
 
 export type CompanionOutgoingDraft =
   | { kind: 'mail'; to: string; subject: string; body: string; from?: string }
   | { kind: 'lark'; to: string; body: string };
+
+/** Host only. Neither the evidence nor a destination is accepted from a command. */
+export interface OutgoingInquiry {
+  at: number;
+  revision: string;
+  expires: number;
+  canAsk: boolean;
+  target?: { kind: CompanionOutgoingKind; to: string; binding: string; revision: number; direct?: true };
+  subject?: string;
+  addressee?: string;
+  privateTerms: readonly string[];
+  privateQuotes: readonly string[];
+}
+
+export const inquiryAnchor = (anchor: string) => anchor.startsWith('meeting:');
 
 export interface SavedOutgoingDraft {
   anchor: string;
@@ -28,11 +51,15 @@ export interface SavedOutgoingDraft {
   updated: number;
   draft: CompanionOutgoingDraft;
   receipt?: string;
+  submittedBy?: { sender: string; label: string };
+  needsUpdate?: true;
+  inquiryRevision?: string;
 }
 
 export type DraftLocation = { anchor: string; version: number };
 
 export type CompanionOutgoingCommand =
+  | { op: 'outgoingInquiry'; location: DraftLocation; revision: string; body: string; review: boolean }
   | { op: 'outgoingSave'; location: DraftLocation; draft: CompanionOutgoingDraft }
   | { op: 'outgoingRevise'; location: DraftLocation; body: string; instruction: string }
   | { op: 'outgoingPreview'; location?: DraftLocation; draft: CompanionOutgoingDraft }
@@ -42,6 +69,7 @@ export interface CompanionOutgoingPreview {
   /** Opened by a local command, not by the editor. Local edits must take precedence. */
   fromDialogue?: true;
   anchor?: string;
+  addressee?: string;
   id: string;
   draft: CompanionOutgoingDraft;
   sender: string;
@@ -56,6 +84,7 @@ export interface CompanionOutgoingReceipt {
   at: number;
   providerId?: string;
   stopped?: boolean;
+  verificationBlocked?: true;
   checkedAt?: number;
   verification?: 'matching' | 'missing' | 'unavailable';
 }

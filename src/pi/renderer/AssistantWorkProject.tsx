@@ -1,8 +1,8 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Icon } from '../../renderer/Icons';
 import { PdfSpread, turnPdf } from './PdfReader';
 import { ResultsTable } from './ResultsTable';
-import type { AssistantWorkExecution, AssistantWorkItem, AssistantWorkPreview } from '../assistant-work-access';
+import type { AssistantWorkCommand, AssistantWorkExecution, AssistantWorkItem, AssistantWorkParticipation, AssistantWorkPreview } from '../assistant-work-access';
 import {
   executionLocation, fileName, readWorkDetail, readWorkFile, readWorkThread, resolveWorkLocation, sameFile, type WorkDestination, type WorkFile, type WorkIndex,
 } from './assistant-work-model';
@@ -11,6 +11,15 @@ import { useWorkRead, type AssistantWorkController } from './use-assistant-work'
 export { useAssistantWork, type AssistantWorkController } from './use-assistant-work';
 
 type ControllerProps = { controller: AssistantWorkController };
+type TakeoverHandler = (sessionId: string) => void | Promise<void>;
+type ParticipationDraft = {
+  text: string; requestId?: string; version?: string;
+  answer?: { questionId: string; text: string; version: string };
+  pending?: AssistantWorkCommand['action']; error?: string;
+  confirm?: { action: 'end' | 'takeover'; version: string };
+};
+const draftKey = (item: AssistantWorkItem, execution: AssistantWorkExecution) =>
+  JSON.stringify([item.id, execution.taskId, execution.sessionId]);
 const shortDate = new Intl.DateTimeFormat('zh-CN', {
   month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
 });
@@ -19,15 +28,15 @@ const titleOf = (item: AssistantWorkItem, task: AssistantWorkExecution) =>
   item.title === task.title ? item.title : item.title + ' · ' + task.title;
 
 // Kept only for this mounted destination. Never cache messages, file bytes,
-// access tokens, or an answer from a previous authorization check.
+// access tokens, or permission to submit a draft across an authorization change.
 type ScrollPoint = { top?: number; left?: number };
 type PreviewPlace = { file: WorkFile; page?: number; zoom?: string; raw?: boolean; limit: number; table: ScrollPoint; dialog: ScrollPoint };
 type ReadingPlace = {
   list: ScrollPoint; picker: ScrollPoint; thread: ScrollPoint; files: ScrollPoint;
-  expanded: boolean; preview?: PreviewPlace;
+  expanded: boolean; preview?: PreviewPlace; drafts: Map<string, ParticipationDraft>;
 };
-const newPlace = (): ReadingPlace => ({
-  list: {}, picker: {}, thread: {}, files: {}, expanded: false, preview: undefined,
+const newPlace = (drafts = new Map<string, ParticipationDraft>()): ReadingPlace => ({
+  list: {}, picker: {}, thread: {}, files: {}, expanded: false, preview: undefined, drafts,
 });
 
 function useReadingPosition<T extends HTMLElement>(point: ScrollPoint, ready = true) {
@@ -55,7 +64,7 @@ function useReadingPosition<T extends HTMLElement>(point: ScrollPoint, ready = t
 // bookmark too, even if the same IDs later become accessible again.
 function useClearOnDenial(place: ReadingPlace, denied: boolean) {
   useLayoutEffect(() => {
-    if (denied) Object.assign(place, newPlace());
+    if (denied) Object.assign(place, newPlace(place.drafts));
   }, [place, denied]);
 }
 
@@ -315,7 +324,154 @@ const statusNames = new Map([
   ['paused', '已暂停'], ['scheduled', '已安排'],
 ]);
 
-function Thread({ controller, index, item, execution, place }: FileProps & ControllerProps & { place: ReadingPlace }) {
+function accessLabel(execution: AssistantWorkExecution) {
+  return execution.access === 'answer' ? '等你答复' : execution.access === 'participate' ? '可参与' :
+    execution.access === 'control' ? '可管理' : '仅查看';
+}
+
+type ParticipationProps = FileProps & ControllerProps & {
+  place: ReadingPlace; onTakeover?: TakeoverHandler;
+};
+
+const holdLabels = {
+  pausing: '正在暂停', paused: '已暂停', ending: '正在结束', ended: '已结束',
+  verify: '结果待核对，请查看原回执。',
+};
+
+function WorkParticipation({ controller, index, item, execution, live, place, onTakeover, inline }:
+  ParticipationProps & { live: AssistantWorkParticipation; inline?: boolean }) {
+  const [, redraw] = useState(0);
+  const key = draftKey(item, execution);
+  const draft: ParticipationDraft = place.drafts.get(key) ?? { text: '' };
+  const update = () => {
+    place.drafts.set(key, draft);
+    redraw(revision => revision + 1);
+  };
+  const question = live.question;
+  const previous = draft.answer?.questionId !== question?.id && draft.answer?.text;
+  const value = question ? (previous ? '' : draft.answer?.text ?? '') : draft.text;
+  const available = !!question || (!inline && live.send);
+  const version = question ? draft.answer?.version : draft.version;
+  const stale = !!value && !!version && version !== live.version;
+  const confirm = draft.confirm?.version === live.version ? draft.confirm.action : undefined;
+  const confirmation = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (confirm) confirmation.current?.scrollIntoView({block:'nearest'});
+  }, [confirm]);
+  const change = (text: string) => {
+    if (question) draft.answer = { questionId: question.id, text, version: live.version };
+    else {
+      draft.text = text;
+      draft.version = live.version;
+      draft.requestId = undefined;
+    }
+    draft.error = undefined;
+    update();
+  };
+  const perform = async (command: AssistantWorkCommand) => {
+    if (draft.pending) return;
+    draft.pending = command.action;
+    draft.error = undefined;
+    draft.confirm = undefined;
+    update();
+    try {
+      const result = await window.friendPi.assistantWork({
+        op: 'participate', ownerId: index.ownerId, itemId: item.id, taskId: execution.taskId,
+        sessionId: execution.sessionId, version: live.version, ...command,
+      });
+      if (result.sessionId !== execution.sessionId) throw Error('会话已变化，请刷新后重试。');
+      if (command.action === 'send') {
+        draft.text = '';
+        draft.requestId = draft.version = undefined;
+      }
+      if (command.action === 'answer') draft.answer = undefined;
+      if (command.action === 'takeover') await onTakeover?.(result.sessionId);
+    } catch (error) {
+      draft.error = error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': Error: /, '') : '操作未完成，请重试。';
+    } finally {
+      draft.pending = undefined;
+      controller.refresh();
+      update();
+    }
+  };
+  const hasOthers = item.executions.some(e => e.sessionId !== execution.sessionId);
+  const state = !inline && live.state && holdLabels[live.state];
+  const showState = state && state !== execution.statusLabel;
+  const controls = !inline && (live.pause || live.continue || live.end || (live.takeover && !!onTakeover));
+  if (!(available || draft.error || previous || showState || controls)) return null;
+  return (
+    <section className="pi-assistant-work-participation" aria-label={'参与会话 · ' + execution.title}>
+      {showState && <strong role="status">{state}</strong>}
+      {previous && <div role="status">
+        <p>问题已更新，原答复未再次提交。</p>
+        <textarea readOnly aria-label="原答复草稿" rows={2} value={previous} />
+      </div>}
+      {question && <div className="pi-assistant-work-question">
+        <p><strong>{question.title}</strong>
+          {question.detail && question.detail !== question.title && <span>{question.detail}</span>}
+        </p>
+        {!!question.options?.length && <div className="pi-assistant-work-controls">
+          {question.options.map((option, i) => <button type="button" className="pi-button"
+            key={i} disabled={!!draft.pending} aria-pressed={value === option}
+            onClick={() => change(option)}>{option}</button>)}
+        </div>}
+      </div>}
+      {live.waitingApproval && <small>操作待确认，当前步骤结束后答复。</small>}
+      {stale && <div role="alert" className="pi-assistant-work-controls">
+        <p>会话已更新，请核对草稿。</p>
+        <button type="button" className="pi-button" onClick={() => change(value)}>已核对草稿</button>
+      </div>}
+      {available && <form onSubmit={event => {
+        event.preventDefault();
+        if (!value.trim() || stale) return;
+        if (question) void perform({ action: 'answer', requestId: question.id, text: value });
+        else void perform({ action: 'send', requestId: draft.requestId ??= crypto.randomUUID(), text: value });
+      }}>
+        <textarea aria-label={question ? '答复' : '补充要求或提问'} placeholder={question ? '填写答复' : '补充要求或提问'}
+          rows={2} maxLength={question ? 4000 : 16000} value={value} disabled={!!draft.pending}
+          onChange={event => change(event.target.value)} />
+        <button type="submit" className="pi-button pi-primary" disabled={!!draft.pending || !value.trim() || stale}>
+          {question ? '提交答复' : '发送'}
+        </button>
+      </form>}
+      {controls && !confirm && <div className="pi-assistant-work-controls">
+        {live.pause && <button type="button" className="pi-button" disabled={!!draft.pending}
+          onClick={() => void perform({ action: 'pause' })}>暂停这项</button>}
+        {live.continue && <button type="button" className="pi-button" disabled={!!draft.pending}
+          onClick={() => void perform({ action: 'continue' })}>继续这项</button>}
+        {live.end && <button type="button" className="pi-button" disabled={!!draft.pending}
+          onClick={() => { draft.confirm = {action: 'end', version: live.version}; update(); }}>结束这项</button>}
+        {live.takeover && onTakeover && <button type="button" className="pi-button" disabled={!!draft.pending}
+          onClick={() => { draft.confirm = {action: 'takeover', version: live.version}; update(); }}>我来接管</button>}
+      </div>}
+      {!inline && confirm && live[confirm] && <div ref={confirmation} className="pi-assistant-work-confirm">
+        <strong>{confirm === 'end' ? '结束' : '由你接管'}「{execution.title}」？</strong>
+        {live.goal && live.goal !== execution.title && <p>{live.goal}</p>}
+        <p>助理停止跟进此项{hasOthers && '，其他分工不变'}。会话、文件和草稿保留。</p>
+        <p>已提交的操作不会撤回{confirm === 'takeover' && '，未提交的需重新确认'}。</p>
+        <div className="pi-assistant-work-controls">
+          <button type="button" className="pi-button" onClick={() => { draft.confirm = undefined; update(); }}>取消</button>
+          <button type="button" className="pi-button pi-primary" disabled={!!draft.pending}
+            onClick={() => void perform({ action: confirm })}>{confirm === 'end' ? '确认结束这项' : '只接管这一项'}</button>
+        </div>
+      </div>}
+      {draft.error && <p role="alert">{draft.error}</p>}
+    </section>
+  );
+}
+
+function InlineQuestion(props: ParticipationProps) {
+  const { index, item, execution } = props;
+  const read = useMemo(() => () => readWorkThread(window.friendPi, index, item, execution), [index, item, execution]);
+  const result = useWorkRead(read);
+  if (result?.error) return <Message retry={props.controller.refresh}>问题已变化，请刷新。</Message>;
+  const live = result?.value?.participation;
+  return live ? <WorkParticipation {...props} live={live} inline /> : null;
+}
+
+function Thread({ controller, index, item, execution, place, onTakeover }: FileProps & ControllerProps & {
+  place: ReadingPlace; onTakeover?: TakeoverHandler;
+}) {
   const { visited, refresh } = controller;
   const read = useMemo(() => () => readWorkThread(window.friendPi, index, item, execution),
     [index, item, execution]);
@@ -327,19 +483,19 @@ function Thread({ controller, index, item, execution, place }: FileProps & Contr
   }, [result, visited, item, execution]);
   if (!result?.value) return result?.error
     ? <Message retry={refresh}>暂时无法查看这件事</Message> : <Message>读取执行会话…</Message>;
-  const { messages, truncated } = result.value;
+  const { messages, truncated, participation } = result.value;
   return (
     <div className="pi-assistant-work-body">
       <section ref={thread} className="pi-assistant-work-thread" aria-label="执行会话" tabIndex={0}>
         <h1>{execution.title}</h1>
         <div className="pi-assistant-work-line">
-          <Status label={execution.statusLabel} /><time>{dateOf(execution.updated)}</time>
+          <Status label={execution.statusLabel} /><small>{accessLabel(execution)}</small><time>{dateOf(execution.updated)}</time>
         </div>
         {truncated && <p className="pi-assistant-work-note">仅显示最近记录</p>}
         {messages.map((message) => (
           <article key={message.id}>
             <Icon name={message.role === 'user' ? 'smart' : 'workbench'} />
-            <div><b>{message.role === 'user' ? '任务要求' : '执行记录'}</b>
+            <div><b>{message.role === 'user' ? '会话输入' : '执行记录'}</b>
               <time>{dateOf(message.at)}</time>
               <p>{message.text}</p>
             </div>
@@ -357,14 +513,16 @@ function Thread({ controller, index, item, execution, place }: FileProps & Contr
               </div>
             ))}
           </details>}
+        {participation && <WorkParticipation controller={controller} index={index} item={item}
+          execution={execution} live={participation} place={place} onTakeover={onTakeover} />}
       </section>
       <TaskFiles index={index} item={item} execution={execution} place={place} />
     </div>
   );
 }
 
-function ItemDetail({ controller: c, index, target, place }: ControllerProps & {
-  index: WorkIndex; target: WorkDestination; place: ReadingPlace;
+function ItemDetail({ controller: c, index, target, place, onTakeover }: ControllerProps & {
+  index: WorkIndex; target: WorkDestination; place: ReadingPlace; onTakeover?: TakeoverHandler;
 }) {
   const read = useMemo(() => () => readWorkDetail(window.friendPi, index, target),
     [index, target]);
@@ -376,7 +534,7 @@ function ItemDetail({ controller: c, index, target, place }: ControllerProps & {
   const { item, executions, current } = data.value;
   if (!current) return (
     <nav className="pi-assistant-work-index pi-ho-review" ref={picker} aria-label="执行会话列表">
-      <h1>{item.title}</h1>
+      <h1>{item.title} <small>{executions.length} 个会话</small></h1>
       {item.report && <>
         <div className="pi-ho-verdict">
           {item.report.decision && <><b><Icon name="check" size={17}/>你的决定</b>
@@ -384,12 +542,11 @@ function ItemDetail({ controller: c, index, target, place }: ControllerProps & {
           <details><summary>查看原汇报</summary><p>{item.report.text}</p></details>
         </div>
       </>}
-      <h2>核对历史 <small>{executions.length} 个执行会话</small></h2>
       {executions.map(execution => {
         const review = execution.review;
         const sources = review?.sources.length ? review.sources :
           execution.files.filter(f => f.role === 'source').map(f => fileName(f.path));
-        return <button type="button" key={execution.sessionId} data-work-execution={execution.sessionId}
+        return <Fragment key={execution.sessionId}><button type="button" data-work-execution={execution.sessionId}
           onClick={() => c.open(executionLocation(item, execution))}>
           <Icon name="chat" size={18}/>
           <span>
@@ -398,11 +555,17 @@ function ItemDetail({ controller: c, index, target, place }: ControllerProps & {
               {review.disposition === 'adopted' ? '本次采纳' : '原草案 · 未采用'}
             </b>}
             {review?.summary && <span className="pi-ho-summary">{review.summary}</span>}
-            <small>{sources.length > 0 && <><Icon name="file" size={14}/>{sources.join('、')} · </>}
-              {dateOf(execution.updated)} {execution.statusLabel}</small>
+            <small>
+              <span data-access={execution.access}>{execution.access !== 'answer' && execution.statusLabel + ' · '}{accessLabel(execution)}</span>
+              <time>{dateOf(execution.updated)}</time>
+              {sources.length > 0 && <><Icon name="file" size={14}/>{sources.join('、')}</>}
+            </small>
           </span>
-          <span className="pi-ho-thread">查看会话<Icon name="forward" size={15}/></span>
-        </button>;
+          <span className="pi-ho-thread"><Icon name="forward" size={15}/></span>
+        </button>
+        {(execution.access === 'answer' || place.drafts.get(draftKey(item, execution))?.answer) &&
+          <InlineQuestion index={index} item={item} execution={execution} controller={c} place={place} />}
+        </Fragment>;
       })}
     </nav>
   );
@@ -414,39 +577,41 @@ function ItemDetail({ controller: c, index, target, place }: ControllerProps & {
             aria-current={current?.sessionId === execution.sessionId}
             onClick={() => c.open(executionLocation(item, execution))}>
             <Icon name="chat" size={15} /><span>{execution.title}</span>
+            {current.sessionId !== execution.sessionId && <small>{accessLabel(execution)}</small>}
           </button>
         ))}
       </nav>
-      {current && <Thread key={current.sessionId} index={index} item={item} execution={current} controller={c} place={place} />}
+      {current && <Thread key={current.sessionId} index={index} item={item} execution={current} controller={c} place={place} onTakeover={onTakeover} />}
     </>
   );
 }
 
-type ProjectProps = ControllerProps & { modeSwitch?: ReactNode; onExpand?: () => void; onSearch: () => void };
-export function AssistantWorkProject({ controller: c, modeSwitch, onExpand, onSearch }: ProjectProps) {
+type ProjectProps = ControllerProps & { modeSwitch?: ReactNode; onExpand?: () => void; onSearch: () => void; onTakeover?: TakeoverHandler };
+export function AssistantWorkProject({ controller: c, modeSwitch, onExpand, onSearch, onTakeover }: ProjectProps) {
   const { target, index } = c;
   // The controller preserves this exact owner/project/item/task/session target
   // across revalidation, replacing it for every explicit navigation.
-  const place = useMemo(newPlace, [target]);
+  const drafts = useMemo(() => new Map<string, ParticipationDraft>(), [target?.ownerId, target?.projectId]);
+  const place = useMemo(() => newPlace(drafts), [target, drafts]);
   const selected = index && target && resolveWorkLocation(index, target);
   useClearOnDenial(place, !!c.failed || !!(index && target?.location && !selected));
   if (!target) return null;
   return (
-    <main className="pi-content pi-assistant-work" aria-label="个人助理 · 仅查看">
+    <main className="pi-content pi-assistant-work" aria-label="个人助理项目">
       <header className="pi-titlebar">
         {modeSwitch}
         {onExpand && <button type="button" className="pi-icon-button" aria-label="展开侧栏"
           onClick={onExpand}><Icon name="sidebar" size={17} /></button>}
         <button type="button" className="pi-assistant-work-crumb"
-          aria-label={selected?.execution && selected.item.executions.length > 1 ? '返回核对历史' :
+          aria-label={selected?.execution && selected.item.executions.length > 1 ? '返回执行会话列表' :
             target.location ? '返回个人助理项目' : '返回工作区'}
           onClick={() => selected?.execution && selected.item.executions.length > 1 ?
             c.open(executionLocation(selected.item)) : target.location ? c.open() : c.close()}>
           <Icon name="back" size={16} /><span>个人助理</span>
         </button>
-        {selected && <span className="pi-title">{selected.item.title}</span>}
+        {selected?.execution && <span className="pi-title">{selected.item.title}</span>}
         <span className="pi-spacer" />
-        <span className="pi-assistant-work-read"><Icon name="eye" size={15} />仅查看</span>
+        {!target.location && <span className="pi-assistant-work-read"><Icon name="eye" size={15} />列表仅查看</span>}
         <button className="pi-icon-button" type="button" aria-label="搜索工作区" title="搜索工作区"
           onClick={onSearch}><Icon name="search" size={17} /></button>
         <button className="pi-icon-button" type="button" aria-label="关闭个人助理项目" title="返回工作区"
@@ -455,7 +620,7 @@ export function AssistantWorkProject({ controller: c, modeSwitch, onExpand, onSe
       {!c.ownerId ? <Message>暂时没有可查看的任务</Message> : c.failed
         ? <Message retry={c.refresh}>暂时无法查看这个项目</Message> : !index
         ? <Message>读取个人助理项目…</Message> : target.location
-        ? <ItemDetail controller={c} index={index} target={target} place={place} />
+        ? <ItemDetail controller={c} index={index} target={target} place={place} onTakeover={onTakeover} />
         : <ItemList controller={c} index={index} place={place} />}
     </main>
   );

@@ -1,0 +1,32 @@
+.pi-pending-card[data-work-approval] {
+  background: var(--work-panel, var(--pi-paper));
+  border-color: var(--pi-line);
+  border-radius: 14px;
+}
+.pi-pending-card[data-work-approval] .pi-pending-body { padding: 14px; }
+.work-approval-impact {
+  display: grid;
+  gap: 8px;
+  line-height: 1.6;
+  color: var(--pi-ink);
+  font-size: 13px;
+  user-select: text;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.work-approval-impact strong { font-size: 14px; }
+.work-approval-field {
+  display: flex;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--work-tint, var(--pi-fill));
+}
+.work-approval-field > span {
+  flex: none;
+  max-width: 40%;
+  color: var(--pi-secondary);
+}
+.work-approval-field bdi { min-width: 0; }
+
+.pi-pending-card[data-work-approval] .pi-pending-actions { position: static; }

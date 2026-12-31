@@ -115,7 +115,7 @@ try{
   await clear();
   await page.getByRole('tab',{name:'助理工作台',exact:true}).click();
   await open(title);
-  await button('收起助理工作台').click();
+  await button('收起事项侧栏').click();
   await clear();
   assert.equal(await editor().inputValue(),draft);
   await button('显示我的事项').click();

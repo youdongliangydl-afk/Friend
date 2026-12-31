@@ -1,7 +1,11 @@
 import { desktopPolicyChange, desktopModelChange } from './desktop-grant-change';
+import { worktreeProjects } from './worktree-project';
+import { desktopWorkGit } from './desktop-work-git';
+import { runWorkGit } from './work-git';
 import { TerminalTransition } from './terminal-transition';
 import { CompanionService } from './companion-service';
-import { outgoingReviewIntent } from './companion-outgoing-dialogue';
+import { outgoingReviewIntent, outgoingStatusIntent } from './companion-outgoing-dialogue';
+import { dialogueDrafts } from './companion-outgoing-cards';
 import { appearanceValues, desktopPrefs } from './preferences';
 import { CompanionWindow, type CompanionWindowItem } from './companion-window';
 import { closeDecision, currentNotice, urgentNotice } from './desktop-notices';
@@ -29,6 +33,7 @@ import {
   BrowserWindow,
   Notification,
   powerMonitor,
+  net,
   dialog,
   ipcMain,
   nativeImage,
@@ -328,7 +333,7 @@ function attachCompanion() {
       captures.forget(owner);draftAttachments.forget(owner);suggestions.clear(owner);host.curation?.forget(owner);
       overlay.clearDrafts();changed(owner);
     },
-    owner:liveOwner,available,locked:()=>screenLocked,changed:companionChanged,
+    owner:liveOwner,available,locked:()=>screenLocked,online:()=>!suspended&&net.isOnline(),changed:companionChanged,
     privateDesktop: privateOperation,
     saveSense:async extension=>{
       if(!win?.isFocused()||screenLocked||!available())return;
@@ -408,7 +413,7 @@ function attachCompanion() {
       },{chip:turn.context,allowPreference:!turn.voice&&!attachments?.length&&!reference.matterId});
       // Sending is confirmed only in the owner's main conversation.
       if (!turn.voice && !turn.context && !attachments?.length && !reference.matterId &&
-          outgoingReviewIntent(text) === 'review' && !privateOperation() && !screenLocked && ownerId === liveOwner())
+          (outgoingReviewIntent(text) === 'review' || outgoingStatusIntent(text)) && !privateOperation() && !screenLocked && ownerId === liveOwner())
         openFromMenu('assistant');
     },
     capture:opts=>{
@@ -954,9 +959,9 @@ async function act(
     }
     case 'send': {
       const owner = a.id;
-      if (a.attachmentProject !== undefined && a.attachments?.some(p => !isAbsolute(p))) {
+      if (a.attachmentProject !== undefined) {
         const s = host.catalog.get(owner);
-        if (a.attachmentProject !== ((s.kind === 'assistant' && s.delegationRoot) || s.workspace))
+        if (switching.has(owner) || a.attachmentProject !== ((s.kind === 'assistant' && s.delegationRoot) || s.workspace))
           throw Error('项目已切换，请重新选择引用的文件。');
       }
       if (a.attachments?.some((p) => isAbsolute(p) && !host.selectionCurrent?.(owner,p)))
@@ -1157,6 +1162,11 @@ async function act(
     case 'promoteSide':
       host.promoteSide(a.id, a.parentId);
       return { id: a.id };
+    case 'savePersonalCopy':
+      if (a.id !== liveOwner() || closing || quitWait || suspended || screenLocked ||
+          typeof a.requestId !== 'string' || !a.requestId || Object.keys(a).length !== 3)
+        throw Error('请在个人助理主对话中重新核对。');
+      return host.savePersonalCopy(a.id,a.requestId);
     case 'answer':
       coordinator.manager.answer(a);
       return {};
@@ -1192,10 +1202,13 @@ async function act(
       if (a.chatOnce !== undefined && (a.id !== liveOwner() || !a.patch.profileId || closing || suspended || screenLocked))
         throw Error('请回到当前主对话核对模型选择。');
       const { id, patch, chatOnce } = a;
+      const changedRecipient = id === coordinator.manager.id && patch.profileId !== undefined &&
+        patch.profileId !== host.catalog.get(id).profileId;
       const update = async () => host.update(id, patch, chatOnce === undefined
         ? undefined : companion.selectChatOnce(id, patch.profileId!, chatOnce));
       if (a.patch.archived) await terminalTransition.run(a.id, update);
       else await update();
+      if (changedRecipient) companion.invalidateMaterials();
       // Personal keeps the current model and its data grants in a separate, subscribed view.
       if (a.id === coordinator.manager.id && a.patch.profileId !== undefined) companionChanged();
       if (a.patch.archived || 'permission' in a.patch || 'workMode' in a.patch) invalidateProjectFollowup();
@@ -1212,7 +1225,7 @@ async function act(
       // Generic resume submits a new instruction. It must not supersede a
       // persisted decision or a panel submission awaiting acknowledgement.
       if (coordinator.manager.hasPanelContinuation(s))
-        throw Error('请先在任务面板答复原问题或核对续接记录。');
+        throw Error('请先在原消息答复问题或核对结果。');
       if (s.kind === 'assistant' && (s.status !== 'interrupted' || s.quota))
         throw Error('会话状态已变化，请刷新后再试。');
       if (s.kind === 'chat' && (s.status !== 'interrupted' || s.archived || s.quota ||
@@ -1530,6 +1543,7 @@ function register() {
     );
     return owners.length === 1 && owners[0].id === ownerId;
   }, () => changed());
+  if (process.platform === 'darwin') coordinator.manager.setPersonalTrash(homedir(), path => shell.trashItem(path));
   coordinator.manager.setDecisionService(personalDecisions, (ownerId, sessionId) =>
     reviewStore.scope(ownerId).excluded.includes(sessionId),
     (path) => shell.showItemInFolder(path),
@@ -1735,6 +1749,14 @@ function register() {
     return coordinator.manager.reworkDelivery(request);
   });
   const profileDirectoryIdentity = statSync(root, { bigint: true });
+  coordinator.manager.setWorkDraftInvalidator((owner, anchors, messages) => {
+    const { cards } = dialogueDrafts(messages, companion.outgoing.view(owner));
+    for (const anchor of anchors) {
+      const card = cards.get(anchor);
+      if (card) companion.outgoing.invalidateDraft(owner, anchor, card.draft);
+    }
+    companionChanged();
+  });
   const assistantWork = new AssistantWorkAccess({
     catalogScope: profileDirectoryIdentity.dev + ':' + profileDirectoryIdentity.ino,
     snapshot: () => {
@@ -1743,6 +1765,30 @@ function register() {
       return { ...state, workExecutions: personalBoard.workExecutions(state) };
     },
     readable: taskId => coordinator.manager.workProjectReadable(taskId),
+    participation: link => !suspended && !screenLocked ? coordinator.manager.workParticipation(link) : undefined,
+    participate: (link, version, command) => {
+      const check = () => {
+        assertCurrentDesk();
+        if (suspended || screenLocked) throw Error('请先返回已解锁的 Friend 窗口。');
+        personalBoard.assertWorkExecution(link.sessionId, link);
+        coordinator.manager.assertWorkParticipation(link, version, command);
+      };
+      check();
+      if (command.action === 'takeover')
+        return coordinator.control({ type: 'task', op: 'takeover', taskId: link.taskId, workExecution: link }, check);
+      return coordinator.manager.participateInWork(link, version, command);
+    },
+    controlHandoff: request => {
+      const takeover = request.op === 'participate';
+      const check = () => {
+        assertCurrentDesk();
+        if (suspended || screenLocked) throw Error('请先返回已解锁的 Friend 窗口。');
+        coordinator.manager.assertHandoffControl(request, takeover);
+      };
+      check();
+      if (request.op === 'stopHandoff') return coordinator.manager.stopHandoff(request);
+      return coordinator.control({ type: 'task', op: 'takeover', taskId: request.taskId }, check);
+    },
     handoffReadable: (id, session) => coordinator.manager.desktopAssignmentReadable(id, session),
     temporaryMatters: ownerId => new Set(personalBoard.handle({ op: 'list', ownerId }).items
       .filter(item => item.executionCount > 0).map(item => item.id)),
@@ -1779,7 +1825,7 @@ function register() {
   }, id => act({
     type: 'send', id, requestId: randomUUID(),
     text: '确认将刚才重复的工作流程整理为技能。只保留通用规则，用合成样例，在原对话中给我预览草稿。',
-  }));
+  }), id => repositorySession(id));
   on('workSkill', async (arg: import('./work-skill').WorkSkillRequest) => {
     if (closing || quitWait || screenLocked) throw Error('请先返回已解锁的 Friend 窗口。');
     const result = await workSkills.handle(arg);
@@ -1797,7 +1843,10 @@ function register() {
   on('textMemory', (action: import('./text-memory-types').NoteAction) => {
     if (closing) throw Error('应用正在退出');
     if (!host.curation) throw Error('本地记忆暂不可用');
-    return host.curation.act(action).then(result=>{
+    return host.curation.act(action, sid => {
+      const owner = liveOwner();
+      return !!owner && (sid === owner || references.list(owner, new Set([sid])).some(source => source.id === sid));
+    }).then(result=>{
       if(action.op!=='list'&&action.op!=='sources'&&action.op!=='previewForbid') {
         const owner=liveOwner();
         if(owner && ['forbid','forbidNote','allow'].includes(action.op))companion.scrub(owner);
@@ -1877,6 +1926,57 @@ function register() {
     if (switching.has(id)) throw Error('会话正在切换项目，请稍后重试');
     return id;
   };
+  const repositorySession = (id: string) => {
+    if (closing || quitWait || screenLocked || suspended) throw Error('请回到已解锁的 Friend 窗口。');
+    userSession(id, 'search');
+    terminalTransition.assertStable(id);
+    const session = host.catalog.get(id);
+    const path = session.workspace;
+    if (switching.has(id) || session.readFiles || session.personalHome || host.extension.managed?.(session) ||
+      path === '/' || path === root || path.startsWith(root + '/') || projectAllowed(path) !== path ||
+      (workProjects.known(path) && !workProjects.valid(path))) throw Error('请重新打开当前 Work 项目。');
+    return session;
+  };
+  const repository = worktreeProjects({
+    session: repositorySession,
+    choose: async defaultPath => {
+      const parent = win;
+      if (!parent || parent.isDestroyed() || !parent.isFocused()) return;
+      const result = await dialog.showSaveDialog(parent, {
+        defaultPath, title: '选择新工作树目录', buttonLabel: '选择', properties: [],
+      });
+      if (!result.canceled && win === parent && !parent.isDestroyed()) return result.filePath;
+    },
+    register: (path, name) => {
+      workProjects.pick(path);
+      workProjects.create(name, path);
+      changed();
+    },
+    git: desktopWorkGit({
+      session: repositorySession,
+      canChange: workspace => {
+        for (const s of host.catalog.sessions.values()) {
+          if (s.archived || !s.workspace || !(s.workspace === workspace ||
+            s.workspace.startsWith(workspace + '/') || workspace.startsWith(s.workspace + '/'))) continue;
+          if (active(s) || switching.has(s.id) || desktop.busy(s.id) || host.jobs.active(s.id) ||
+            host.catalog.queue(s.id).length || host.catalog.unresolved(s.id).length) return false;
+        }
+        return true;
+      },
+      confirm: async (message, detail) => {
+        const parent = win;
+        if (!parent || parent.isDestroyed() || !parent.isFocused() || !parent.isVisible()) return false;
+        const result = await dialog.showMessageBox(parent, {
+          type: 'question', message, detail, buttons: ['取消', '继续'], defaultId: 0, cancelId: 0,
+        });
+        return result.response === 1 && win === parent && !parent.isDestroyed() && !closing && !screenLocked;
+      },
+      execute: runWorkGit,
+    }),
+  });
+  on('workGit', repository.workGit);
+  on('pickWorktreePath', repository.pickWorktreePath);
+  on('openWorktreeProject', repository.openWorktreeProject);
   on('listJobs', (id: string) => host.jobs.list(jobSession(id)));
   on('readJob', (id: string, jobId: string) => host.jobs.read(jobSession(id), jobId));
   on('stopJob', (id: string, jobId: string) => host.jobs.stop(jobSession(id), jobId));
@@ -2187,10 +2287,22 @@ function register() {
     if (expectedHash && hash !== expectedHash) throw Error('图片已更新，请重新生成预览');
     return 'data:' + rasterMime(path, bytes) + ';base64,' + bytes.toString('base64');
   });
-  on('read', (id: string, path: string) => {
+  function readProjectText(id: string, path: string, workspace?: string) {
     checkFile(path);
-    const { content, hash } = project(id).readText(path);
+    if (workspace !== undefined) {
+      const current = host.catalog.get(userSession(id));
+      if (switching.has(id) || current.kind !== 'chat' || current.archived || current.workspace !== workspace)
+        throw Error('项目已变化，请重新打开文件。');
+    }
+    return project(id).readText(path);
+  }
+  on('read', (id: string, path: string, workspace?: string) => {
+    const { content, hash } = readProjectText(id, path, workspace);
     return { path, text: content, hash };
+  });
+  on('workFileHash', (id: string, path: string, workspace: string) => {
+    if (!workspace) throw Error('请重新打开项目。');
+    return readProjectText(id, path, workspace).hash;
   });
   on('workPdfPage', (id: string, request: import('./shared').WorkPdfRequest) => {
     checkFile(request?.path);

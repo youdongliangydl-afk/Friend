@@ -199,3 +199,14 @@ test('A05 an explicit second page is not a new delivery and keeps the original t
   });
   assert.deepEqual(delegatedReceipts([first, page], 'parent', sessions), delegatedReceipts([first], 'parent', sessions));
 });
+
+test('a child label only appears for a registered worktree different from the visible parent', () => {
+  const parent = session('root');
+  const child = { ...session('isolated',parent.id,'/project-fix'), isChild:true, delegationWorktreeName:'project-fix' };
+  const message = tool('spawn', 'spawn_agent', { id:child.id, status:'running' });
+  const cards = (current: Session) => delegatedReceipts([message],parent.id,[parent,current]);
+  assert.equal(cards(child)[0].worktree, 'project-fix');
+  assert.equal(cards({ ...child, workspace:parent.workspace })[0].worktree, undefined);
+  assert.equal(cards({ ...child, delegationWorktreeName:undefined }).length, 0);
+  assert.equal(cards({ ...child, isChild:false }).length, 0);
+});

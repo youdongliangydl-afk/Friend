@@ -9,6 +9,7 @@ import type { DesktopActions } from './desktop-actions';
 import type { PiHost } from './host';
 import { PiSchedule } from './schedule';
 import type { Action, Session, Snapshot } from './shared';
+import { projectSkillResources } from './project-skills';
 import { AssistantPlugins, resourceSignature, scopedResources } from './plugin-scope';
 import type { PiResources } from './resources';
 
@@ -284,6 +285,7 @@ export class Coordinator {
       s.kind === 'assistant' ? 'assistant' : this.manager.managed(s, true) ? 'managed' : 'ordinary';
     const policy =
       owner && (scope === 'managed' || s.id === owner) ? this.plugins.policy(owner, resources) : undefined;
+    if (scope === 'ordinary') return projectSkillResources(this.host.catalog.db, s, resources);
     return scopedResources(resources, scope, policy);
   }
   private async releasePluginWorkers(ids: string[]) {
@@ -338,11 +340,12 @@ export class Coordinator {
     this.plugins.retain(id);
     return id;
   }
-  async control(action: Extract<Action, { type: 'task' }>) {
+  async control(action: Extract<Action, { type: 'task' }>, assertCurrent?: () => void) {
     this.assertAssistantEnabled();
     if (action.op === 'takeover' && this.manager.list().some(t => t.id === action.taskId && t.handoff)) {
       // Revoke immediately. The handoff worker stays restricted until release
       // and PiHost.open will replace it before allowing an ordinary turn.
+      assertCurrent?.();
       this.manager.control(action);
       this.host.refreshPersonalApprovals();
       return;
@@ -364,6 +367,7 @@ export class Coordinator {
         await this.host.release(task.sessionId);
       }
     }
+    assertCurrent?.();
     this.manager.control(action);
   }
   private freefallActivity(owner:string) {

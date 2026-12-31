@@ -37,18 +37,18 @@ test('a clarification retains only a unique answer ticket and presents draft cho
 });
 
 test('picker-first view keeps a separate original-directory check and the existing uncertainty gate', () => {
-  const item:PersonalDecision = {...choice,kind:'missing',chatReply:'files',paths:['请柬.txt'],
+  const item:PersonalDecision = {...choice,kind:'missing',chatReply:'files',paths:['资料/请柬.txt'],inputProject:'/private/读书会',
     allowReject:true, canRevealProject:true,choices:[{id:'ready',label:'已补齐，继续'}]};
   const draw = (decision:PersonalDecision) => render(h(PersonalDecisionList,{ownerId:'person',
     feed:feed(decision),selectedId:item.id,missing:{matter:'阅览会',pick:fail,close:fail}}));
   const card=draw(item);
-  assert.match(card,/阅览会.*还缺 1 个文件.*停止等待.*请柬.txt.*草稿.*选择文件.*打开文件夹.*已放回项目，重新检查/s);
+  assert.match(card,/阅览会.*还缺 1 个文件.*停止等待.*请柬.txt.*读书会 \/ 资料\/请柬.txt.*草稿.*选择这份文件.*显示文件夹.*已放回，重新检查/s);
   assert.equal((card.match(/>请柬.txt</g) ?? []).length,1);
-  assert.doesNotMatch(card,/已补齐，继续|private-token/);
-  assert.doesNotMatch(draw({...item,canRevealProject:false}),/打开文件夹/);
+  assert.doesNotMatch(card,/已补齐，继续|private-token|private\//);
+  assert.doesNotMatch(draw({...item,canRevealProject:false}),/显示文件夹|打开文件夹/);
   const uncertain=draw({...item,state:'uncertain',canCheck:true});
   assert.match(uncertain,/核对结果/);
-  assert.doesNotMatch(uncertain,/选择文件|重新检查|停止等待/);
+  assert.doesNotMatch(uncertain,/选择这份文件|选择文件|重新检查|停止等待/);
 });
 
 test('a file offer identifies the one matter without including a ticket, private path, or automatic send', () => {
@@ -70,9 +70,10 @@ test('a proposed follow-up only offers dismissal and review. The collapsed recei
   }));
   const preview = draw('proposed');
   assert.match(preview,/仅预览 · 未授权.*私有资料.csv.*暂不授权.*查看一次授权详情/s);
-  assert.doesNotMatch(preview,/data-operation="confirm"|private-token/);
+  assert.match(preview,/来源.*阅览会.*核对一次.*截止.*出席.*合计人数.*私有资料.csv.*只读所列文件.*不外发.*执行前可撤销/s);
+  assert.doesNotMatch(preview,/data-operation="confirm"|private-token|读取基准|本期 |本条消息选择|不改原件/);
   const receipt = draw('dismissed');
-  assert.match(receipt,/参加人数.*未授权，不会执行.*查看范围/);
+  assert.match(receipt,/参加人数.*未授权.*查看范围/);
   assert.doesNotMatch(receipt,/私有资料|合计人数|阅览会|授权跟进一次|data-operation/);
   assert.match(draw('scheduled'),/撤销跟进/);
 });

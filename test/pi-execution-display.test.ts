@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Message, View } from '../src/pi/shared';
 import { executionEvents, executionProgress, executionScope, executionTurns, filterEvents } from '../src/pi/renderer/execution-model';
-import { verificationAnchor, verificationToolAllowed } from '../src/pi/work-resume';
+import { interruptedTurnStart, verificationAnchor, verificationToolAllowed } from '../src/pi/work-resume';
 import { checkEvidence, measuredRepair, repairAdvice } from '../src/pi/renderer/work-issue-model';
 
 const prompt: Message = { role: 'user', at: 1000, id: 'ask', text: '调整底部留白' };
@@ -81,4 +81,17 @@ test('resume checks only the correct interrupted write and cannot repeat writes,
   }
   assert.ok(verificationToolAllowed('work-recheck-fixture', 'read'));
   assert.ok(verificationToolAllowed('work-recheck-fixture', 'run_tests'));
+});
+
+test('pause preview is bound to a recoverable write and its own local user turn', () => {
+  const ask = { ...prompt, entryId: 'entry1' };
+  const follow = { ...ask, entryId: 'entry2', id: 'follow' };
+  assert.equal(interruptedTurnStart(view([ask, follow, edit])), follow);
+  assert.equal(interruptedTurnStart(view([ask, edit, follow])), undefined);
+  assert.equal(interruptedTurnStart(view([ask, { ...follow, priorWorkspace: true }, edit])), undefined);
+  assert.equal(interruptedTurnStart(view([ask, { ...follow, entryId: undefined }, edit])), undefined);
+  assert.equal(interruptedTurnStart(view([ask, check(true), edit])), ask);
+  assert.equal(interruptedTurnStart(view([ask, edit, check(true)])), undefined);
+  assert.equal(interruptedTurnStart(view([ask, { ...edit, afterHash:'no-match' }])), undefined);
+  assert.equal(interruptedTurnStart(view([edit])), undefined);
 });

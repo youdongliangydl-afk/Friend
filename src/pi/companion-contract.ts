@@ -26,8 +26,41 @@ export type SourceSample = {scene?:'work'|'life'; kind:SourceKind; key:string; t
 export interface Preparation {
   id:string; sessionId:string; title:string; reason:string; body:string; source:string;
   state:'ready'|'adopted'; created:number; published:number; expires:number;
-  priority:Priority; adoptedAt?:number; version:number; goalId?:string;
+  priority:Priority; adoptedAt?:number; version:number; goalId?:string; watchId?:string;
 }
+export type WatchTarget = {kind:SourceKind; object:string; filter?:string};
+export interface MeetingPartyInput {
+  name:string; role:string; quote?:string; target?:WatchTarget; sender?:string;
+}
+export interface MeetingInput {
+  /** Local YYYY-MM-DD. All durations and day-relative clock times are minutes. */
+  day:string; duration:number; parties:MeetingPartyInput[];
+}
+export interface MeetingReply {
+  key:string; quote:string; at:number; source:'manual'|'lark'|'mail'; start?:number; end?:number;
+}
+export interface MeetingParty extends Omit<MeetingPartyInput,'quote'> {
+  id:string; reply?:MeetingReply; revoked?:true; unavailable?:true;
+}
+export interface Meeting extends Omit<MeetingInput,'parties'> {
+  parties:MeetingParty[]; status:'pending'|'conflict'|'aligned';
+  start?:number; end?:number; gap?:number; askId?:string; body?:string; deliverable?:true;
+}
+export interface WatchResult {
+  id:string; at:number; kind:'change'|'reply'; summary:string; dismissed?:boolean;
+  comparison?:{current:number;limit:number;unit:string;label:string;details:string;kind?:'seats'|'count'};
+  evidence:{title:string;quote:string;at:number;url?:string;original?:string}[];
+  drafts:(Preparation & {watchId:string})[];
+}
+export interface MatterWatch {
+  id:string; version:number; anchor:string; title:string; created:number; updated:number;
+  deadline:number; targets:WatchTarget[]; state:'active'|'paused'|'stopped'|'handled'|'expired';
+  reason?:string; lastChecked?:number; result?:WatchResult; archived?:Preparation[]; meeting?:Meeting;
+}
+export type WatchCommand =
+ | {op:'watchCreate';anchor:string;title:string;deadline:number;targets:WatchTarget[];meeting?:MeetingInput}
+ | {op:'watchUpdate';id:string;version:number;action:'pause'|'resume'|'stop'|'handled'|'dismiss'|'change'|'reply'|'revoke';
+      deadline?:number;targets?:WatchTarget[];partyId?:string;quote?:string};
 export interface Outcome {
   id:string; title:string; body:string; at:number; stageId?:string;
   evidence?:{runId:string; goalVersion:number; stageTitle?:string; sessionId?:string; version?:number};
@@ -61,7 +94,7 @@ export type ScheduleConflict = {
   version:number;
 };
 export type GoalRecap = { batch:string; version:number; due:number; count:number; expired:boolean };
-export type CompanionAlert = {goalRecap?:GoalRecap; conflict?:ScheduleConflict;category?:'adoption'|'reminder'|'goal'|'setting';id:string; title:string; text:string; at:number; priority:Priority; target?:string; read?:boolean};
+export type CompanionAlert = {preference?:{id:string;version:number;topic:string;corrected:boolean};goalRecap?:GoalRecap; conflict?:ScheduleConflict;category?:'adoption'|'reminder'|'goal'|'setting';id:string; title:string; text:string; at:number; priority:Priority; target?:string; read?:boolean};
 export type ContextSnippet = {bundle:string; name:string; title?:string; text?:string; image?:string; at:number};
 export type MaterialPreview = {
   token:string; expires:number; model:string;
@@ -80,6 +113,7 @@ export type SensePreviewCommand = {op:'sensePreview'} & (
   {action:'save'|'discard';token:string}
 );
 export interface CompanionView {
+  watches?:MatterWatch[];
   senseEpoch?:number; sensePreview?:SensePreview;
   materials?:MaterialPreview; selection?:MaterialSelection;
   owner:string; revision:number; prefs:CompanionPrefs; profiles:ProfileOption[]; used:number; reserved?:number; resetAt?:number;
@@ -126,6 +160,7 @@ export interface PortableMatter {
   }[];
 }
 export type CompanionCommand =
+ | WatchCommand
  | {op:'view'} | {op:'update'; patch:Partial<Omit<CompanionPrefs,'grants'|'modelGrants'|'preferenceOrigins'>>}
  | {op:'watchObjects';kind:SourceKind;scope:string;objects:string[]}
  | {op:'larkWatch';target:LarkSource;paused:boolean}
@@ -134,9 +169,9 @@ export type CompanionCommand =
  | {op:'openSourcePage';scope:string}
  | {op:'pickSourceScope';kind:'files'|'work'} | {op:'openOverlay'}
  | SensePreviewCommand
- | {op:'materialPreview'; kinds:SourceKind[]; busyOnly:boolean}
+ | {op:'materialPreview'; kinds:SourceKind[]; busyOnly:boolean; targets?:WatchTarget[]}
  | {op:'materialPreview'; workExcerpt:{token:string;id:string}}
- | {op:'materialSelect'; token:string; ids:string[]}
+ | {op:'materialSelect'; token:string; ids:string[]; onceFor?:string; chatRequest?:string}
  | {op:'materialClear'; token:string}
  | {op:'applications'} | {op:'sample';kind:SourceKind}
  | {op:'revise';id:string;version:number;text:string}

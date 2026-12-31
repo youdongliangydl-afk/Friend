@@ -69,21 +69,21 @@ test('old project write must show its actual destination and never offer blanket
   }
 });
 
-test('ring fixes one decimal while the Work footer preserves its compact extremes and missing state', () => {
-  for (const [read, input, center, compact] of [
-    [497, 1000, '49.7', '49.7%'],
-    [0, 1000, '0.0', '0%'],
-    [1, 10000, '0.0', '<0.1%'],
-    [9999, 10000, '100.0', '>99.9%'],
-    [100, 100, '100.0', '100%'],
-    [0, 0, '—', undefined],
-    [120, 100, '—', undefined],
+test('the ring alone displays the main-model rate at extremes and with missing input', () => {
+  for (const [read, input, center] of [
+    [497, 1000, '49.7'],
+    [0, 1000, '0.0'],
+    [1, 10000, '0.0'],
+    [9999, 10000, '100.0'],
+    [100, 100, '100.0'],
+    [0, 0, '—'],
+    [120, 100, '—'],
   ] as const) {
     const view: View = {
       session: source, pending: [], queue: [], tools: [], messages: [], delta: '',
       contextUsage: { cache: { read, input, samples: 1, missing: 0 } },
       // Session-wide metrics include auxiliary usage. They are never a fallback for the main model.
-      metrics: { cacheHitPercent: 98, contextPercent: 64 },
+      metrics: { cacheHitPercent: 98, contextPercent: 64, total: 250, rounds: 2, steps: 3 },
     };
     const expected = center === '—' ? '未知' : center + '%';
     assert.equal(contextReadings(view.contextUsage).hit, expected);
@@ -91,7 +91,8 @@ test('ring fixes one decimal while the Work footer preserves its compact extreme
     const footer = renderToStaticMarkup(createElement(WorkUsage, { view }));
     assert.ok(ring.includes('aria-label="上下文窗口 未知，缓存命中率 ' + expected + '"'));
     assert.equal(ring.replace(/<[^>]+>/g, ''), center);
-    if (!compact) assert.doesNotMatch(footer, /缓存命中/);
-    else assert.ok(footer.includes('缓存命中 ' + compact.replace('<', '&lt;').replace('>', '&gt;')));
+    assert.match(footer, /2 轮 3 步/);
+    assert.match(footer, /250 tok/);
+    assert.doesNotMatch(footer, /缓存命中|98%|未知%/);
   }
 });

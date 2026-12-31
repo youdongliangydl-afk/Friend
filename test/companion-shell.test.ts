@@ -72,7 +72,8 @@ test('the sidebar exposes four Personal destinations and keeps files and reports
       view: view({ preparations: [adopted] }), run: async () => never(), onChat: never,
     },
   }));
-  assert.match(rail, /事项资料.*交付文件.*历史汇报/s);
+  assert.doesNotMatch(rail, /事项资料|交付文件|历史汇报/);
+  assert.match(rail, /pa-rail__header.*搜索事项.*收起事项侧栏/s);
   assert.match(rail, /展览路线/);
   assert.doesNotMatch(rail, /还没有事项|private-work/);
 });

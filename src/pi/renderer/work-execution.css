@@ -166,3 +166,4 @@
 .we-resume strong { color: var(--pi-warning); }
 .we-resume small { flex: 1 1 230px; color: var(--pi-secondary); font-size: 12px; }
 .we-resume button { margin-left: auto; }
+.we-resume button + button { margin-left: 0; }

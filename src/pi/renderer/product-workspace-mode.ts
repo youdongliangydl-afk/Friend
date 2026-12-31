@@ -246,11 +246,14 @@ export function isTaskProgressEntry(text: string): boolean {
 export function resolveInitialMode(input: {
   saved?: ProductMode;
   startupView?: string;
+  hasPreviousWork?: boolean;
   assistantEnabled: boolean;
 }): ProductMode {
   if (!input.assistantEnabled) return 'work';
   if (input.saved) return input.saved;
-  return input.startupView === 'assistant' ? 'personal' : 'work';
+  if (input.startupView === 'assistant') return 'personal';
+  if (input.startupView || input.hasPreviousWork) return 'work';
+  return 'personal';
 }
 
 /**

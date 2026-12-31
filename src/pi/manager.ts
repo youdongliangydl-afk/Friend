@@ -59,9 +59,12 @@ import { lstatSync, realpathSync } from 'node:fs';
 import { safeReadTargetPath, type Action, type MatterRecord, type Message, type Pending, type Profile, type Session, type Task } from './shared';
 import { active, type QuotaProcessingBinding, type StoredSession } from './catalog';
 import { PiHost, textError, type HostExtension } from './host';
+import { PersonalFileCopies, requestsCopyCleanup } from './personal-file-copies';
 import { managerInstructionsFor, managementTools } from './management-tools';
 import type { ObservedProjectPage } from './local-desk-contract';
 import type { WorkExecutionLink } from './personal-board-contract';
+import { linkedInquiry, linkedOutgoingAnchors } from './linked-session';
+import type { AssistantWorkCommand, AssistantWorkParticipation, HandoffControl } from './assistant-work-access';
 import type { PersonalDecisionService } from './personal-decision-service';
 import type { ProjectCandidateService } from './project-candidate-service';
 import type { ConflictWait } from './project-conflict';
@@ -209,10 +212,10 @@ function requestsPanelAnswer(text: string) {
 
 const projectQuestionRecoveryDetail: Record<ProjectQuestionBlocker, string> = {
   source: '原交办引用的资料、事项范围或写入目标需要重新核对。可关闭此项，在聊天中重新说明已核实的范围和仍需完成的内容。',
-  operation: '退出前已有工具操作需要核对。请查看原项目和执行记录，再关闭此项。',
-  busy: '会话中还有活动需要核对。请先查看执行记录，可关闭此项。',
-  work: '原交办已经启动 Work。请在对应 Work 会话中查看进展或处理待答。可关闭此项。',
-  record: '退出前的记录不足以确认可以续接。请先查看项目和执行记录。可关闭此项，在聊天中重新说明仍需完成的内容。',
+  operation: '有操作的结果还需要核对，暂时不会重复执行。请核对已有结果后再告诉我还需要做什么。',
+  busy: '还有操作正在处理，暂时不会重复执行。',
+  work: '原交办已经开始，结果还没核实。只核对这次交办，不会重新执行。',
+  record: '退出前的记录不足以确认可以续接。请核对已有结果，再告诉我还需要做什么。',
 };
 const inProgress = new Set<Task['status']>(['running', 'waiting', 'review']);
 function projectDirectory(path: string): { dev: number; ino: number } {
@@ -272,6 +275,8 @@ export interface Assignment extends Omit<Task, 'next' | 'schedule' | 'pending' |
   acceptedVersion?: DeliveryVersion;
   deliveryRework?: DeliveryRework;
   handoffConfirmation?: HandoffConfirmation;
+  workHold?: 'paused' | 'ended';
+  workPausePending?: true;
   localInquiry?: string;
   inquiryInRun?: boolean;
   inquiries?: string[];
@@ -558,6 +563,8 @@ export class Manager implements HostExtension {
   private recoveryReviewRequestId?: string;
   private readonly authorityAtRead = new WeakMap<Pending, number>();
   private readonly questionAtRequest = new WeakMap<Pending, { runId: string; authority: number }>();
+  private readonly workPauseWorkers = new WeakMap<Assignment, number>();
+  private readonly workQuestionTickets = new WeakMap<Pending, {id:string; token:string}>();
   private readonly panelQuestions = new WeakSet<Pending>();
   private panelFacts?: { ownerId: string; requestId: string; replies: ProjectReply[] };
   private decisionService?: PersonalDecisionService;
@@ -669,6 +676,10 @@ export class Manager implements HostExtension {
   }
   private readObservedStatuses?: (owner: string, offset: number) => ObservedProjectPage;
   setObservedStatusReader(read: (owner: string, offset: number) => ObservedProjectPage) { this.readObservedStatuses = read; }
+  private personalTrash?: { localRoot:string; trash(path:string):Promise<void> };
+  setPersonalTrash(localRoot:string, trash:(path:string) => Promise<void>) {
+    this.personalTrash = { localRoot, trash };
+  }
   setDecisionService(decisions: PersonalDecisionService, excluded?: (ownerId: string, sessionId: string) => boolean,
       revealInputProject?: (path:string)=>void) {
     this.decisionService = decisions;
@@ -1523,14 +1534,18 @@ export class Manager implements HostExtension {
       ? '分工已结束，本版联合验收未通过。' : taskResultSummary(t);
     const rule = this.schedules.describe(t.id);
     const pending = this.host.pending(t.sessionId);
+    const personalOriginEntryId = this.managerId && t.creationDelegationId && !t.adopted && !t.takeover &&
+      !t.sourceRetired && !this.privateProjectAssignment(t) && this.receivedOwnerEntry(this.managerId, t.creationDelegationId);
     return {
       id: t.id,
+      ...(personalOriginEntryId && { personalOriginEntryId }),
       ...(this.managerId && {matterControl: this.matterControlState(this.managerId, t.matterId)}),
       ...(t.projectParticipation && { projectParticipation: {
         ...t.projectParticipation,
         directory: { ...t.projectParticipation.directory },
       } }),
       ...(t.adopted && this.adoptionCurrent(t) && { handoff: {
+        ...this.handoffControl(t),
         branch: !!this.host.catalog.get(t.sessionId).parentId,
         project: this.host.catalog.get(t.sessionId).temporary ? '临时工作区' : basename(t.workspace),
         permissions: [...(t.adoptionAccess?.permissions ?? [])],
@@ -1563,7 +1578,7 @@ export class Manager implements HostExtension {
       goal: t.goal,
       sessionId: t.sessionId,
       workspace: t.workspace,
-      status: t.status,
+      status: t.workHold === 'paused' && !t.workPausePending && !t.takeover ? 'paused' : t.status,
       summary,
       created: t.created,
       updated: t.updated,
@@ -1611,7 +1626,8 @@ export class Manager implements HostExtension {
     if (task && task.sessionId === root?.id && !root.takeover) return task;
   }
   matterExecutionAllowed(session: Session) {
-    return !this.matterHeld(this.matterAssignment(session)?.matterId);
+    const task = this.matterAssignment(session);
+    return !task?.workHold && !this.matterHeld(task?.matterId);
   }
   /** Owner-confirmed controls through the main dialogue. Stopping is never a grant to replay a turn. */
   controlMatter(owner: string, id: string, op: MatterControlOp, expected?: number, request?: string) {
@@ -2347,6 +2363,179 @@ export class Manager implements HostExtension {
       work.taskId !== taskId || work.token !== binding.token || !this.sourceCurrent(task))
       throw Error('执行会话的入口已失效，请重新打开。');
   }
+  // A stop is a persistent per-assignment hold. It neither detaches a chat nor
+  // changes its owner. In-flight receipts can settle, but cannot restart work.
+  private holdWork(t: Assignment, hold: 'paused' | 'ended') {
+    const s = this.host.catalog.get(t.sessionId);
+    const worker = this.host.waitWorker(s.id);
+    t.workHold = hold;
+    t.workPausePending = hold === 'paused' ? true : undefined;
+    if (t.workPausePending && worker) this.workPauseWorkers.set(t, worker);
+    // Paired deliveries keep their journal's authority until workflow.retry
+    // advances both records atomically. The hold blocks fresh tool grants.
+    if (!t.deliveryId || hold === 'ended') t.authority++;
+    t.checked = t.checkedDelivery = t.checkedScope = undefined;
+    t.pendingChange = t.wake = undefined;
+    if (hold === 'ended' && t.adoptionAccess) t.adoptionAccess.permissions = [];
+    this.workflow.cancel(t, hold === 'ended' ? '本人已结束这一项' : '本人已暂停这一项');
+    if (t.status === 'done') this.save(t);
+    else this.status(t, 'stopped', hold === 'paused' ? '正在暂停这项。' : '已停止跟进，保留会话和文件。');
+    this.stopMacTask(t.id);
+    this.mac.triggers?.revoke(t.id);
+    this.host.clearSessionToolAllowance(s.id);
+    this.host.jobs.stopAll(s.id);
+    for (const child of this.agents?.activeChildren(s.id) ?? []) this.host.jobs.stopAll(child);
+    this.host.stop(s.id);
+    this.invalidateLinkedDrafts(t, false);
+    this.host.refreshPersonalApprovals?.(this.managerId);
+    if (this.managerId) this.decisionService?.refresh(this.managerId);
+    this.kick();
+  }
+  private workUnsettled(t: Assignment) {
+    return this.uncertain(t) || !!t.questionDeliveries?.length || !!t.workPausePending ||
+      this.macDeliveryEvidence(t.id).some(d => d.state === 'unknown');
+  }
+  private workIdle(t: Assignment, s: Session) {
+    return !active(s) && !s.quota && !this.host.stopping(s.id) && !this.host.pending(s.id).length &&
+      !this.host.catalog.queue(s.id).length && !this.host.jobs.active(s.id) &&
+      !this.agents?.activeChildren(s.id).length && !(t.workHold ? this.backgroundBound(t) : this.processing.has(t.id)) && !this.workUnsettled(t);
+  }
+  private handoffControl(t: Assignment) {
+    const s = this.host.catalog.get(t.sessionId);
+    const canTakeover = this.workIdle(t, s) && !this.matterHeld(t.matterId);
+    const controlVersion = answerFingerprint(JSON.stringify([this.id, t.id, s.id, t.matterId, t.current,
+      t.authority, t.delegationId, t.status, t.updated, s.status, s.permission, s.effectEpoch,
+      t.adoptionAccess, t.workHold, this.matterControlState(this.id!,t.matterId), canTakeover,
+      this.host.pending(s.id).map(req => [req.id, req.revision])]));
+    return { controlVersion, canTakeover, stopped: t.workHold === 'ended' };
+  }
+  assertHandoffControl(request: {ownerId:string; itemId:string; taskId:string; sessionId:string; version:string}, takeover: boolean) {
+    this.live();
+    this.assertAssistantEnabled();
+    const t = this.lookup(request.taskId);
+    if (request.ownerId !== this.id || request.itemId !== t.matterId || t.sessionId !== request.sessionId ||
+        !this.adoptionCurrent(t) || !this.desktopAssignmentReadable(t.id, t.sessionId))
+      throw Error('交接范围已变化，请重新核对。');
+    const current = this.handoffControl(t);
+    if (current.controlVersion !== request.version || (takeover ? !current.canTakeover : current.stopped))
+      throw Error('交接状态已变化，请重新核对。');
+  }
+  stopHandoff(request: HandoffControl) {
+    this.assertHandoffControl(request, false);
+    this.holdWork(this.lookup(request.taskId), 'ended');
+  }
+  private invalidateOutgoing?: (owner: string, anchors: readonly string[], messages: readonly Message[]) => void;
+  setWorkDraftInvalidator(callback: (owner: string, anchors: readonly string[], messages: readonly Message[]) => void) {
+    this.invalidateOutgoing = callback;
+  }
+  private invalidateLinkedDrafts(t: Assignment, includeMatter: boolean) {
+    const owner = this.id;
+    if (!owner || !this.invalidateOutgoing) return;
+    const messages = this.host.view(owner).messages;
+    const anchors = linkedOutgoingAnchors(messages, t, includeMatter);
+    if (anchors.length) this.invalidateOutgoing(owner, anchors, messages);
+  }
+  workParticipation(link: WorkExecutionLink): AssistantWorkParticipation | undefined {
+    const t = this.records.get(link.taskId);
+    const s = this.host.catalog.sessions.get(link.sessionId);
+    if (!t || !s || link.ownerId !== this.id || t.sessionId !== s.id || s.taskId !== t.id ||
+        t.projectParticipation?.token !== link.token || !this.workProjectReadable(t.id) ||
+        !this.projectAccess?.permitted(link.ownerId,t.workspace) || !this.desktopAssignmentReadable(t.id, s.id)) return;
+
+    const pending = this.host.pending(s.id);
+    const running = active(s);
+    const stopping = this.host.stopping(s.id);
+    const queued = this.host.catalog.queue(s.id);
+    const uncertain = this.workUnsettled(t);
+    const matter = this.matterControls.current(link.ownerId, t.matterId);
+    const excluded = t.personalObjective && !this.continuity.current(link.ownerId, t.matterId, t.id, t.current);
+    const safe = matter.phase === 'active' && !excluded && !t.pendingChange && !this.conflictBlocked(t) &&
+      !uncertain && !stopping && !s.quota && !t.localInquiry && !queued.length && this.dependencies.current(t);
+    const idle = safe && !running && !pending.length && !this.host.jobs.active(s.id) &&
+      !this.agents?.activeChildren(s.id).length && !(t.workHold ? this.backgroundBound(t) : this.processing.has(t.id));
+    const approval = pending.length === 1 && pending[0].kind === 'approval';
+    const send = safe && !t.workHold && (!pending.length || approval) && (!running || s.status === 'running' || approval);
+    const pause = !t.workHold && safe && (!pending.length || approval) && !!t.current &&
+      (t.status === 'running' || t.status === 'waiting') && running && !!this.host.waitWorker(s.id);
+    const resume = idle && !!t.current && t.status === 'stopped' && t.workHold !== 'ended' && !t.inputWait &&
+      (!t.deliveryId || (this.workflow.canRetry(t) && !this.personalDeliveries.hasReport(link.ownerId,t.delegationId)));
+    const end = idle && t.workHold !== 'ended' && t.status === 'stopped' && !!t.current;
+    const takeover = idle;
+    const req = pending[0];
+    const origin = req && this.questionAtRequest.get(req);
+    const ticket = req && this.workQuestionTickets.get(req);
+    // A panel question must use its original decision ticket, including its
+    // delivery ledger. Never project approvals, deletion or permission prompts.
+    const visible = safe && !t.workHold && pending.length === 1 && req.kind === 'question' &&
+      req.tool === 'ask_user' && origin && origin.runId === t.current && origin.authority === t.authority &&
+      (ticket ? this.decisionService?.pending(link.ownerId).some(d => d.id === ticket.id &&
+        d.token === ticket.token && d.state === 'pending' && d.chatReply === 'answer' && d.allowSupplement) :
+        !this.panelQuestions.has(req) && this.host.view(s.id).pending.some(q => q.id === req.id));
+    const question = visible ? {
+      id: req.id, title: req.title, detail: req.detail,
+      options: req.options?.filter(option => option.length <= 4000).slice(0, 12),
+    } : undefined;
+    const state = t.workHold === 'paused' ? (running || stopping ? 'pausing' : 'paused') :
+      t.workHold === 'ended' ? (running || stopping ? 'ending' : 'ended') : undefined;
+    const version = answerFingerprint(JSON.stringify([
+      link, t.matterId, t.authority, t.current, t.delegationId, t.status, t.updated, s.status,
+      s.effectEpoch, s.permission, s.profileId, s.lastReplyId, matter.version, state, uncertain,
+      running && this.host.currentRequestId(s.id), pending.map(request => [request.id, request.revision]), ticket,
+      queued.map(item => [item.id, item.revision, item.status]),
+      t.deliveryId && this.workflow.summary(t), send, pause, resume, end, takeover, question,
+    ]));
+    return { version, send, pause, continue: resume, end, takeover, question,
+      state: uncertain && !running ? 'verify' : state, waitingApproval: approval, goal: t.goal };
+  }
+  assertWorkParticipation(link: WorkExecutionLink, version: string, command: AssistantWorkCommand) {
+    const current = this.workParticipation(link);
+    if (!current || current.version !== version ||
+        (command.action === 'answer' ? current.question?.id !== command.requestId : !current[command.action]))
+      throw Error('当前会话、待答或授权已变化，请刷新后重试。');
+  }
+  participateInWork(link: WorkExecutionLink, version: string, command: AssistantWorkCommand) {
+    this.live();
+    this.assertWorkParticipation(link, version, command);
+    const { sessionId, taskId } = link;
+    const t = this.lookup(taskId);
+    if (command.action === 'send') {
+      if (this.host.catalog.has(command.requestId, sessionId)) throw Error('这条消息已提交，请刷新核对。');
+      this.input({ type: 'send', id: sessionId, text: command.text, requestId: command.requestId,
+        mode: 'steer', workExecution: link });
+    } else if (command.action === 'answer') {
+      const req = this.host.pending(sessionId).find(p => p.id === command.requestId && p.kind === 'question');
+      if (!req) throw Error('此问题已失效，请刷新后重试。');
+      const ticket = this.workQuestionTickets.get(req);
+      if (ticket && this.decisionService) {
+        return this.decisionService.resolve(link.ownerId, ticket.id, ticket.token,
+          { kind: 'supplement', text: command.text }).then(result => {
+            if (result.status !== 'resolved') throw Error('答复已记录，送达结果待核对。请勿重复提交。');
+          });
+      }
+      if (this.panelQuestions.has(req)) throw Error('此问题已变化，请刷新后重试。');
+      this.answer({ type: 'answer', id: sessionId, requestId: command.requestId, value: command.text });
+    } else if (command.action === 'pause' || command.action === 'end') {
+      this.holdWork(t,command.action === 'pause' ? 'paused' : 'ended');
+    } else if (command.action === 'continue') {
+      const hold = t.workHold;
+      t.workHold = undefined;
+      try {
+        if (t.deliveryId) {
+          this.control({ type: 'task', taskId, op: 'retry', workExecution: link });
+          return;
+        }
+        t.authority++;
+        this.mac.triggers?.revoke(t.id);
+        this.launch(t, {
+          type: 'send', id: sessionId, mode: 'followUp',
+          text: '请核对上次中断前已有的文件和回执，按原要求继续未完成的工作。结果不明的操作先核实，禁止重复写入或外发。',
+        }, { revisionOf: t.current, origin: 'assistant', noTerminal: t.noTerminal || t.runNoTerminal });
+      } catch (error) {
+        if (t.status === 'stopped') { t.workHold = hold; this.save(t); }
+        throw error;
+      }
+    } else throw Error('请核对范围后再接管。');
+  }
   private clock() {
     const now = this.now();
     return {
@@ -2457,6 +2646,7 @@ export class Manager implements HostExtension {
     this.save(t);
   }
   private assertManaged(t: Assignment) {
+    if (t.workHold) throw Error('已停止这项工作，不能自动继续。');
     if (t.takeover) throw Error('用户已接管此会话，等待交还。');
     if (t.status === 'cancelled') throw Error('该任务已取消。');
     if (this.privateProjectAssignment(t)) throw Error('当前会话的协作权限已撤回。');
@@ -2713,6 +2903,7 @@ export class Manager implements HostExtension {
     } = {},
   ) {
     if (!t.takeover) {
+      if (t.workHold) throw Error('已停止这项工作，不能自动继续。');
       this.assertMatterRunning(t.matterId);
       this.assertAssistantEnabled();
       if (activeRework(t) && !this.reworkAccess(t)) throw Error('返工授权已变化，请核对后重新提交。');
@@ -3586,13 +3777,15 @@ export class Manager implements HostExtension {
     } else if (s.taskId) {
       const t = this.lookup(s.taskId);
       if (t.sessionId !== s.id || t.status === 'cancelled') throw Error('任务关联已变化');
+      if (!t.takeover && t.workHold) throw Error('这项工作已经暂停或结束。');
       if (!t.takeover) this.assertMatterRunning(t.matterId);
       if (!t.takeover && t.dependency) this.dependencies.require(t);
       if (t.deliveryId && !t.takeover && t.projectParticipation && this.projectAccess &&
           !this.projectAccess.permitted(t.projectParticipation.ownerId,t.workspace))
         throw Error('交付项目授权已失效，请先核对项目。');
       if (a.deliveryEdit !== undefined) this.workflow.validateEdit(t, a.deliveryEdit, a.text);
-      if (!a.deliveryEdit && !t.takeover && (t.deliveryId || t.inputWait) && inquiryOnly(a.text)) {
+      if (!a.deliveryEdit && !t.takeover && (a.workExecution ? linkedInquiry(a.text) :
+          (t.deliveryId || t.inputWait) && inquiryOnly(a.text))) {
         if (!this.projectParticipationCurrent(t.id) || this.uncertain(t))
           throw Error('请先核对这条会话的可见范围与未确认消息。');
         const requestId = a.requestId ?? randomUUID();
@@ -3626,6 +3819,11 @@ export class Manager implements HostExtension {
       const deferred = active(s) && (a.mode ?? this.host.config.get().defaultMode) === 'followUp';
       if (t.localInquiry && !inquiryOnly(a.text)) t.localInquiry = undefined;
       if (!deferred) {
+        if (a.workExecution && !t.takeover) {
+          this.invalidateLinkedDrafts(t,true);
+          this.stopMacTask(t.id);
+          this.deliveries.stop({ownerId:a.workExecution.ownerId,matterId:t.matterId}, true);
+        }
         t.authority++;
         this.mac.triggers?.revoke(t.id);
         t.revisions = 0;
@@ -3825,7 +4023,7 @@ export class Manager implements HostExtension {
   inputConsumed(s: Session, requestId: string, entryId: string, text: string, mode: import('./shared').Mode) {
     const task = s.taskId && this.records.get(s.taskId);
     if (!task || task.sessionId !== s.id || task.takeover) return;
-    if (!task.deliveryId) {
+    if (!task.deliveryId && !task.inquiries?.includes(requestId)) {
       // Only the host's committed, direct Work message can revise a local
       // delivery restriction. Queued text and manager follow-ups cannot.
       if (task.personalDelivery && task.projectParticipation && !task.creator) {
@@ -4816,7 +5014,8 @@ export class Manager implements HostExtension {
       return [deliveryTool];
     if (s.kind !== 'assistant' || s.id !== this.managerId || !this.assistantEnabled) return [];
     return [
-      ...managementTools.filter((tool) => tool.name !== 'doro_task_template' || this.readCollaborationTemplate),
+      ...managementTools.filter(tool => (tool.name !== 'doro_task_template' || this.readCollaborationTemplate) &&
+        (tool.name !== 'personal_review_copies' || this.personalTrash)),
       ...macTools, ...localDeliveryTools,
     ];
   }
@@ -4966,6 +5165,9 @@ export class Manager implements HostExtension {
     if (!decisions || !q || !owner || active(owner)) return;
     const dismiss = () => this.projectRequests.dismiss(ownerId,q.questionId);
     const originalRequest = this.projectRequests.get(ownerId,q.requestId);
+    // Resumed turns are hidden in Personal. Bind the decision to the visible
+    // original entry, never to a later message with similar wording.
+    const recoveryEntryId = this.projectRequests.resumed(ownerId).get(q.requestId) ?? q.entryId;
     const matterId = originalRequest?.matterId;
     if (!this.host.catalog.has(q.followupId,ownerId)) {
       // An interrupted continuation may have saved the matter binding before the host admitted the message.
@@ -4995,7 +5197,7 @@ export class Manager implements HostExtension {
         return;
       }
       decisions.publish({
-        ownerId, matterId, key:JSON.stringify(['question-receipt',q.questionId]),
+        ownerId, matterId, recoveryEntryId, key:JSON.stringify(['question-receipt',q.questionId]),
         title:q.title, choices:[], initialState:'uncertain', current,
         detail:'已记录你的答复，尚未确认原会话是否收到。核对只读取已有记录，不会再次发送。',
         resolve:() => { throw Error('旧回答只能核对是否送达，无法再次提交。'); },
@@ -5007,10 +5209,38 @@ export class Manager implements HostExtension {
       });
       return;
     }
+    // A dispatched assignment cannot accept a replay of its parent. Keep the
+    // original delivery report, or the live child's own decision, authoritative.
+    const delegated = () => [...this.records.values()].filter(t => t.delegationId === q.requestId);
+    const hasResult = () => this.personalFeedback(owner)?.reports.some(report =>
+      report.delegationId === q.requestId && report.items.length > 0 &&
+      delegated().every(t => report.items.some(item => item.taskId === t.id && item.sessionId === t.sessionId &&
+        item.matterId === t.matterId && t.runs.some(run => run.id === item.runId && run.delegationId === q.requestId)) ||
+        report.unstarted?.some(item => item.taskId === t.id && item.sessionId === t.sessionId)));
+    const hasChildDecision = () => delegated().some(t =>
+      this.desktopAssignmentReadable(t.id,t.sessionId) && t.status === 'waiting' &&
+      this.host.pending(t.sessionId).some(item => this.panelQuestions.has(item)));
+    if (hasResult()) { dismiss(); return; }
+    if (delegated().length) {
+      if (hasChildDecision()) return;
+      decisions.publish({
+        ownerId, matterId, recoveryEntryId, key:JSON.stringify(['dispatched-question',q.requestId,q.questionId]),
+        title:'核对原交办', detail:projectQuestionRecoveryDetail.work, choices:[], initialState:'uncertain',
+        current:() => current() && !hasChildDecision(),
+        resolve:() => { throw Error('原交办已经开始，不能重复提交。'); },
+        reconcile:() => {
+          if (!hasResult()) return 'uncertain';
+          dismiss();
+          return 'resolved';
+        },
+        stopChecking:dismiss,
+      });
+      return;
+    }
     const recover = (): {text: string; blocker?: never} | {text?: never; blocker: ProjectQuestionBlocker} => {
       const request = this.projectRequests.get(ownerId,q.requestId);
       if (!request) return {blocker:'record'};
-      if ([...this.records.values()].some(t => t.delegationId === q.requestId)) return {blocker:'work'};
+      if (delegated().length || hasResult()) return {blocker:'work'};
       if (this.host.catalog.queue(ownerId).length || this.host.pending(ownerId).length || active(owner) || owner.quota)
         return {blocker:'busy'};
       const scope = matterId ? this.projectQuestionMatter(ownerId,request) : undefined;
@@ -5030,7 +5260,7 @@ export class Manager implements HostExtension {
     const {text:original,blocker} = recover();
     const choices = (original ? q.options ?? [] : []).map((label,index) => ({id:'answer-'+index,label}));
     decisions.publish({
-      ownerId, matterId, key:JSON.stringify(['restored-question',q.requestId,q.questionId]),
+      ownerId, matterId, recoveryEntryId, key:JSON.stringify(['restored-question',q.requestId,q.questionId]),
       title:q.title, choices, allowReject:true, allowSupplement:!!original, current,
       detail: original
         ? '此前的会话因退出中断。提交答复后，将'+(q.target ? '在同一项目' : '沿用临时项目设置')+
@@ -5339,6 +5569,50 @@ export class Manager implements HostExtension {
       if (name === 'task_inspect' && args.version !== undefined &&
           !this.deliveryFiles(task,messages).some(file => file.version === args.version))
         throw Error('本轮只能读取当前交付的文件版本。');
+    }
+    if (name === 'personal_review_copies') {
+      const { project, authored, approved } = projectAuthority;
+      const entry = requestId && this.receivedOwnerEntry(s.id,requestId);
+      const target = project?.selected?.path ?? (project?.matterProjects?.length ?
+        (project.matterProjects.length === 1 ? project.matterProjects[0] : undefined) : project?.defaultPath);
+      const candidate = project?.selected ?? project?.candidates.find(c => c.path === target);
+      const service = this.decisionService, native = this.personalTrash;
+      if (!requestId || !entry || approved || !service || !native || !candidate || !authored || voice ||
+          this.host.currentUserEntryId(s.id) !== entry || this.host.stopping(s.id) ||
+          !project?.conversation || project.status !== 'ready' || project.referenceInquiry ||
+          project.inputDigest !== projectInputDigest(authored) || args.instruction !== authored ||
+          !requestsCopyCleanup(authored) || !this.host.companionModelAllowed(s,s.profileId,['apps']))
+        throw Error('请在主对话中明确指定要清理旧副本的文件夹。');
+      const workspace = candidate.path;
+      const matterId = project.referenceMatterId ?? project.matterId;
+      const ownerEpoch = this.host.catalog.get(s.id).effectEpoch;
+      const grants = new Map<string,string>();
+      return new PersonalFileCopies(this.db).offerTrash(service,{
+        ...native, owner:s.id, request:requestId, workspace, matterId,
+        allowed:(sid,path) => {
+          const live = this.projectRequests.get(s.id,requestId);
+          const owner = this.host.catalog.sessions.get(s.id), source = this.host.catalog.sessions.get(sid);
+          if (!this.managed(s) || !this.assistantEnabled || this.decisionService !== service ||
+              !owner || owner.archived || owner.effectEpoch !== ownerEpoch || this.host.stopping(s.id) ||
+              !source || source.archived || source.workspace !== workspace || source.readFiles || source.takeover ||
+              source.disabledTools?.includes('write') || source.workMode === 'plan' ||
+              !this.projectRequests.latest(s.id,requestId) || !live || live.status !== 'ready' ||
+              live.inputDigest !== project.inputDigest || live.revoked?.includes(workspace) ||
+              !this.projectCandidateCurrent(owner,candidate,live.matterProjects) ||
+              this.receivedOwnerEntry(s.id,requestId) !== entry || !this.managed(source)) return false;
+          const task = source.taskId ? this.records.get(source.taskId) : undefined;
+          if (source.kind !== 'assistant') {
+            if (!task || active(source) || (matterId && task.matterId !== matterId) ||
+                !this.decisionProjectCurrent(task) || !this.sourceCurrent(task)) return false;
+          } else if (source.id !== s.id || matterId) return false;
+          const grant = JSON.stringify([source.permission,source.effectEpoch,source.piSessionId,task?.current,
+            task?.authority,task?.projectParticipation?.token]);
+          if (grants.has(sid) && grants.get(sid) !== grant) return false;
+          grants.set(sid,grant);
+          return this.authorize(source,{id:requestId, kind:'approval',title:'核对旧副本',detail:'',
+            tool:'personal_review_copies',risk:'delete',target:join(workspace,path)}) === true;
+        },
+      });
     }
     if (name === 'task_reply' || name === 'task_supply_files') {
       const request = this.host.currentRequestId(s.id);
@@ -5755,6 +6029,22 @@ export class Manager implements HostExtension {
         this.inspectedForChange.set(t,JSON.stringify([request,this.publicationIdentity([t])]));
       return result;
     }
+    // An explicit request to continue this one paused assignment still
+    // needs a fresh inspection and the original project grant. The model
+    // cannot add instructions or re-enable siblings by calling task_continue.
+    if (t.workHold === 'paused' && t.projectParticipation && name === 'task_continue' && !background &&
+        request && request !== t.delegationId && !this.host.stopping(s.id) &&
+        projectAuthority.project?.conversation && projectAuthority.project.referenceMatterId === t.matterId &&
+        projectAuthority.authored && projectAuthority.project.inputDigest === projectInputDigest(projectAuthority.authored) &&
+        /^(?:请|帮我|麻烦)?(?:继续|恢复)(?:这项|这一项|处理|执行|跟进|原事项|原来的工作|之前的工作)?[。!！]?$/u.test(projectAuthority.authored.trim()) &&
+        this.inspectedForChange.get(t) === JSON.stringify([request,this.publicationIdentity([t])]) &&
+        [...this.records.values()].filter(m => m.matterId === t.matterId && m.workHold === 'paused').length === 1) {
+      const link = { ownerId:s.id, sessionId:t.sessionId, taskId:t.id, token:t.projectParticipation.token };
+      const scope = this.workParticipation(link);
+      if (!scope?.continue) throw Error('原执行或授权仍需核对，尚未继续。');
+      this.participateInWork(link,scope.version,{action:'continue'});
+      return this.snapshot(t);
+    }
     this.assertManaged(t);
     if (this.conflictBlocked(t) && ['task_continue','task_run_once','task_review'].includes(name))
       throw Error('请先在 Personal 面板确认共用文件的处理方式。');
@@ -6097,6 +6387,11 @@ export class Manager implements HostExtension {
       !live.archived && !live.isChild && !live.parentId && !live.delegationRoot && this.managed(live) &&
       !this.decisionTargetExcluded?.(ownerId, sessionId);
   }
+  private recoveredTaskEntry(owner: string, task: Assignment) {
+    const q = this.projectRequests.suspended(owner);
+    if (!q || task.delegationId !== q.requestId || !this.projectRequests.latest(owner,q.requestId)) return;
+    return this.projectRequests.resumed(owner).get(q.requestId) ?? q.entryId;
+  }
   private panelQuestionKey(task: Assignment, binding: QuestionBinding) {
     return JSON.stringify(['task-question', task.id, binding.runId, binding.authority, binding.requestId]);
   }
@@ -6158,6 +6453,7 @@ export class Manager implements HostExtension {
         decisions.publish({
           ownerId: binding.ownerId,
           key: this.panelQuestionKey(task, binding),
+          recoveryEntryId: this.recoveredTaskEntry(binding.ownerId,task),
           matterId: binding.matterId,
           title: delivery.title,
           detail: `「${task.title}」的回答已在本机记录。请核对原会话是否收到这次回答，执行结果仍以该轮回执为准。`,
@@ -6201,6 +6497,7 @@ export class Manager implements HostExtension {
     const ticket = decisions.publish({
       ownerId,
       key: this.panelQuestionKey(task, binding), chatReply:'answer',
+      recoveryEntryId: this.recoveredTaskEntry(ownerId,task),
       ...(suggested && { recommendedChoiceId: suggested.id, recommendation: text(args.recommendation, 300) }),
       matterId,
       title: req.title,
@@ -6251,6 +6548,7 @@ export class Manager implements HostExtension {
     if (!ticket) throw Error('此问题已处理、不可见或失效。');
     this.runProgress.decision(task, ownerId, req.id);
     this.panelQuestions.add(req);
+    this.workQuestionTickets.set(req, ticket);
     return { status: 'waitingForUser', taskId: task.id, requestId: req.id };
   }
   /** Derive authority from the live owner link, never from caller-provided UI flags. */
@@ -6268,7 +6566,7 @@ export class Manager implements HostExtension {
     const owner = s.taskId ? s : this.agents?.delegatedTask(s.id);
     if (!owner?.taskId || owner.takeover) return;
     const task = this.records.get(owner.taskId);
-    if (!task?.current || !this.assistantEnabled || !this.managed(s) ||
+    if (!task?.current || task.localInquiry || !this.assistantEnabled || !this.managed(s) ||
         task.sessionId !== owner.id || task.workspace !== owner.workspace ||
         !this.sourceCurrent(task) || task.inputWait ||
         (task.projectParticipation && (this.projectAccess
@@ -6280,6 +6578,7 @@ export class Manager implements HostExtension {
     if (req.kind === 'approval' && !this.matterExecutionAllowed(s)) return false;
     const owner = s.taskId ? s : this.agents?.delegatedTask(s.id);
     const task = owner?.taskId ? this.records.get(owner.taskId) : undefined;
+    if (task?.localInquiry && !owner?.takeover && req.kind === 'approval') return false;
     if(req.kind==='approval'&&this.voiceRestricted(s)&&
         (s.kind==='assistant'||!owner||s.id!==owner.id||req.risk!=='write'||
          req.tool!=='write'||!!req.before||!req.target))return false;
@@ -6485,7 +6784,7 @@ export class Manager implements HostExtension {
   canPublishProject(s: Session, changed: boolean, paths?: readonly string[], fromFile = false) {
     const owner = s.taskId ? s : this.agents?.delegatedTask(s.id);
     const task = owner?.taskId && this.records.get(owner.taskId);
-    if (!task || task.inputWait || !this.sourceCurrent(task) || !this.dependencies.current(task)) return false;
+    if (!task || task.workHold || task.localInquiry || task.inputWait || !this.sourceCurrent(task) || !this.dependencies.current(task)) return false;
     if (changed && task.adopted && !this.handoffPermissions(s)?.includes('write')) return false;
     if (changed && task.replyOnly && !owner?.takeover) return false;
     if (task.personalObjective && !owner?.takeover && (!this.managerId ||
@@ -6510,7 +6809,7 @@ export class Manager implements HostExtension {
       task.sessionId === owner.id &&
       !task.takeover &&
       task.status !== 'cancelled' &&
-      !!(task.noTerminal || task.runNoTerminal || (task.adopted && !this.handoffPermissions(s)?.includes('execute')))
+      !!(task.workHold || task.localInquiry || task.noTerminal || task.runNoTerminal || (task.adopted && !this.handoffPermissions(s)?.includes('execute')))
     );
   }
   private returnApprovals(id: string) {
@@ -6541,6 +6840,7 @@ export class Manager implements HostExtension {
     const work = a.workExecution;
     if (work) this.assertWorkBinding(work, s.id, s.taskId);
     if (t.status === 'cancelled') throw Error('任务已取消');
+    if (t.workHold && !['takeover','cancel','stop','return'].includes(a.op)) throw Error('这项工作已经暂停或结束。');
     if (t.adopted && !this.adoptionCurrent(t, t.takeover)) throw Error('交接范围已变化，请重新核对。');
     if (t.projectParticipation?.withdrawn && a.op !== 'cancel') throw Error('当前会话的协作权限已撤回。');
     if (t.dependency && (a.op === 'retry' || a.op === 'resume')) this.dependencies.require(t);
@@ -6576,6 +6876,9 @@ export class Manager implements HostExtension {
         if (takeover) {
           this.stopMacTask(t.id);
           t.creationRun = undefined;
+          t.workHold = t.workPausePending = undefined;
+          this.invalidateLinkedDrafts(t,false);
+          this.host.clearSessionToolAllowance(s.id);
           t.takeoverEvidence = this.evidence(t);
           if (t.adoptionAccess) t.adoptionAccess.permissions = [];
         }
@@ -6999,6 +7302,15 @@ export class Manager implements HostExtension {
     // message above can preserve a file receipt, never change the run outcome.
     // An explicit new run changes status before starting a worker.
     if (t.status === 'stopped' && !t.takeover) {
+      if (type === 'settled' && t.workPausePending) {
+        const worker = this.workPauseWorkers.get(t);
+        this.workPauseWorkers.delete(t);
+        if (worker && worker === this.host.waitWorker(s.id) && s.status === 'interrupted' &&
+            !this.host.stopping(s.id) && !this.uncertain(t)) {
+          t.workPausePending = undefined;
+          this.status(t, 'stopped', '已暂停这项，保留已有进度。');
+        } else this.status(t, 'stopped', '未收到暂停回执，请先核对原执行结果。');
+      }
       if (type === 'settled') this.kick();
       return;
     }

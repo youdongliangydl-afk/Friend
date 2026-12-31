@@ -44,6 +44,7 @@ import { DeliveryReview } from './completion-review';
 import { AdvisorRuntime } from './advisor-runtime';
 import { codemodeName, workspaceIncludesSessionData } from './codemode';
 import { jobNames } from './job-tools';
+import { jobFeedbackContext, silentJobReply, verificationGuidance, type JobFailure, type JobFeedback } from './job-feedback';
 import { addModelSecrets, sessionSecrets } from './session-secrets';
 import { SHELL_TIMEOUT_MS } from '../tools/shell';
 import { AssistantToolLoopGuard, assistantToolLoopExtension } from './round-budget';
@@ -152,6 +153,9 @@ export class PiEngine {
   private readonly disabledTools: Set<string>;
   private noTerminal = false;
   private report?: Send;
+  private readonly jobReceipts = new Map<string, JobFailure>();
+  private jobWake?: JobFeedback;
+  private jobWakeAllowed = false;
   private readonly allowWaitReport: boolean;
   private waitReport?: ReturnType<typeof isolateWaitReport>;
   private readonly planNames: Set<string>;
@@ -210,7 +214,10 @@ export class PiEngine {
           .filter(Boolean)
           .join('\n')
       : init.system;
-    const base = plugins ? [instructions, plugins].filter(Boolean).join('\n') : instructions;
+    const checkWork = init.kind === 'chat' && !init.readFiles && !init.projectDiagnosis &&
+      (mode?.id === 'standard' || mode?.id === 'ptc');
+    const base = plugins || checkWork
+      ? [instructions, plugins, checkWork && verificationGuidance].filter(Boolean).join('\n') : instructions;
     this.system = () => {
       if (this.workMode === 'normal') return base;
       const guidance =
@@ -280,7 +287,7 @@ export class PiEngine {
         (mode?.id === 'standard' || mode?.id === 'ptc')) {
       this.delivery = new DeliveryReview(
         () => this.session,
-        () => this.running && !this.aborting && !this.report && !this.inputs.length && this.workMode === 'normal',
+        () => this.running && !this.aborting && !this.report && !this.jobWake && !this.inputs.length && this.workMode === 'normal',
         (text) => this.redact(text),
       );
     }
@@ -511,6 +518,9 @@ export class PiEngine {
                 },
               };
             }
+            if ((name === 'read_job' || name === 'stop_job') && value && typeof value === 'object' &&
+                'jobId' in value && typeof value.jobId === 'string' && 'status' in value && value.status !== 'running')
+              this.jobReceipts.delete(value.jobId);
             const projectChange = ['read_job', 'stop_job'].includes(name) && value && typeof value === 'object' &&
               'projectChange' in value ? value.projectChange : undefined;
             return {
@@ -543,6 +553,7 @@ export class PiEngine {
       const execute = tool.execute;
       tool.execute = (...args) => {
         if (this.report) throw new Error('子任务汇报期间无法使用工具');
+        if (this.jobWake && tool.name === 'start_job') throw new Error('处理后台结果时不能再启动后台命令。');
         if (!workVoiceToolAllowed(this.workVoice,tool.name)) throw Error('此次语音输入不允许这项操作。');
         if (this.recoveryReview && !recoveryReviewTools.has(tool.name)) throw new Error('本轮权限仅限核验已有交付。');
         if (this.workMode === 'plan' && !this.planNames.has(tool.name))
@@ -657,6 +668,7 @@ export class PiEngine {
         (name) =>
           workVoiceToolAllowed(this.workVoice,name) &&
           (!this.recoveryReview || recoveryReviewTools.has(name)) &&
+          (!this.jobWake || name !== 'start_job') &&
           (this.workMode !== 'plan' || this.planNames.has(name)) &&
           (this.supportsImages || name !== 'read_image') &&
           (!this.noTerminal || !commandTools.has(name)),
@@ -670,9 +682,10 @@ export class PiEngine {
     return this.tools.filter((tool) => tool !== this.advisor?.tool);
   }
   // Preserve the SDK's request queue. Only the input being consumed may change the tool list.
-  private applyToolScope(input: Pick<Send, 'noTerminal'> & { id?:string; recoveryReview?: true }, report?: Send) {
+  private applyToolScope(input: Pick<Send, 'noTerminal'> & { id?:string; recoveryReview?: true }, report?: Send, jobWake?: JobFeedback) {
     const workVoice=workVoiceKind(input.id);
-    if (this.workVoice===workVoice && this.noTerminal === !!input.noTerminal && this.recoveryReview === !!input.recoveryReview && this.report === report) return;
+    if (this.workVoice===workVoice && this.noTerminal === !!input.noTerminal && this.recoveryReview === !!input.recoveryReview && this.report === report && this.jobWake === jobWake) return;
+    this.jobWake = jobWake;
     this.workVoice=workVoice;
     this.report = report;
     this.noTerminal = !!input.noTerminal;
@@ -735,6 +748,13 @@ export class PiEngine {
           timestamp: clock, content: '本次输入的本地时间 ' + new Date(clock).toString(),
         }, m];
       }
+      if (m.role === 'custom' && m.customType === 'friend_job_feedback') {
+        // Retain this exact trigger across diagnostic tool calls, dropping it on
+        // a new input. A later wake must never inherit a prior job's output.
+        if (!this.jobWake || this.jobWake.failures[0]?.jobId !== m.details) return [];
+        return [{ ...m, content: jobFeedbackContext(this.jobWake.failures, true) }];
+      }
+      if (m.role === 'assistant' && 'forestSilentJob' in m && m.forestSilentJob === true) return [];
       if (m.role !== 'custom' || m.customType !== 'forest_child_report') return [m];
       if (!this.report || m.details !== this.report.id) return [];
       return [
@@ -773,6 +793,13 @@ export class PiEngine {
           timestamp: current.message.timestamp,
         });
     }
+    // Only the live agent sees bounded, redacted job output. Pi persists a
+    // content-free marker on idle wake, never the receipt or a new user entry.
+    const failures = !this.aborting && !this.inputs.length ? [...this.jobReceipts.values()] : [];
+    if (failures.length) projected.push({
+      role: 'custom', customType: 'friend_job_feedback', display: false, details: {},
+      content: jobFeedbackContext(failures, false), timestamp: Date.now(),
+    });
     // Keep the receipt out of provider adapters and third-party context projections.
     let visible = projected.flatMap((message): typeof projected => {
       if (message.role === 'toolResult' && message.toolName === 'codemode' &&
@@ -797,6 +824,10 @@ export class PiEngine {
       beforeStream: (context, options) => {
         // Check the final request after Pi resolves loadouts and other extension output.
         this.checkReplyRoom?.(context.messages);
+        if (failures.length) {
+          for (const item of failures) this.jobReceipts.delete(item.jobId);
+          this.emit({ type: 'jobsReceived', jobIds: failures.map(item => item.jobId) });
+        }
         return options;
       },
     };
@@ -883,6 +914,11 @@ export class PiEngine {
       }
       this.spawnedThisTurn.clear();
       this.userEntryId = entry.id;
+      this.jobReceipts.clear();
+      // Inputs carrying temporary permissions or live context need their own
+      // revalidation. An idle notification cannot restore those grants.
+      this.jobWakeAllowed = !!input && !input.internal && !input.recheckContext && !input.taskOrigin &&
+        !input.noTerminal && !input.mmxInteractive;
       this.plans?.begin(input?.internal ? undefined : this.redact(item?.text ?? ''));
       this.perceptionClasses = [];
       this.declinedPerception.clear();
@@ -1079,7 +1115,7 @@ export class PiEngine {
       }
     }
     if (event.type === 'message_update' && event.assistantMessageEvent.type === 'text_delta') {
-      this.delta(event.assistantMessageEvent.delta);
+      if (!this.jobWake) this.delta(event.assistantMessageEvent.delta);
     } else if (event.type === 'message_end') {
       const message = event.message;
       // Pi persists this same message immediately after its public event. The provider
@@ -1128,6 +1164,10 @@ export class PiEngine {
         // An upstream error can echo an Authorization value. Pi appends this object after listeners run.
         Object.assign(message, this.sanitize(message));
         if (message.role === 'assistant') {
+          if (this.jobWake && message.stopReason === 'stop' &&
+              !message.content.some(p => p.type === 'toolCall') &&
+              message.content.flatMap(p => p.type === 'text' ? [p.text] : []).join('').trim() === silentJobReply)
+            Object.assign(message, { content: [], forestSilentJob: true });
           const stamp = takeContextStamp(message);
           if (stamp) Object.assign(message, { forestContext: stamp });
           if (this.report) Object.assign(message, { forestChildReport: true });
@@ -1550,7 +1590,7 @@ export class PiEngine {
     };
   }
 
-  private async run(input: Send | Extract<ToWorker, { type: 'quotaResume' }>) {
+  private async run(input: Send | JobFeedback | Extract<ToWorker, { type: 'quotaResume' }>) {
     if (input.type === 'send' && !input.internal) this.loopGuard?.reset();
     this.running = true;
     // Preflight compaction may precede the user entry. A queued steer or
@@ -1567,7 +1607,8 @@ export class PiEngine {
     let restoreCompaction: (() => void) | undefined;
     try {
       const report = input.type === 'send' && input.internal && input.childReport ? input : undefined;
-      this.applyToolScope(input.type==='quotaResume' ? {id:input.workVoiceRequestId,noTerminal:input.noTerminal} : input, report);
+      this.applyToolScope(input.type === 'quotaResume' ? { id: input.workVoiceRequestId, noTerminal: input.noTerminal }
+        : input.type === 'jobFeedback' ? { id: input.requestId } : input, report, input.type === 'jobFeedback' ? input : undefined);
       if (report) {
         if (hasWaitFields(report)) this.waitReport = isolateWaitReport(this.session, this.sid, report);
         this.spawnedThisTurn.clear();
@@ -1577,7 +1618,7 @@ export class PiEngine {
           { customType: 'forest_child_report', content: report.text, display: false, details: report.id },
           { triggerTurn: true },
         );
-      } else if (input.type === 'quotaResume') {
+      } else if (input.type === 'quotaResume' || input.type === 'jobFeedback') {
         // Reuse Pi's persisted branch and the user's original entry. Do not resubmit
         // the original prompt, material, or a tool call on a timer.
         const last = this.session.sessionManager
@@ -1586,7 +1627,7 @@ export class PiEngine {
         if (
           !last ||
           last.type !== 'message' ||
-          last.id !== input.entryId ||
+          last.id !== (input.type === 'quotaResume' ? input.entryId : this.userEntryId) ||
           !this.session.messages.includes(last.message)
         )
           throw Error('待继续的消息已不在当前上下文中，请核对进度。');
@@ -1599,18 +1640,26 @@ export class PiEngine {
         this.plans?.begin(this.redact(displayMessage(last)?.text ?? ''));
         this.delivery?.begin(last.id);
         this.approvalRevision = input.revision;
-        if (input.context && last.message.role === 'user')
-          this.taskContext = { entryId: last.id, message: last.message, facts: input.context };
-        this.advisor?.beginUser(last.id);
-        await this.session.sendCustomMessage(
-          {
-            customType: 'friend_quota_resume',
-            display: false,
-            content:
-              '模型请求被限流后恢复。继续处理上次未完成的请求，先核对已有回执与成果，避免重复执行已完成的工作或外部操作。',
-          },
-          { triggerTurn: true },
-        );
+        if (input.type === 'jobFeedback') {
+          await this.session.sendCustomMessage(
+            { customType: 'friend_job_feedback', display: false, content: '[Friend · 本地命令结果]',
+              details: input.failures[0].jobId },
+            { triggerTurn: true },
+          );
+        } else {
+          if (input.context && last.message.role === 'user')
+            this.taskContext = { entryId: last.id, message: last.message, facts: input.context };
+          this.advisor?.beginUser(last.id);
+          await this.session.sendCustomMessage(
+            {
+              customType: 'friend_quota_resume',
+              display: false,
+              content:
+                '模型请求被限流后恢复。继续处理上次未完成的请求，先核对已有回执与成果，避免重复执行已完成的工作或外部操作。',
+            },
+            { triggerTurn: true },
+          );
+        }
       } else {
         const images = input.images?.map((image) => ({ ...image, type: 'image' as const }));
         restoreCompaction = this.protectNextReply(input);
@@ -1632,14 +1681,15 @@ export class PiEngine {
       restoreCompaction?.();
       this.advisor?.finish();
       this.approvedPlanCall = undefined;
-      const quota = this.waitReport ? {} : this.quotaSignal();
+      const quota = this.waitReport || this.jobWake ? {} : this.quotaSignal();
       try {
         this.waitReport?.restore();
       } catch (error) {
         this.failure ??= this.error(error);
       }
       this.waitReport = undefined;
-      if (this.report || this.recoveryReview || this.workVoice) this.applyToolScope({});
+      if (this.report || this.recoveryReview || this.workVoice || this.jobWake) this.applyToolScope({});
+      this.jobReceipts.clear();
       this.taskContext = undefined;
       this.companionData = [];
       this.companionContextRequestId = undefined;
@@ -1706,6 +1756,23 @@ export class PiEngine {
       if (!accept) return;
       accept(cmd);
       if (cmd.acknowledge) this.emit({ type: 'ack', id: cmd.id, status: 'sent' });
+      return;
+    }
+    if (cmd.type === 'jobFeedback') {
+      const last = this.session.sessionManager.getBranch()
+        .findLast(e => e.type === 'message' && e.message.role === 'user');
+      const stamp = last?.type === 'message' && (last.message as { forestInput?: InputStamp }).forestInput;
+      if (this.busy || this.aborting || this.inputs.length || this.recoveryReview || this.report ||
+          this.noTerminal || this.workMode === 'plan' || this.approvalRevision !== cmd.revision ||
+          this.running === cmd.wake || !stamp || stamp.cancelled || stamp.sid !== this.sid ||
+          stamp.requestId !== cmd.requestId || stamp.piSessionId !== this.session.sessionManager.getSessionId() ||
+          last?.type !== 'message' || last.id !== this.userEntryId || !this.session.messages.includes(last.message) ||
+          !cmd.failures.length || (cmd.wake && !this.jobWakeAllowed)) {
+        if (cmd.wake && !this.running) this.emit({ type: 'settled', aborted: false });
+        return;
+      }
+      if (cmd.wake) return this.run(cmd);
+      for (const item of cmd.failures) this.jobReceipts.set(item.jobId, item);
       return;
     }
     if (cmd.type === 'send') return this.submit(cmd);

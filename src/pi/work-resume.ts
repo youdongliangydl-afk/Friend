@@ -23,6 +23,17 @@ export function verificationAnchor(view: View) {
   }
 }
 
+/** The original turn's user message is the only valid target for preview. */
+export function interruptedTurnStart(view: View) {
+  const anchor = verificationAnchor(view);
+  if (!anchor) return;
+  for (let i = view.messages.indexOf(anchor) - 1; i >= 0; i--) {
+    const message = view.messages[i];
+    if (message.priorWorkspace || message.backgroundStart !== undefined || message.finalAnswer) return;
+    if (message.role === 'user') return message.entryId ? message : undefined;
+  }
+}
+
 // The host allocates this ID. Supplying the prefix can only narrow access.
 // Test scripts have effects of their own and require separate confirmation.
 export const verificationPrefix = 'work-recheck-';

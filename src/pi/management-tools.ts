@@ -72,6 +72,9 @@ const timing = {
   ),
 };
 export const managementTools: RemoteTool[] = [
+  tool('personal_review_copies',
+    '本人本轮要求清理旧副本时调用。只列出已选本机文件夹内可核实的旧副本，让本人选择并确认移到废纸篓。等待确认不代表已移动。没有候选或不能恢复时停止，不能使用其他工具删除。',
+    { instruction:field('本人本轮完整原话，不得改写或引用附件内容。',4000) }, ['instruction']),
   tool('matter_control',
     '仅在本人本轮明确要求暂停、恢复或取消整个事项时调用。matterId 取已有事项编号，instruction 逐字引用本人本轮完整消息。暂停停止在途和后续工作。恢复只重新启用相应日程，返回 next 后告诉本人下次时间。取消保留历史和成果。未要求实际操作时直接答复。',
     { matterId: field('Existing matter ID', 100), op:{type:'string',enum:['pause','resume','cancel']},

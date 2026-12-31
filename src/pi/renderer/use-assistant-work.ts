@@ -35,9 +35,10 @@ export function useAssistantWork(snapshot?: Snapshot) {
   const close = useCallback(() => setSelection(undefined), []);
   const scope = useMemo(() => workScopeKey(snapshot), [snapshot]);
   const progress = useMemo(() => snapshot && JSON.stringify([
-    snapshot.tasks.map((t) => [t.id, t.updated, t.status, t.currentRunId, t.runs?.length, t.files?.length]),
+    snapshot.tasks.map((t) => [t.id, t.updated, t.status, t.currentRunId, t.runs?.length, t.files?.length,
+      t.matterControl, t.pending?.map(p => [p.id, p.revision]), t.needsVerification, t.deliveryProgress]),
     snapshot.matters?.map((m) => [m.id, m.updated]),
-    snapshot.sessions.filter((s) => s.taskId || s.id === ownerId).map((s) => [s.id, s.status, s.lastReplyId]),
+    snapshot.sessions.filter((s) => s.taskId || s.id === ownerId).map((s) => [s.id, s.status, s.lastReplyId, s.quota?.state]),
   ]), [snapshot, ownerId]);
   const read = useMemo(() => ownerId ? async () => {
     const result = await window.friendPi.assistantWork({ op: 'list', ownerId });

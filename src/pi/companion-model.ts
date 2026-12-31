@@ -36,7 +36,7 @@ export const companionContextChanged = '引用或感知范围已变化。请重�
 
 const desktopTools = new Set(['doro_inbox', 'doro_update_draft', 'doro_follow_up',
   'doro_today', 'doro_task_template', 'project_progress', 'mcp_call', 'tool_search',
-  'task_list', 'task_inspect', 'personal_followup', 'personal_revise', 'task_review', 'matter_control']);
+  'task_list', 'task_inspect', 'personal_followup', 'personal_revise', 'task_review', 'personal_review_copies', 'matter_control']);
 
 export function companionToolData(name: string, args?: Record<string, unknown>): DataClass[] {
   if (name === 'remember' || name === 'doro_recall') return ['memory'];

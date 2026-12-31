@@ -25,7 +25,10 @@ async function bundle() {
       const catalog=Array.from({length:12},(_,i)=>({id:'sample-'+i,denied:i===1}));
       const account={company:'custom',accountId:'local',label:'本机目录',baseUrl:'https://fixture.invalid',
         api:'openai-completions',provider:'custom',method:'key',state:'active',region:'本机',profiles:[],catalog};
-      const settings={permission:'ask',defaultMode:'steer',profiles:[],webProvider:'duckduckgo',webConfigured:false,
+      const settings={permission:'ask',defaultMode:'steer',
+        // Only manual profiles expose a menu visibility switch in the service overview.
+        profiles:[{id:'manual',model:'fixture',provider:'custom',baseUrl:'https://manual.invalid/v1',api:'openai-completions'}],
+        webProvider:'duckduckgo',webConfigured:false,
         modelAccounts:{services:[account],defaults:{}}};
       const act=async a=>{
         if(a.op==='manage')return {account,catalog};
@@ -141,14 +144,27 @@ test('model forms in the actual settings window and first connection', {
       });
     }
   }
-  await t.test('preferences keep the native follow-up radios and the original switch size',async()=>{
+  await t.test('preferences keep the segmented follow-up radios and the original switch size',async()=>{
     await show('general');
     const choices=p.locator('.pi-followup-choices input[type=radio]');
     await choices.first().waitFor();
     const toggle=p.locator('.pi-settings-panel .pref-switch:visible').first();
     t.diagnostic(JSON.stringify({followUp:await sizes(choices),toggle:await sizes(toggle)}));
     assert.deepEqual(await sizes(toggle),[[35,20]]);
-    assert.deepEqual(await sizes(choices),[[14,14],[14,14]]);
+    // Compact settings hide native inputs and draw the segments on their labels.
+    assert.deepEqual(await sizes(choices),[[1,1],[1,1]]);
+    assert.deepEqual(await choices.evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el).opacity)),['0','0']);
+    assert.ok(await choices.first().isChecked());
+    const segments=p.locator('.pi-followup-choices label');
+    assert.equal(await segments.count(),2);
+    for(const segment of await segments.all()){
+      await segment.scrollIntoViewIfNeeded();
+      assert.ok(await segment.evaluate(el=>{
+        const r=el.getBoundingClientRect();
+        return r.width>=28 && r.height>=20 && el.scrollWidth<=el.clientWidth+1 &&
+          el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+      }));
+    }
   });
   await t.test('model catalog preserves checkbox size, selection and disabled rows',async()=>{
     await show('model');

@@ -47,13 +47,14 @@ export function WorkDetails(props:{view:View;sessions:Session[];jobs:()=>void;si
       const folder=path.includes('/') ? path.slice(0,path.lastIndexOf('/')) : view.session.workspace.split('/').pop() || '项目';
       const group=folders.get(folder) ?? []; group.push(path); folders.set(folder,group);
     }
-    const row=(key:string,text:string,action:()=>void,icon?:ReactNode,status?:string)=>
-      <button type="button" key={key} title={text+(status?' · '+status:'')} onClick={()=>{show(false);action();}}>{icon}<span>{text}</span>{status && <i aria-label={status} data-state={status}/>}</button>;
+    const row=(key:string,text:string,action:()=>void,icon?:ReactNode,status?:string,tree?:string)=>
+      <button type="button" key={key} title={text+(status?' · '+status:'')} onClick={()=>{show(false);action();}}>{icon}<span>{text}</span>{tree && <code className="pwb-overview-tree" title={tree}>{tree}</code>}{status && <i aria-label={status} data-state={status}/>}</button>;
     return <div className="work-detail-sheet" ref={panel} role="region" aria-label="会话任务详情" style={{top:(anchor.current?.getBoundingClientRect().bottom??40)+9,right:Math.max(12,window.innerWidth-(anchor.current?.getBoundingClientRect().right??window.innerWidth)-32)}}>
       <Group name="后台任务">{failed?<small>无法读取后台任务</small>:jobs.map(j=>row(j.jobId,j.command,props.jobs,undefined,({running:'运行中',completed:'已完成',failed:'失败',timeout:'超时',stopped:'已停止'})[j.status]))}</Group>
       <Group name="侧边对话">{chats.map(s=>row(s.id,s.title,()=>props.side(s.id),<Icon name="chat" size={16}/>))}</Group>
       <Group name="进度">{steps.map((step,index)=><button type="button" key={step.id} data-step={step.status} title={step.text} onClick={()=>{show(false);props.progress();}}><b>{step.status==='completed'?'✓':index+1}</b><span>{step.text}</span></button>)}</Group>
-      <Group name="Subagents">{agents.map(s=>row(s.id,s.title,()=>props.child(s.id),<Icon name="smart" size={16}/>,s.status==='running'?'运行中':s.status==='idle'?'空闲':s.status==='waiting'?'等待中':s.status))}</Group>
+      <Group name="Subagents">{agents.map(s=>row(s.id,s.title,()=>props.child(s.id),<Icon name="smart" size={16}/>,s.status==='running'?'运行中':s.status==='idle'?'空闲':s.status==='waiting'?'等待中':s.status,
+        s.workspace !== view.session.workspace ? s.delegationWorktreeName : undefined))}</Group>
       <Group name="交付物">{[...folders].map(([dir,paths])=><details open key={dir}><summary title={dir}>{dir}</summary>{paths.map(path=>row(path,path.split('/').pop()!,()=>props.file(path),<Icon name="file" size={16}/>))}</details>)}</Group>
     </div>;
   }

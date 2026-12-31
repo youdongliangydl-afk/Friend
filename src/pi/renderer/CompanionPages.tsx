@@ -8,6 +8,8 @@ import { CompanionOutgoing } from './CompanionOutgoing';
 import { errorText } from './personal-bridge';
 import { personalMatches } from './personal-matter-view';
 import { coverFor, day, usePreparationGallery, visiblePreparations } from './preparation-gallery';
+import { WatchMatter } from './PersonalWatch';
+import { watchStates } from './personal-watch';
 
 type PreparedProps = CompanionProps & {
   onMatters?: () => void;
@@ -200,7 +202,7 @@ function Gallery({ view, run, onChat, onMatters, gallery, focusedId }: PreparedP
             onChange={event => setQuery(event.target.value)} />
         </label>}
         {atLimit(view) ? <LimitNotice /> : view.status && <p className="companion-page-status" role="status">{view.status}</p>}
-        {hidden && <div className="gallery-undo" role="status"><span>已忽略「{hidden.title}」</span>
+        {hidden && !hidden.watchId && <div className="gallery-undo" role="status"><span>已忽略「{hidden.title}」</span>
           {gallery.undo && <button type="button" className="companion-button is-link" onClick={gallery.undo}>撤回</button>}
         </div>}
         <Message error={gallery.issue} />
@@ -255,18 +257,22 @@ function Gallery({ view, run, onChat, onMatters, gallery, focusedId }: PreparedP
 
 function matterEntries(view: CompanionView, query: string) {
   const all = !query.trim();
+  const watches = (view.watches ?? []).filter(watch => all || personalMatches(query,
+    watch.title, watchStates[watch.state], watch.reason ?? '', when(watch.deadline), watch.result?.summary ?? '',
+    ...watch.targets.map(t => t.object), ...(watch.result?.drafts ?? []).map(d => d.title),
+    ...(watch.archived ?? []).map(d => d.title)));
   const goals = view.goals.filter(item => all || personalMatches(query, item.title, goalLabels[item.state],
     when(item.deadline), item.progress, item.next, ...item.stages.map(stage => stage.title), ...item.results.map(result => result.title)));
-  const adopted = view.preparations.filter(item => item.state === 'adopted' && !item.goalId &&
+  const adopted = view.preparations.filter(item => item.state === 'adopted' && !item.goalId && !item.watchId &&
     (all || personalMatches(query, item.title, item.reason, item.source, '已采用', when(item.adoptedAt))));
   const archives = (view.restoredMatters ?? []).filter(item => all || personalMatches(query, item.title, item.goal,
     when(item.updated), ...item.tasks.map(task => task.title), ...item.reports.map(report => report.title)));
-  return { goals, adopted, archives };
+  return { goals, adopted, archives, watches };
 }
 
 export function companionMatterCount(view: CompanionView, query = '') {
-  const { goals, adopted, archives } = matterEntries(view, query);
-  return goals.length + adopted.length + archives.length;
+  const { goals, adopted, archives, watches } = matterEntries(view, query);
+  return goals.length + adopted.length + archives.length + watches.length;
 }
 
 function MatterRow({ icon, title, summary, badge, children, focused }: {
@@ -324,9 +330,18 @@ function ArchiveDetails({ item }: { item: PortableMatter }) {
   </div>;
 }
 
-export function CompanionMatters({ view, onChat, query = '', focusedId }: MattersProps) {
-  const { goals, adopted, archives } = matterEntries(view, query);
+export function CompanionMatters({ view, run, onChat, onSettings, query = '', focusedId }: MattersProps) {
+  const { goals, adopted, archives, watches } = matterEntries(view, query);
   return <div className="companion-matters" key={view.owner}>
+    {!!watches.length && <section className="companion-matters__group">
+      <h3>跟进安排</h3>
+      {watches.sort((a, b) => b.updated - a.updated).map(watch =>
+        <MatterRow key={watch.id} icon="schedule" title={watch.title} focused={focusedId === watch.id}
+          summary={when(watch.deadline) + ' 截止'}
+          badge={<Badge tone={watch.state === 'active' ? 'green' : 'muted'}>{watchStates[watch.state]}</Badge>}>
+          <WatchMatter key={watch.version} watch={watch} view={view} run={run} onSettings={onSettings}/>
+        </MatterRow>)}
+    </section>}
     {!!goals.length && <section className="companion-matters__group">
       <h3>长期目标</h3>
       {goals.sort((a, b) => b.updated - a.updated).map(goal => <MatterRow key={goal.id} icon="goal" title={goal.title} focused={focusedId === goal.id}

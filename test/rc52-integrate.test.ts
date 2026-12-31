@@ -174,7 +174,7 @@ test('read-only partial matter has no quote button or active quote marker in eit
   assert.doesNotMatch(list, /data-selected="true"|内部工作/);
   for (const reference of ['matter:m', 'matter:other', undefined]) {
     const detail = rail(view, 'matter:m', reference);
-    assert.match(detail, /部分项目授权已变化/);
+    assert.match(detail, /部分资料授权已变化/);
     assert.doesNotMatch(detail, /在主对话引用|主对话持续引用中|data-linked="true"|内部工作/);
   }
   assert.match(rail(view, 'matter:other', 'matter:other'), /主对话持续引用中/);

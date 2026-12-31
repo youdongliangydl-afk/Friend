@@ -66,15 +66,16 @@ test('lost receipt can be checked in the same account’s newly authorized Sent 
     view: { owner, outgoing: h.view() } as CompanionView, run: async () => { throw Error('must not send'); },
   }));
   assert.match(review, /截止/);
-  assert.match(review, /仅授权这一次/);
+  assert.match(review, /仅文字，无附件.*确认发送这一次/s);
   assert.match(review, /from@example.invalid/);
   await h.confirm(id);
   h.restart();
   await h.verify(id);
-  assert.equal(h.view().receipts[0].verification, 'missing');
+  assert.equal(h.view().receipts[0].verification, 'unavailable');
+  assert.deepEqual(h.reads, [], 'do not inspect an Inbox even if connected');
   h.sentFolder();
   await h.verify(id);
-  assert.deepEqual(h.reads, [['收件箱'], ['已发送']]);
+  assert.deepEqual(h.reads, [['已发送']]);
   assert.equal(h.view().receipts[0].verification, 'matching');
   assert.equal(h.view().receipts[0].status, 'unknown');
   await assert.rejects(h.preview(), /仍在核实/);

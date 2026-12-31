@@ -3,7 +3,7 @@ import { registerHooks } from 'node:module';
 import test, { after } from 'node:test';
 import { createElement as h } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { Settings, Snapshot, TerminalTaskSummary } from '../src/pi/shared';
+import type { Session, Settings, Snapshot, TerminalTaskSummary } from '../src/pi/shared';
 
 const styles = registerHooks({
   load(url, context, next) {
@@ -42,22 +42,38 @@ function actions(html: string) {
 }
 const labels = (markup: string) => [...markup.matchAll(/<button [^>]*aria-label="([^"]+)"/g)].map(match => match[1]);
 
-test('Work places new chat alone above the four tools, with search first in keyboard order', () => {
+test('Work places new chat alone above the five tools, with search first in keyboard order', () => {
   const work = sidebar();
   const nav = actions(work);
   const [first, second] = nav.split('<div class="work-navigation-tools">');
   assert.deepEqual(labels(first), ['新建会话', '新建项目']);
-  assert.deepEqual(labels(second), ['搜索会话', '插件与技能', '定时任务', '终端任务']);
-  assert.equal(second.match(/<svg /g)?.length, 4);
+  assert.deepEqual(labels(second), ['搜索会话', '插件与技能', '定时任务', '终端任务', '审核']);
+  assert.equal(second.match(/<svg /g)?.length, 5);
+  assert.match(second, /aria-label="审核" title="审核" aria-pressed="false"/);
   assert.equal(second.replace(/<[^>]+>/g, '').trim(), '');
   assert.match(second, /^<button [^>]*class="pi-nav-button work-find"/);
-  assert.equal(nav.match(/<button type="button"/g)?.length, 6);
-  assert.equal(nav.match(/<svg /g)?.length, 6);
+  assert.equal(nav.match(/<button type="button"/g)?.length, 7);
+  assert.equal(nav.match(/<svg /g)?.length, 7);
   assert.equal(nav.replace(/<[^>]+>/g, '').trim(), '新建会话⌘N');
   assert.doesNotMatch(nav, /disabled|tabindex|<details|<summary/i);
   assert.doesNotMatch(work, /work-secondary|更多工具/);
   assert.ok(work.indexOf('和 校对助理 对话') > work.indexOf('</nav>'));
   assert.doesNotMatch(sidebar({}, 'personal'), /work-navigation-actions|pi-terminal-overview-trigger/);
+});
+
+test('审核 counts actionable session IDs once, even before filtering, and hides zero', () => {
+  const session: Session = { id:'one', title:'计划', kind:'chat', workspace:'/甲', model:'test',
+    created:1, updated:1, permission:'ask', pinned:false, archived:false, status:'waiting', workReview:true };
+  const quota = {state:'confirm' as const, resetAt:1, queuedAt:1, token:'test'};
+  const nav = actions(sidebar({sessions:[
+    {...session, quota}, {...session, id:'two', status:'idle', workReview:undefined, quota},
+    {...session, id:'archived', archived:true}, {...session, id:'managed', managed:true},
+    {...session, id:'side', parentId:'one', sideChat:true}, {...session, id:'auto', workReview:undefined},
+    {...session, id:'expired', status:'running'},
+  ]}));
+  assert.match(nav, /aria-pressed="false" aria-description="2 个会话待审核"/);
+  assert.match(nav, /class="work-review-count" aria-hidden="true">2<\/span>/);
+  assert.doesNotMatch(actions(sidebar()), /work-review-count|个会话待审核/);
 });
 
 test('Work hints follow the configured shortcuts, disabled shortcuts and enabled schedule count', () => {

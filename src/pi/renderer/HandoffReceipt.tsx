@@ -20,14 +20,16 @@ export function HandoffScope({ value, onChange, busy }: {
   </section>;
 }
 
-export function HandoffReceipt({ task, browse, reclaim }: {
-  task: Task; browse: () => void; reclaim: () => Promise<void>;
+export function HandoffReceipt({ task, browse, stopFollowup }: {
+  task: Task; browse: () => void; stopFollowup: () => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState<string>();
+  const [error, setError] = useState(false);
   const handoff = task.handoff;
   const result = handoffResult(task);
   if (!handoff) return null;
-  const label = task.needsVerification ? '需要核对' : task.status === 'done' ? '已完成' :
+  const label = handoff.stopped ? '已停止跟进' : task.needsVerification ? '需要核对' : task.status === 'done' ? '已完成' :
     task.status === 'review' ? '正在核对' : task.status === 'paused' ? '已暂停跟进' :
     ['failed', 'stopped', 'missed'].includes(task.status) ? '跟进未完成' : '我正在跟进';
   return <article className="pi-ho-receipt" id={'msg-' + handoffId(task)} data-message-id={handoffId(task)}>
@@ -39,12 +41,25 @@ export function HandoffReceipt({ task, browse, reclaim }: {
       <footer>
         <span><Icon name="shield" size={16}/>{handoff.permissions.length ?
           '逐项确认 · ' + handoff.permissions.map(p => handoffOptions[p]).join('、') : '仅查看原对话和交付'}</span>
-        <button type="button" onClick={browse}><Icon name="eye" size={15}/>查看工作台（只读）</button>
-        <button type="button" disabled={busy} onClick={async () => {
-          setBusy(true);
-          try { await reclaim(); } finally { setBusy(false); }
-        }}>{busy ? '正在接管…' : '我来接管'}</button>
+        <button type="button" onClick={browse}><Icon name="eye" size={15}/>查看事项</button>
+        {!handoff.stopped && !confirm && <button type="button" disabled={!handoff.controlVersion || busy}
+          onClick={() => { setError(false); setConfirm(handoff.controlVersion); }}>停止助理跟进</button>}
       </footer>
+      {!handoff.stopped && confirm && <section className="pi-ho-confirm" aria-label="停止跟进">
+        {confirm === handoff.controlVersion ? <>
+          <strong>停止跟进「{task.topic}」？</strong>
+          <p>停止执行和后续核对，保留原对话和文件。已经提交的操作不会撤回。</p>
+        </> : <p role="alert">交接状态已变化，请重新核对。</p>}
+        <footer>
+          <button type="button" disabled={busy} onClick={() => setConfirm(undefined)}>取消</button>
+          {confirm === handoff.controlVersion && <button type="button" disabled={busy} onClick={async () => {
+            setBusy(true);
+            try { await stopFollowup(); } catch { setError(true); }
+            finally { setConfirm(undefined); setBusy(false); }
+          }}>{busy ? '正在停止跟进…' : '确认停止跟进'}</button>}
+        </footer>
+      </section>}
+      {error && !handoff.stopped && <p role="alert">未能确认停止，请重新查看事项进度。</p>}
     </div>
   </article>;
 }

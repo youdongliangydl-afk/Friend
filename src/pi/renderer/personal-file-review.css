@@ -1,0 +1,102 @@
+/* Personal file approvals and versioned trash decisions. */
+.pi-app .pa-file-review:is(.pi-pending-card, .pi-board-decision) {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--pa-edge, var(--pi-line));
+  border-radius: 14px;
+  background: var(--pa-card, var(--pi-paper));
+  color: var(--pi-ink);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.pa-file-review.pi-board-decision, .pa-file-review > .pi-pending-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 0;
+  font-size: inherit;
+}
+.pa-status-content.pa-decision-list:has(.pa-file-review) .pi-board-decision.pa-file-review {
+  padding: 10px 0 0;
+  border: 0;
+}
+.pa-file-target {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  min-width: 0;
+}
+.pa-file-target svg {
+  flex: none;
+  box-sizing: content-box;
+  padding: 8px;
+  background: var(--pa-light, var(--pi-surface));
+  color: var(--pa-accent, var(--pi-brand));
+  border-radius: 10px;
+}
+.pa-file-target strong { font-size: 15px; font-weight: 600; white-space: pre-wrap; }
+.pa-file-review .pa-file-target small {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  font-size: 12px;
+  color: var(--pi-secondary);
+  white-space: pre-wrap;
+}
+.pa-file-target[data-destination] {
+  padding-top: 10px;
+  border-top: 1px solid var(--pi-line);
+}
+.pa-file-review .pi-pending-body p, .pa-file-review .pi-pending-preview { margin: 0; }
+.pa-file-review .pa-file-impact { color: var(--pi-warning); font-size: 12px; }
+.pa-file-review details summary {
+  color: var(--pa-accent, var(--pi-brand));
+  cursor: pointer;
+  font-weight: 500;
+}
+.pa-file-review summary small { margin-inline-start: 10px; color: var(--pi-secondary); font-size: 12px; }
+.pa-file-review .pi-code-diff {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 10px;
+  margin: 8px 0 0;
+  max-height: none;
+}
+.pa-file-review .pi-code-diff small { margin: 0; }
+.pa-file-review details pre, .pa-file-diff {
+  margin: 0;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--pi-surface);
+  color: var(--pi-ink);
+  font: 12px/1.65 ui-monospace, monospace;
+  white-space: pre-wrap;
+}
+.pa-file-review details pre { margin-top: 6px; max-height: 160px; overflow: auto; }
+.pa-file-diff code { display: flex; gap: 12px; }
+.pa-file-diff code span {
+  flex: none;
+  color: var(--pi-danger);
+  font: 500 12px/1.65 system-ui;
+}
+.pa-file-diff .pa-file-added span { color: light-dark(#147456, #81d6ae); }
+.pa-file-review:is(.pi-pending-card, .pi-board-decision) .pi-pending-actions {
+  position: static;
+  margin: 0;
+  gap: 8px;
+}
+.pa-file-review .pi-button { padding: 6px 11px; border-radius: 9px; }
+.pa-file-review .pi-primary { color: white; background: var(--pa-send, var(--pi-brand)); }
+.pa-file-review .pi-primary:hover:not(:disabled) {
+  color: white;
+  background: color-mix(in srgb, var(--pa-send, var(--pi-brand)) 88%, black);
+}
+.pa-file-review .pa-file-destructive {
+  color: var(--pi-danger);
+  border-color: color-mix(in srgb, var(--pi-danger) 35%, var(--pi-line));
+  font-weight: 600;
+}
+.pa-file-review .pa-file-destructive:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--pi-danger) 8%, var(--pi-paper));
+}

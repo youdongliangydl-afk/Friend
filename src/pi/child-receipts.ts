@@ -1,3 +1,4 @@
+import { delegationWorkspace } from './delegation-worktree';
 import { createHash, randomUUID } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
@@ -108,7 +109,7 @@ export class ChildReceipts {
   private scope(owner: StoredSession, child: StoredSession) {
     if (
       child.parentId !== owner.id ||
-      child.workspace !== owner.workspace ||
+      !delegationWorkspace(owner, child) ||
       child.archived ||
       owner.archived ||
       child.kind !== 'chat' ||
@@ -142,7 +143,7 @@ export class ChildReceipts {
       b = profile(child);
     if (!a || !b) return;
     try {
-      return digest([identity(owner.workspace), a, b]);
+      return digest([identity(owner.workspace), a, b, ...(child.delegationWorktree ? [child.delegationWorktree] : [])]);
     } catch {
       return;
     }

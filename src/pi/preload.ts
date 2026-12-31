@@ -81,6 +81,9 @@ const api: Bridge = {
     ipcRenderer.on('pi:jobsChanged', listener);
     return () => ipcRenderer.removeListener('pi:jobsChanged', listener);
   },
+  pickWorktreePath: id => invoke('pickWorktreePath', id),
+  openWorktreeProject: (id, path) => invoke('openWorktreeProject', id, path),
+  workGit: (id, request) => invoke('workGit', id, request),
   terminal: (id, op, input, cols, rows) => invoke('terminal', id, op, input, cols, rows),
   terminalEvent: (cb) => {
     const listener = (_event: unknown, id: string, kind: 'data' | 'exit', data: string) => cb(id, kind, data);
@@ -128,7 +131,8 @@ const api: Bridge = {
   },
   list: (id, dir) => invoke('list', id, dir),
   image: (id, path, expectedHash) => invoke('image', id, path, expectedHash),
-  read: (id, path) => invoke('read', id, path),
+  read: (id, path, workspace) => invoke('read', id, path, workspace),
+  workFileHash: (id, path, workspace) => invoke('workFileHash', id, path, workspace),
   workPdfPage: (id, request) => invoke('workPdfPage', id, request),
   documentPreview: (id, path) => invoke('documentPreview', id, path),
   open: (id, path) => invoke('open', id, path),

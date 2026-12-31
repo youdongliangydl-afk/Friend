@@ -1,0 +1,42 @@
+/* Continuous watch approval and one-off file checks share a visual treatment only. */
+.watch-panel.watch-proposal, .pa-followups[data-once] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 12px 14px;
+  background: var(--pa-card, var(--pi-paper));
+  border: 1px solid var(--pa-edge, var(--pi-line));
+  border-radius: 13px;
+  box-shadow: none;
+}
+.watch-proposal.watch-panel > :is(p, .watch-end, .watch-actions),
+.pa-followups[data-once] > :is(p, ul, .pa-answer-options) { margin: 0; }
+.watch-proposal .watch-choices { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.watch-proposal .watch-choices > div { margin: 0; }
+.watch-proposal .watch-proposal-source {
+  display: grid;
+  grid-template-columns: 3em minmax(0, 1fr);
+  gap: 10px;
+}
+.watch-proposal-source > span, .watch-proposal-end > span {
+  display: inline-block; width: 3em; color: var(--pi-secondary);
+}
+.watch-proposal-end > span { margin-inline-end: 10px; }
+.watch-proposal .watch-sources li { gap: 2px 10px; justify-content: flex-start; }
+.pa-followups[data-once] > .pa-reply__heading {
+  margin: 0; padding: 0; top: 0; background: inherit;
+}
+.pa-followups[data-once] .pa-plan-time {
+  display: flex; flex-wrap: wrap; gap: 8px 16px; font-variant-numeric: tabular-nums;
+}
+.pa-followups[data-once] > ul { list-style: none; padding: 0; }
+.pa-followups[data-once] > ul > li { margin: 0; }
+.pa-followups[data-once] > ul > li + li { margin-top: 8px; }
+.pa-followups[data-once] li span { display: inline; margin-inline-start: 12px; font-size: inherit; }
+.watch-proposal .watch-permissions, .pa-followups[data-once] .watch-permissions {
+  color: var(--pi-secondary); font-size: .94em;
+}
+.watch-proposal > .watch-actions:not([role]), .pa-followups[data-once] > .pa-answer-options {
+  padding-top: 10px;
+  border-top: 1px solid var(--pa-edge, var(--pi-line));
+}

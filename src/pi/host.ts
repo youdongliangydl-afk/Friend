@@ -1,4 +1,5 @@
 import { isSideChat } from './side-chat';
+import { currentDelegationWorktree } from './delegation-worktree';
 import { withdrawalId } from './input-handoff';
 import { readDraft, restoreDraft, saveDraft, validateRestore } from './draft-restore';
 import { ReviewUsage, type ReviewUsageBinding } from './review-usage';
@@ -6,6 +7,7 @@ import { currentTransfer, prepareTransfer, previousAvailable, transferEligible }
 import { RunnerEffects } from './runner-effects';
 import { handoffToolAllowed, type HandoffPermission } from './adoption';
 import { verificationToolAllowed, verifyingWork } from './work-resume';
+import { PersonalFileCopies, reviewPersonalFile, currentPersonalFile, type PersonalFileReview } from './personal-file-copies';
 import { approvalImpact, singleUseApproval } from './approval-safety';
 import { effectDigest, type EffectReply, type ToolAuthority } from './tool-effect-contract';
 import { validatePanel } from './capability-panel';
@@ -82,6 +84,7 @@ import { isHttp413Error } from './renderer/error-retry';
 import { workVoiceKind, workVoiceToolAllowed } from './work-voice-policy';
 import { currentModelError, modelReadinessMessage, recoveryReviewTools, interruptionMessages, sessionInterrupted } from './review-interruption';
 import { quotaModelGuidance } from './quota';
+import { PersonalQuota } from './personal-quota';
 import type { DataClass } from './companion-contract';
 import type { ModelTurn } from './model-turn';
 import {
@@ -174,6 +177,8 @@ export interface HostExtension {
   authorize?(s: Session, req: Pending): boolean | undefined;
 }
 interface PersonalApproval {
+  file?: PersonalFileReview;
+  saving?: boolean;
   owner: string;
   binding: string;
   expired?: true;
@@ -327,7 +332,7 @@ export class PiHost {
   get textMemory() {
     return (this.noteStore ??= new TextMemoryBook(this.catalog.db, this.root));
   }
-  readonly jobs = new ShellJobs(this);
+  readonly jobs = new ShellJobs(this, id => this.reportJobFailures(id));
   readonly materials: ComposerMaterials;
   readonly draftMaterials: DurableMaterials;
   // Desktop rechecks native selections after bounded extraction, before retaining any bytes.
@@ -342,6 +347,7 @@ export class PiHost {
   desktopContext?: (session: StoredSession, requestId: string) => CompanionContext | undefined;
   transientContext?: (session: StoredSession, requestId: string) => string | CompanionContext | undefined;
   private readonly live = new Map<string, Runner>();
+  private readonly personalQuota = new PersonalQuota();
   private readonly panelOnlyQuestions = new WeakSet<Pending>();
   // An approval stays on the original runner. Personal receives only the operation
   // preview, never a session capability, workload or an execution link.
@@ -664,7 +670,44 @@ export class PiHost {
     const runner = this.live.get(id);
     return runner ? [...runner.pending.values()] : [];
   }
-  private approvalBinding(s: StoredSession, r: Runner, req: Pending) {
+  private canSavePersonalCopy(s: StoredSession, r: Runner, req: Pending, path: string) {
+    if (!r.tools.includes('write') || s.disabledTools?.includes('write') || s.readFiles || s.workMode === 'plan' ||
+        !handoffToolAllowed(r.handoffPermissions,'write') || !verificationToolAllowed(r.userRequestId,'write') ||
+        !workVoiceToolAllowed(workVoiceKind(r.userRequestId),'write') ||
+        s.takeover || r.stopping || r.invalidated || r.recoveryReview || this.closed || this.draftOnly?.(s)) return false;
+    const create: Pending = { id:req.id, kind:'approval', title:'另存副本', detail:'', target:join(s.workspace,path),
+      tool:'write', risk:'write', before:'', after:req.after };
+    return this.extension.authorize?.(s, create) === true &&
+      (!s.taskId || this.extension.canPublishProject?.(s,true,[path],true) === true);
+  }
+
+  async savePersonalCopy(owner: string, requestId: string) {
+    this.ensureOpen();
+    if (!owner || !requestId) throw Error('请重新核对本次改动。');
+    const [entry, collision] = this.ownerApprovals(owner,requestId);
+    if (!entry || collision) throw Error('本次改动已失效。');
+    const { session, runner, req, ticket } = entry;
+    const file = ticket.file, effects = runner.effects;
+    if (!file?.destination || !effects || ticket.saving) throw Error('此副本暂时不能保存。');
+    const allowed = () => this.live.get(session.id) === runner && runner.pending.get(req.id) === req &&
+      this.approvalCurrent(session,runner,req,ticket) && this.canSavePersonalCopy(session,runner,req,file.destination!);
+    ticket.saving = true;
+    try {
+      const message = await new PersonalFileCopies(this.catalog.db).save(
+        { owner, session:session.id, workspace:session.workspace },req,file,allowed,
+        { catalog:this.catalog, effects, revision:runner.revision });
+      // Release the old edit as not applied, including any sibling approvals for the same original.
+      ticket.expired = true;
+      if (this.live.get(session.id) === runner && runner.pending.get(req.id) === req) {
+        this.resolveRequest(session,runner,req,false,'user',new ToolFailure(message,'superseded'));
+        for (const other of runner.pending.values())
+          if (this.personalApprovals.has(other) && other.target === req.target) this.withdraw(session,runner,other);
+      }
+      return { message };
+    } finally { ticket.saving = false; }
+  }
+
+  private approvalBinding(s: StoredSession, r: Runner, req: Pending): PersonalApproval | undefined {
     if (!r.userRequestId || r.stopping || r.invalidated || s.archived || !active(s) ||
         !this.extension.managed?.(s) || this.extension.authorize?.(s, req) !== true ||
         this.superseded(s, r, req) || !req.target || !req.callId) return;
@@ -673,7 +716,7 @@ export class PiHost {
     try {
       if (req.tool === 'project_publish') {
         if (!this.approvals.has(req.id) || !r.effects?.publicationCurrent(req.callId)) return;
-      } else if (!r.effects?.approval(req, true) && req.risk !== 'delete') return;
+      } else if (req.risk === 'delete' || !r.effects?.approval(req, true)) return;
     } catch { return; }
     const grant = this.extension.toolAuthority?.(s);
     if (grant === false) return;
@@ -708,7 +751,10 @@ export class PiHost {
   private approvalCurrent(session: StoredSession, runner: Runner, req: Pending, ticket: PersonalApproval) {
     if (ticket.expired) return false;
     try {
-      if (this.approvalBinding(session, runner, req)?.binding === ticket.binding) return true;
+      if (this.approvalBinding(session, runner, req)?.binding === ticket.binding &&
+          // A Shell batch records the owner's answer separately from the all-or-nothing
+          // publication result. Its local confirmation rechecks this file before releasing the batch.
+          (!ticket.file || req.tool === 'project_publish' || currentPersonalFile(session.workspace,ticket.file))) return true;
     } catch {
       // An unreadable original is not permission to use its old preview.
     }
@@ -767,9 +813,11 @@ export class PiHost {
     const pending = background ? [] : this.pending(s.id).filter(req =>
       !this.panelOnlyQuestions.has(req) && !this.personalApprovals.has(req));
     if (s.kind === 'assistant') {
-      for (const { req } of this.ownerApprovals(s.id)) {
+      for (const { session, req, ticket } of this.ownerApprovals(s.id)) {
         const { id, kind, title, detail, tool, target, risk, before, after } = req;
-        pending.push({ id, kind, title, detail, tool, target, risk, before, after });
+        const file = ticket.file;
+        pending.push({ id, kind, title, detail, tool, target, risk, before, after,
+          ...(file && {personalFile:{modified:file.modified, destination:file.destination && join(session.workspace,file.destination)}}) });
       }
     }
     return pending;
@@ -803,6 +851,8 @@ export class PiHost {
   }
   describe(s: StoredSession): Session {
     const visible = publicSession(s);
+    const limitedUntil = this.personalQuota.current(s, this.live.get(s.id)?.userRequestId);
+    if (limitedUntil) visible.personalQuotaUntil = limitedUntil;
     if (visible.error) visible.error = currentModelError(visible.error);
     if (visible.quota) {
       visible.quota = { ...visible.quota, token: this.extension.quotaToken?.(s.id) };
@@ -812,10 +862,18 @@ export class PiHost {
     if (this.extension.managed?.(s))
       return { ...visible, managed: true, permission: this.extension.handoffPermissions?.(s) ? 'ask' : 'allPermissions' };
     const runner = this.live.get(s.id);
-    if (runner && !runner.stopping && !runner.switching && !runner.invalidated && !runner.managedExecution &&
-        !this.extension.isDelegatedChild?.(s)) {
-      const label = workActivityLabel(visible, runner);
-      if (label) visible.workActivity = label;
+    if (runner && !runner.stopping && !runner.switching && !runner.invalidated && !runner.managedExecution) {
+      // Use the same visible requests as the original conversation. A countdown
+      // can be overridden but does not require a reply until it becomes manual.
+      if (runner.ready && runner.child?.connected && !this.closed && !s.archived && s.status === 'waiting' &&
+          s.kind !== 'assistant' && !isSideChat(s) && this.visibleRequests(s).some(req =>
+            !this.superseded(s, runner, req) && (req.kind === 'approval' ||
+              (req.kind === 'question' && req.questionPolicy !== 'auto'))))
+        visible.workReview = true;
+      if (!this.extension.isDelegatedChild?.(s)) {
+        const label = workActivityLabel(visible, runner);
+        if (label) visible.workActivity = label;
+      }
     }
     return visible;
   }
@@ -1205,6 +1263,8 @@ export class PiHost {
   }
   private open(s: StoredSession, initialRequest?: string): Runner {
     this.ensureOpen();
+    if (s.delegationWorktree && !currentDelegationWorktree(s))
+      throw Error('子任务工作树已变化，请先核对原目录。');
     this.preloadCandidate = undefined;
     // Prioritize the real request, including work that starts in the background.
     if (this.preloaded && this.preloaded.id !== s.id) void this.discardPreloaded();
@@ -1592,6 +1652,46 @@ export class PiHost {
       finally { this.disconnectedCoordination.delete(s.id); }
     }
   }
+  // Deliver to the original live worker only. A running turn can include the
+  // receipt in its next request. An idle one may resume that same input once,
+  // without touching the user's queue, draft, approval revision or effect ID.
+  private reportJobFailures(id: string) {
+    const r = this.live.get(id), s = this.catalog.sessions.get(id);
+    const request = r?.userRequestId;
+    if (this.closed || !s || !r?.ready || !request || !r.child?.connected ||
+        s.kind !== 'chat' || s.archived || s.taskId || s.isChild || s.managed || s.takeover ||
+        s.projectDiagnosis || s.readFiles || s.quota || s.workMode === 'plan' ||
+        r.invalidated || r.stopping || r.switching || r.compacting || r.reloadingInstructions ||
+        r.recoveryReview || r.handoffPermissions || r.managedExecution || r.waitGrantTurn ||
+        this.editing.has(id) || this.retiring.has(id) || this.handoffJobs.has(id) ||
+        workVoiceKind(request) || verifyingWork(request) || this.companionControlled(s) ||
+        !['run_shell','start_job','read_job'].every(t => r.tools.includes(t) && !s.disabledTools?.includes(t)))
+      return;
+    const wake = s.status === 'idle';
+    if (!wake && s.status !== 'running' && s.status !== 'waiting') return;
+    const failures = this.jobs.failures(id, request, r.revision, wake);
+    if (!failures.length) return;
+    try {
+      if (this.extension.recoveryReady?.() === false || this.extension.matterExecutionAllowed?.(s) === false ||
+          this.extension.terminalBlocked?.(s) || this.extension.isDelegatedChild?.(s) ||
+          this.extension.managed?.(s) || this.extension.unattended?.(s) ||
+          this.catalog.queue(id).length || !this.catalog.inputs.branchMatches(s, request)) return;
+      if (wake) {
+        if (s.error || s.goal || (s.workMode && s.workMode !== 'normal') || r.pending.size ||
+            r.remotes.size || r.callbacks.size || r.outgoing.length || this.catalog.internal(request,id) ||
+            this.catalog.unresolved(id).length || this.extension.quotaEligible?.(s) === false ||
+            r.messages.findLast(m => m.role === 'user')?.taskOrigin ||
+            this.config.get().profiles.some(p => (s.profileId ? p.id === s.profileId : p.active) &&
+              p.provider === 'friend-mmx') || this.open(s) !== r) return;
+        s.status = 'running';
+        this.save(s, true);
+      }
+      this.post(s, r, { type: 'jobFeedback', requestId: request, revision: r.revision, wake, failures });
+    } catch {
+      // An invalidated session can still inspect its original job log. Never replay it.
+      if (wake && s.status === 'running') this.fail(s, r, '后台命令结果未能送达。');
+    }
+  }
   private idle(s: StoredSession, r: Runner) {
     if (r.reaper) clearTimeout(r.reaper);
     if (r.invalidated && !active(s) && !r.callbacks.size) {
@@ -1741,6 +1841,7 @@ export class PiHost {
         break;
       case 'modelUsage':
         try {
+          this.personalQuota.record(s, r.userRequestId, e.event);
           // An internal review may acquire its binding just after host.send.
           // A late completion cannot inherit a newer run's identity.
           if (e.event.phase === 'start' &&
@@ -1750,6 +1851,9 @@ export class PiHost {
           if(e.event.phase==='finish'&&e.event.source==='agent'&&s.profileId)
             this.config.reportAccountUsage?.(s.profileId,e.event.httpStatus,e.event.tokens,e.event.balance);
         } catch { /* Missing cost telemetry cannot cause work to be repeated. */ }
+        break;
+      case 'jobsReceived':
+        this.jobs.acknowledge(s.id, e.jobIds);
         break;
       case 'modelActivity':
         r.widgetPreview = undefined;
@@ -2015,6 +2119,14 @@ export class PiHost {
           const ticket = !cancelled && decision === true && this.approvalBinding(s, r, req);
           if (!ticket) this.answer(s.id, req.id, false, 'manager');
           else {
+            if (approvalImpact(req) === 'replace') {
+              try {
+                ticket.file = reviewPersonalFile(s.workspace,req,path => this.canSavePersonalCopy(s,r,req,path));
+              } catch {
+                this.withdrawExpired(s,r,req);
+                break;
+              }
+            }
             this.personalApprovals.set(req, ticket);
             this.watchPersonalApprovals();
             this.changed(ticket.owner);
@@ -2244,7 +2356,9 @@ export class PiHost {
               (r.stopping || (e.revision ?? 0) !== r.revision)
             )
               throw new ToolFailure('用户已更改指令，请先核对当前分工。', 'superseded');
-            if (e.name === 'wait_agent' || (e.name === 'list_agents' && (e.args.waitForAny || e.args.waitForAll))) (r.agentWaits ??= new Map()).set(control, r.revision);
+            if (e.name === 'wait_agent' || (e.name === 'list_agents' && (e.args.waitForAny || e.args.waitForAll)) ||
+                (e.name === 'spawn_agent' && e.args.worktree === true))
+              (r.agentWaits ??= new Map()).set(control, r.revision);
             if (e.name === 'remember') {
               if (!this.curation || r.stopping || (e.revision ?? 0) !== r.revision)
                 throw Error('当前轮次不可整理记忆');
@@ -2320,6 +2434,7 @@ export class PiHost {
         this.catalog.interrupted(s.id);
         if (
           s.status === 'failed' &&
+          !this.personalQuota.current(s, r.userRequestId) &&
           !r.recoveryReview &&
           s.workMode !== 'goal' &&
           e.entryId &&
@@ -2363,6 +2478,7 @@ export class PiHost {
         this.idle(s, r);
         try { this.event(s, 'settled'); }
         finally { r.coordinationRequest = undefined; r.recoveryReview = undefined; }
+        if (s.status === 'idle') this.reportJobFailures(s.id);
         break;
       case 'retry':
         r.delta = '';
@@ -2883,6 +2999,7 @@ export class PiHost {
         !alwaysAllowTool && !acknowledge && requestId && (!req || this.personalApprovals.has(req))) {
       const [pending, collision] = this.ownerApprovals(id, requestId);
       if (!pending || collision) throw Error('本次操作的对象、内容或授权已变化，请重新核对。');
+      if (pending.ticket.saving) throw Error('正在另存副本。');
       const {session, runner, req: proposal} = pending;
       this.resolveRequest(session, runner, proposal, value, 'user');
       if (!value) {
@@ -3107,8 +3224,11 @@ export class PiHost {
           ? '操作未执行。当前交付状态或权限不允许。先查 delivery_progress 的 status。若为 received，先按本轮范围 adopt。若有冲突、冻结或权限限制，保留原件并遵守限制。'
           : '操作未执行。当前托管权限不允许，请核对原任务范围，不得绕过限制。', 'rejected')
       : undefined;
-    if (approve) approve(withdrawn ?? denied ?? value === true);
-    else
+    if (approve) {
+      const accepted = value === true && (!ticket || req.tool !== 'project_publish' ||
+        (!!ticket.file && currentPersonalFile(s.workspace,ticket.file)));
+      approve(withdrawn ?? denied ?? accepted);
+    } else
       this.post(s, r, {
         type: 'answer',
         id: req.id,

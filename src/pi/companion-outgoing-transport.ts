@@ -32,6 +32,7 @@ export interface OutgoingAttempt {
   sender: string;
   at: number;
   providerId?: string;
+  mail?: { from: string; to: string; subject: string };
 }
 
 export interface OutgoingTransport {

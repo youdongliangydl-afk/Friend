@@ -110,7 +110,7 @@ export function PersonalStatusStrip({ ownerId, feed, groups, supplying, referenc
         <PersonalDecisionList key={ownerId} ownerId={ownerId} feed={feed} selectedId={selected.id}
           missing={compactMissing ? {
             matter: selectedGroup ? matterName(selectedGroup) : '待补资料',
-            pick: pickable(selected) ? () => { close(); onPick(selected); } : undefined, close,
+            pick: pickable(selected) ? () => onPick(selected) : undefined, close,
           } : undefined}
           onResolved={receipt => setPanel(value => value === current ? { owner: ownerId, receipt } : value)} />
       </div>}

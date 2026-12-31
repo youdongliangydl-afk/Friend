@@ -91,13 +91,20 @@ export class CompanionMaterials {
     return this.display(this.preview);
   }
 
-  select(owner: string, token: string, ids: string[], permits: (categories: DataClass[]) => boolean): MaterialSelection {
+  select(owner: string, token: string, ids: string[], permits: (categories: DataClass[]) => boolean,
+    onceFor?: string): MaterialSelection {
     const preview = this.preview;
     if (!preview || preview.owner !== owner || preview.token !== token || !preview.current()) throw outdated();
     if (!Array.isArray(ids) || !ids.length || ids.length > 8 || new Set(ids).size !== ids.length) throw rangeError();
     const picks = preview.items.filter(item => ids.includes(item.id));
     if (picks.length !== ids.length) throw rangeError();
-    const categories = [...new Set<DataClass>(['chat', 'apps', ...picks.flatMap(item => item.categories)])];
+    if (onceFor !== undefined && onceFor !== preview.model) throw outdated();
+    // Only this immutable, previewed text has its own apps consent. Keep every
+    // other requirement on the normal model path, including conversation access.
+    // Neither tools nor other references receive or consult this ticket.
+    const required = new Set<DataClass>(['chat', 'apps', ...picks.flatMap(item => item.categories)]);
+    if (onceFor !== undefined) required.delete('apps');
+    const categories = [...required];
     if (!permits(categories)) throw Error('请先在「外部模型」确认主对话模型可以使用对话与附件、应用信息及所选资料。');
     const { revision, model, current: active } = preview;
     const checks = picks.map(item => item.current);

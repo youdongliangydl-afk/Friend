@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Session, View } from '../shared';
+import { canOpenWorkRepository } from '../work-repository-guard';
 import { homeId, workspaceViews, tabTitle, workTab, type Deck, type WorkspaceTab } from './workspace-tabs';
+import { GitIcon } from './GitIcon';
 import { Icon } from '../../renderer/Icons';
 import { changeTurns } from './workbench-diff-model';
 export function WorkspaceTabs({
@@ -34,6 +36,7 @@ export function WorkspaceTabs({
   const fileTrigger = useRef<HTMLButtonElement | null>(null);
   const [menuId, setMenuId] = useState('');
   const menuTab = deck.tabs.find((tab) => tab.id === menuId);
+  const repositoryAvailable = canOpenWorkRepository(views[owner]?.session ?? sessions.find((session) => session.id === owner));
   function openFileMenu(id: string, x: number, y: number, trigger: HTMLButtonElement | null) {
     const element = fileMenu.current;
     if (!element) return;
@@ -158,7 +161,7 @@ export function WorkspaceTabs({
                   openFileMenu(t.id, rect.left, rect.bottom, event.currentTarget);
                 }}
               >
-                <Icon
+                {t.selection?.tab === 'repository' ? <GitIcon /> : <Icon
                   size={14}
                   name={
                     t.id === homeId
@@ -173,7 +176,7 @@ export function WorkspaceTabs({
                             ? 'globe'
                             : (workspaceViews.find(([tab]) => tab === t.selection?.tab)?.[2] ?? 'history')
                   }
-                />
+                />}
                 <span>{compact && duplicate && (t.selection?.path || t.selection?.previewPath) ? full : name}</span>
                 {t.pinned && (
                   <span className="friend-pin-mark" aria-label="已固定" title="已固定">
@@ -243,7 +246,7 @@ export function WorkspaceTabs({
           }
         }}
       >
-        {workspaceViews.map(([tab, label, icon, key]) => (
+        {workspaceViews.filter(([tab]) => tab !== 'repository' || repositoryAvailable).map(([tab, label, icon, key]) => (
           <button
             key={tab}
             role="menuitem"

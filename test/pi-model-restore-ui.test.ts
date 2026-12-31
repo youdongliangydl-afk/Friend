@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
-import { createElement as h } from 'react';
+import { Children, createElement as h, isValidElement, type ReactNode } from 'react';
 import { renderToStaticMarkup as render } from 'react-dom/server';
 import type { Profile, Session, Settings } from '../src/pi/shared';
 import { defaultAgentProfiles } from '../src/pi/agent-profiles';
@@ -35,6 +35,42 @@ function settings(...profiles: Profile[]): Settings {
   return { profiles, permission: 'ask', defaultMode: 'steer', webProvider: '', webConfigured: false };
 }
 const noAction = () => assert.fail('rendering a saved profile cannot start a model action');
+
+// AccountServices passes unbound saved profiles to ModelSettings. Exercise the
+// row's own disclosure callback so SSR also covers controls mounted on demand.
+function details(profile: Profile) {
+  const config: Settings = { ...settings(profile), modelAccounts: { services: [], defaults: {} } };
+  const props = { settings: config, serviceQuery: '', accountMatches: false, act: noAction };
+  const collapsed = render(h(ModelSettings, props));
+  assert.match(collapsed, /aria-label="模型详情 stored-model" aria-expanded="false"/);
+  assert.doesNotMatch(collapsed, /解锁|pi-remember-model|pia-unlock-role|aria-label="测试连接"|data-model-origin="edit-saved"/);
+  if (profile.unlocking) {
+    assert.match(collapsed, /role="status">正在恢复连接/);
+    assert.doesNotMatch(collapsed, /连接不可用|测试失败|role="alert"|（不可用）/);
+  } else if (profile.locked) {
+    assert.match(collapsed, /连接不可用/);
+    assert.doesNotMatch(collapsed, /历史连接测试成功/);
+  }
+  function Expanded() {
+    const tree = ModelSettings(props);
+    function visit(node: ReactNode) {
+      if (!isValidElement<{ children?: ReactNode; 'aria-label'?: string; 'aria-expanded'?: boolean;
+        disabled?: boolean; onClick?: () => void }>(node)) return;
+      if (node.type === 'button' && node.props['aria-label'] === '模型详情 stored-model') {
+        assert.ok(!node.props.disabled && node.props.onClick);
+        if (!node.props['aria-expanded']) node.props.onClick();
+      } else Children.forEach(node.props.children, visit);
+    }
+    visit(tree);
+    return tree;
+  }
+  const html = render(h(Expanded));
+  assert.match(html, /aria-label="模型详情 stored-model" aria-expanded="true"/);
+  assert.match(html, /<dt>模型 ID<\/dt><dd>stored-model<\/dd>/);
+  assert.doesNotMatch(html, /解锁|pi-remember-model|pia-unlock-role/);
+  return html;
+}
+
 function surfaces(profile: Profile) {
   const config = settings(profile);
   const agent = defaultAgentProfiles()[0];
@@ -68,7 +104,9 @@ test('saved profiles have no manual startup choice or authorization action acros
     }
   }
   const { library, picker } = surfaces(saved);
-  assert.match(library, /历史连接测试成功/);
+  assert.match(library, /data-available="true">上次连接成功/);
+  assert.match(details(saved), /<dt>连接测试<\/dt><dd>历史连接测试成功<\/dd>/);
+  assert.match(picker, /type="range"/);
   assert.doesNotMatch(picker, /<input[^>]*disabled/);
 });
 
@@ -78,7 +116,11 @@ test('a connection in progress does not show errors or offer unavailable roles e
     assert.match(html, /恢复/);
     assert.doesNotMatch(html, /连接不可用|测试失败|role="alert"|（不可用）/);
   }
-  assert.match(views.library, /aria-label="测试连接"[^>]*disabled/);
+  const expanded = details(recovering);
+  assert.match(expanded, /role="status">正在恢复连接/);
+  assert.doesNotMatch(expanded, /连接不可用|role="alert"|is-failed/);
+  assert.match(expanded, /aria-label="测试连接"[^>]*disabled/);
+  assert.match(expanded, /data-model-origin="edit-saved"[^>]*disabled/);
   assert.match(views.picker, /type="range"[^>]*disabled/);
   assert.equal(agentUsable(settings({ ...recovering, locked: false }), defaultAgentProfiles()[0]), false);
 });
@@ -91,7 +133,10 @@ test('failed automatic restoration retains its model, reports the failed connect
   }
   assert.match(views.library, /连接不可用/);
   assert.doesNotMatch(views.library, /历史连接测试成功|aria-label="测试连接"[^>]*disabled/);
-  assert.match(views.library, /<button data-model-origin="edit-saved">编辑<\/button>/);
+  const expanded = details(unavailable);
+  assert.match(expanded, /class="pi-settings-tag is-unavailable">连接不可用/);
+  assert.match(expanded, /<button aria-label="测试连接">测试连接<\/button>/);
+  assert.match(expanded, /<button data-model-origin="edit-saved">编辑<\/button>/);
   assert.match(views.picker, /type="range"[^>]*disabled/);
   assert.match(views.picker, /role="status">连接不可用，请检查模型设置。/);
   assert.match(views.picker, /aria-label="选择模型 · stored-model/);

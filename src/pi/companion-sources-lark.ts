@@ -63,7 +63,18 @@ function messageContent(value: unknown): string {
   return sourceText(value, 900);
 }
 
-async function readChat(id: string, cli: CompanionLarkCli, signal: AbortSignal, check: CheckSource): Promise<SourceSample | undefined> {
+// These facts stay local. A rolling chat transcript alone cannot prove that a
+// particular line is new, or that it came from somebody other than the owner.
+const incoming = new WeakMap<SourceSample, SourceSample[]>();
+export function incomingLarkMessages(sample: SourceSample) {
+  return incoming.get(sample) ?? [];
+}
+// Sender names in rendered transcripts are untrusted. Keep structured author
+// and one-to-one evidence on the original message, outside model materials.
+const authors = new WeakMap<SourceSample,{object:string;sender:string;body:string;direct:boolean}>();
+export const larkReplyAuthor=(sample:SourceSample)=>authors.get(sample);
+
+async function readChat(id: string, self: string, cli: CompanionLarkCli, signal: AbortSignal, check: CheckSource): Promise<SourceSample | undefined> {
   check();
   const data = larkData(await cli([
     'im', '+chat-messages-list', '--as', 'user', '--chat-id', id, '--order', 'desc',
@@ -72,6 +83,8 @@ async function readChat(id: string, cli: CompanionLarkCli, signal: AbortSignal, 
   check();
   if ((data.chat_id !== undefined && data.chat_id !== id) || !Array.isArray(data.messages)) throw Error(chatDenied);
   const lines: string[] = [];
+  const replies: SourceSample[] = [];
+  const peers = new Set<string>();
   let latest = 0;
   for (const item of data.messages.slice(0, 12)) {
     const message = sourceRecord(item);
@@ -81,14 +94,39 @@ async function readChat(id: string, cli: CompanionLarkCli, signal: AbortSignal, 
     const text = messageContent(message.content);
     if (!at || !text) continue;
     const sender = sourceText(sourceRecord(message.sender).name, 80).replace(/\s+/g, ' ');
-    lines.push((sender && !/^ou_/.test(sender) ? sender + ' · ' : '') + text);
+    const line = (sender && !/^ou_/.test(sender) ? sender + ' · ' : '') + text;
+    lines.push(line);
+    const person = sourceRecord(message.sender);
+    const author = person.open_id ?? person.id;
+    const sent = sourceTime(message.create_time);
+    if (sent && typeof author === 'string' && /^ou_[A-Za-z0-9_-]+$/.test(author) &&
+        author !== self && person.sender_type !== 'app' &&
+        typeof message.message_id === 'string' && /^om_[A-Za-z0-9_-]+$/.test(message.message_id)) {
+      const reply:SourceSample = {
+        kind:'lark', key:sourceDigest('reply', id, message.message_id), title:sourceText(data.chat_name, 150) || '飞书会话',
+        text: line, at: sent, categories: ['apps'],
+      };
+      replies.push(reply);
+      peers.add(author);
+      if (message.msg_type==='text' && (person.sender_type===undefined || person.sender_type==='user') &&
+          (person.id===undefined || person.id===author) && !text.endsWith('…')) {
+        authors.set(reply,{object:id,sender:author,body:text,
+          direct:data.chat_id===id && data.chat_mode==='p2p' && person.sender_type==='user'});
+      }
+    }
     latest = Math.max(latest, at);
   }
   if (!lines.length) return;
-  return {
+  if (peers.size!==1) for (const reply of replies) {
+    const info=authors.get(reply);
+    if (info) info.direct=false;
+  }
+  const sample: SourceSample = {
     kind: 'lark', key: sourceDigest('chat', id), title: sourceText(data.chat_name, 150) || '飞书会话 · ' + id.slice(-8),
     text: lines.reverse().join('\n'), at: latest, categories: ['apps'],
   };
+  incoming.set(sample, replies);
+  return sample;
 }
 
 type DocumentTarget = Extract<ReturnType<typeof larkTargets>[number], { type: 'document' }>;
@@ -124,20 +162,22 @@ export async function readCompanionLark(
   watchOnly?: readonly string[],
 ): Promise<SourceSample[]> {
   const verifyAccount = async () => {
-    if (await companionLarkAccount(cli, signal, check) !== bound)
+    const account = await companionLarkUser(cli, signal, check);
+    if (account.identity !== bound)
       throw Error('飞书登录账号已变化，请重新确认读取范围。');
     check();
+    return account.openId;
   };
   const samples: SourceSample[] = [];
   const issues = new Set<string>();
-  await verifyAccount();
+  const self = await verifyAccount();
   const failed: number[] = [];
   let checked = 0;
   for (const [index, target] of larkTargets(scope).entries()) {
     if (paused.includes(target.type) || (watchOnly && !watchOnly.includes(target.type === 'chat' ? target.id : target.url))) continue;
     check();
     try {
-      const sample = target.type === 'chat' ? await readChat(target.id, cli, signal, check)
+      const sample = target.type === 'chat' ? await readChat(target.id, self, cli, signal, check)
         : await readDocument(target, cli, signal, check);
       checked++;
       if (sample) samples.push(sample);

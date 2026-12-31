@@ -333,7 +333,9 @@ test('Work lifts only filtered visible pins across projects, ignoring old sectio
   prefs.delete(sessionOrderKey);
   const unpinned = render([chat, ordinary]);
   assert.doesNotMatch(unpinned, /置顶会话/);
-  assert.doesNotMatch(unpinned, /分区|data-section-id|pi-section-sessions|初稿|审核/);
+  // The Work tool named 审核 is outside the session list. Its namesake legacy
+  // section must still be absent from the list, including after unpinning.
+  assert.doesNotMatch(unpinned.slice(unpinned.indexOf('</nav>')), /分区|data-section-id|pi-section-sessions|初稿|审核/);
   assert.match(unpinned, /pi-project-title.*?route.*?data-session-id="first"/);
   assert.equal(unpinned.match(/data-session-id="first"/g)?.length, 1);
   assert.equal(unpinned.match(/data-session-id="ordinary"/g)?.length, 1);

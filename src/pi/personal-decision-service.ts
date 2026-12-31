@@ -14,6 +14,7 @@ export type { PersonalDecisionResponse, PersonalDecisionImpact } from './persona
 type Resolution = PersonalDecisionResult['status'];
 
 export interface PersonalDecisionRegistration {
+  recoveryEntryId?: string;
   chatReply?: PersonalDecision['chatReply'];
   allowInputFiles?: true;
   ownerId: string;
@@ -144,6 +145,7 @@ export class PersonalDecisionService {
       registration: { ...registration },
       view: {
         id, token, matterId, title, detail,
+        ...(registration.recoveryEntryId && { recoveryEntryId: registration.recoveryEntryId }),
         choices: choices.map(({ id, label, detail, effect }) => ({ id, label, detail, ...(effect && { effect }) })),
         ...(registration.chatReply === 'answer' && choices.some(c => c.id === registration.recommendedChoiceId) &&
           registration.recommendation?.trim() && {

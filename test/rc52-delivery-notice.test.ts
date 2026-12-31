@@ -82,7 +82,8 @@ test('a confirmed file effect, permission warning and pending permission card re
       before:'草稿原文', after:'修改后内容', detail:'更新内容',
     }] } }));
   assert.match(pending,/data-request-id="review"/);
-  assert.match(pending,/确认覆盖/);
+  assert.match(pending,/草稿.csv.*草稿原文.*修改后内容.*覆盖后可能无法撤销.*核对覆盖原文件/s);
+  assert.doesNotMatch(pending,/>确认覆盖原文件</);
   assert.match(pending,/取消/);
   sample.view.session.status='interrupted';
   sample.view.session.error='操作缺少回执，请先核实实际文件或目标服务，避免重复提交。';

@@ -52,18 +52,18 @@ function ConflictComparison({ compare }: { compare: Comparison }) {
         : compare.reason === 'different-new-file' ? '同名新文件内容不同' : '原件已改变，请核对当前版本'}</span>
     </div>
     {changes?.length ? <div className="pi-decision-pair" aria-label="差异节选" role="group">
-      <section><h4>当前项目文件</h4>
+      <section><h4>当前文件</h4>
         {changes.map((row, i) => <VersionLine key={i} line={row.before} peer={row.after} />)}
       </section>
-      <section><h4>助理保留的候选</h4>
+      <section><h4>我保留的版本</h4>
         {changes.map((row, i) => <VersionLine key={i} line={row.after} peer={row.before} />)}
       </section>
     </div> : <p className="pi-board-hint">{changes ? '未发现可显示的行差异。' : '行差异过多，请展开完整内容核对。'}</p>}
     <details onToggle={event => setExpanded(event.currentTarget.open)}>
       <summary>{changes?.length ? '上方为差异节选，查看两份完整内容' : '查看两份完整内容'}</summary>
       {expanded && <div className="pi-decision-pair">
-        <section><h4>当前项目文件</h4><pre aria-label="当前项目文件全文" tabIndex={0}>{current || '（空文件）'}</pre></section>
-        <section><h4>助理保留的候选</h4><pre aria-label="候选全文" tabIndex={0}>{candidate || '（空文件）'}</pre></section>
+        <section><h4>当前文件</h4><pre aria-label="当前文件全文" tabIndex={0}>{current || '（空文件）'}</pre></section>
+        <section><h4>我保留的版本</h4><pre aria-label="我保留的版本全文" tabIndex={0}>{candidate || '（空文件）'}</pre></section>
       </div>}
     </details>
   </div>;
@@ -78,6 +78,11 @@ function Steps({ label, steps }: { label: string; steps: PersonalDecision['block
   </div>;
 }
 
+export function missingLocation(decision: PersonalDecision, path: string) {
+  const folder = decision.kind === 'missing' && decision.inputProject?.split('/').filter(Boolean).at(-1);
+  return folder ? folder + ' / ' + path : path;
+}
+
 export function PersonalDecisionContext({ decision }: { decision: PersonalDecision }) {
   const { compare, blockedSteps, independentSteps, kind } = decision;
   const paths = decision.paths?.filter(path => path !== compare?.path);
@@ -85,7 +90,7 @@ export function PersonalDecisionContext({ decision }: { decision: PersonalDecisi
     {decision.detail && <p className="pi-board-text">{decision.detail}</p>}
     {!!paths?.length && <div className="pi-decision-path">
       <span>{kind === 'missing' ? '缺少的资料' : '相关文件'}</span>
-      {paths.map(path => <code key={path}>{path}</code>)}
+      {paths.map(path => <code key={path}>{missingLocation(decision,path)}</code>)}
     </div>}
     {(!!blockedSteps?.length || !!independentSteps?.length) && <dl className="pi-decision-impact">
       <Steps label="受阻步骤" steps={blockedSteps} />

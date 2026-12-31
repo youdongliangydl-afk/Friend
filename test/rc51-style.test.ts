@@ -94,14 +94,17 @@ test('Work styles load through the existing application stylesheet and respect u
   assert.match(read('workspace-sidebar.css'), /:root:not\(\[data-wallpaper='true'\]\)/);
 });
 
-test('Work keeps Stop available during follow-up, with permissions under Add and a visible model picker', () => {
+test('Work keeps Stop available during follow-up, with one separate permission selector and a visible model picker', () => {
   const busy = { ...view, session: { ...view.session, status: 'running' as const } };
   for (const [draft, files, expected] of [['', [], 'stop'], ['继续', [], 'send'], ['', ['行程.md'], 'send']] as const) {
     const html = composer(busy, draft, [...files]);
     assert.deepEqual(html.match(/pi-(?:stop|send)-button/g),
       expected === 'send' ? ['pi-stop-button', 'pi-send-button'] : ['pi-stop-button']);
     assert.match(html, /aria-label="添加附件与工作模式"/);
-    assert.doesNotMatch(html, /pi-permission-button/);
+    assert.equal(html.match(/pi-permission-button/g)?.length, 1);
+    assert.ok(html.indexOf('添加附件与工作模式') < html.indexOf('pi-permission-button'));
+    assert.ok(html.indexOf('pi-permission-button') < html.indexOf('pi-model-button'));
+    assert.match(html, /aria-label="会话权限 · [^"]+"/);
     assert.match(html, /pi-model-button/);
   }
 });

@@ -206,19 +206,20 @@
   scrollbar-gutter: stable;
 }
 .pi-assistant-work-thread {
-  padding: clamp(18px, 3.1cqw, 40px) max(3cqw, (100% - 710px) / 2);
+  padding: clamp(16px, 2.4cqw, 28px) max(3cqw, (100% - 710px) / 2);
 }
 .pi-assistant-work-line {
   display: flex;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 6px 12px;
   align-items: center;
-  margin: 10px 0 24px;
+  margin: 8px 0 16px;
 }
 .pi-assistant-work-thread article {
   display: grid;
   grid-template-columns: 24px minmax(0, 1fr);
   gap: 7px;
-  padding: 16px 0;
+  padding: 12px 0;
   border-top: 1px solid var(--pi-line);
 }
 .pi-assistant-work-thread article > .ui-icon { margin-top: 2px; }
@@ -227,12 +228,12 @@
 .pi-assistant-work-thread :is(article, details) p {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  margin: 6px 0;
-  line-height: 1.8;
+  margin: 4px 0 0;
+  line-height: 1.6;
 }
 .pi-assistant-work-runs {
   border-top: 1px solid var(--pi-line);
-  padding: 14px 0;
+  padding: 10px 0;
 }
 .pi-assistant-work-runs summary { cursor: pointer; color: var(--pi-brand); }
 .pi-assistant-work-runs > div {
@@ -322,4 +323,95 @@
   .pi-assistant-work-nav button,
   .pi-assistant-work-list button,
   .pi-assistant-work-picker button { transition: background-color .14s ease; }
+}
+
+/* In the picker the open button and its reply form share one outline.
+   Keep them siblings so replying cannot open the conversation. */
+.pi-assistant-work .pi-ho-review > button,
+.pi-assistant-work-participation {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--pi-line);
+  border-radius: 14px;
+  background: var(--work-card, var(--pi-paper));
+}
+.pi-assistant-work .pi-ho-review > button {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 10px;
+}
+.pi-assistant-work .pi-ho-review > button:hover {
+  background: var(--work-tint, var(--pi-accent));
+}
+.pi-ho-review h1 small { white-space: nowrap; }
+.pi-assistant-work .pi-ho-thread { grid-column: 3; }
+.pi-assistant-work .pi-ho-review button small { gap: 4px 10px; margin-top: 4px; }
+.pi-ho-review [data-access=answer] { color: var(--pi-brand); font-weight: 600; }
+.pi-assistant-work .pi-ho-review > button:has(+ .pi-assistant-work-participation) {
+  border-bottom: 0;
+  border-radius: 14px 14px 0 0;
+}
+.pi-ho-review .pi-assistant-work-participation {
+  margin-top: 0;
+  border-radius: 0 0 14px 14px;
+}
+.pi-assistant-work-participation,
+.pi-assistant-work-question,
+.pi-assistant-work-confirm {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.pi-assistant-work-participation {
+  line-height: 1.5;
+  scroll-margin-block: 12px;
+}
+.pi-assistant-work-participation form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+}
+.pi-assistant-work-participation textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--pi-line);
+  border-radius: 10px;
+  color: var(--pi-ink);
+  background: var(--pi-paper);
+  font: inherit;
+  resize: vertical;
+}
+.pi-assistant-work-participation textarea:focus { border-color: var(--pi-brand); }
+.pi-assistant-work-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pi-assistant-work-participation p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.pi-assistant-work-question strong + span { margin-inline-start: 8px; }
+.pi-assistant-work-participation .pi-button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.pi-assistant-work-controls [aria-pressed=true] {
+  border-color: var(--pi-brand);
+  background: var(--work-tint, var(--pi-accent));
+  color: var(--pi-brand);
+}
+.pi-assistant-work-confirm { scroll-margin-block: 24px; }
+.pi-assistant-work-confirm .pi-assistant-work-controls { justify-content: flex-end; }
+@container assistant-work (max-width: 400px) {
+  .pi-assistant-work-picker { padding-inline: 8px; }
+  .pi-assistant-work-picker button { padding-inline: 8px; }
+  .pi-assistant-work-picker button > .ui-icon { display: none; }
+  .pi-assistant-work-participation form { grid-template-columns: minmax(0, 1fr); }
+  .pi-assistant-work-participation form button { justify-self: end; }
 }

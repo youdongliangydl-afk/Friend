@@ -10,6 +10,8 @@ export interface PersonalContinuityView {
   project: string;
   taskTitle?: string;
   title: string;
+  /** Stable position of the original review card, absent on legacy plans. */
+  createdAt?: number;
   at: number;
   expiresAt: number;
   repeatMinutes?: number;

@@ -1,16 +1,16 @@
-import { outgoingEmail, type CompanionOutgoingDraft } from './companion-outgoing-contract';
+import { outgoingEmail, outgoingSentScope, type CompanionOutgoingDraft } from './companion-outgoing-contract';
 export { outgoingEmail } from './companion-outgoing-contract';
 import { companionMailPermissionScript } from './companion-sources-mac';
 import { callSourceProcess, sourceRecord } from './companion-sources-process';
 import { mailTarget } from './companion-sources-scope';
-import { outgoingFingerprint, outgoingSender, type OutgoingTransport } from './companion-outgoing-transport';
+import { outgoingFingerprint, outgoingSender, outgoingTarget, type OutgoingAttempt, type OutgoingTransport } from './companion-outgoing-transport';
 
 type MailDraft = Extract<CompanionOutgoingDraft, { kind: 'mail' }>;
 type MailRequest = ReturnType<typeof mailTarget> & (
   | { action: 'identity' }
   | { action: 'actor'; identity: string; from?: string }
   | { action: 'send'; identity: string; from: string; to: string; subject: string; body: string }
-  | { action: 'verify'; identity: string; at: number }
+  | { action: 'verify'; identity: string; at: number; match?: OutgoingAttempt['mail']; candidate?: string }
 );
 export type OutgoingMailProcess = (request: MailRequest, signal: AbortSignal) => Promise<unknown>;
 
@@ -55,8 +55,8 @@ export const companionOutgoingMailScript = `(function () {
     return from;
   }
   function verify(mailbox, input, identity) {
-    // Look only at the mailbox already approved for this account. The host
-    // compares fingerprints and never exposes candidate mail text to the UI.
+    // Filter before reading a body. Legacy receipts have only hashes, so
+    // return metadata first and let the host select the exact candidates.
     var messages = mailbox.messages, rows = [];
     for (var index = 0; index < Math.min(Number(messages.length), 24); index++) {
       var message = messages[index];
@@ -65,10 +65,18 @@ export const companionOutgoingMailScript = `(function () {
       var to = message.toRecipients;
       if (Number(to.length) !== 1 || Number(message.ccRecipients.length) !== 0 ||
           Number(message.bccRecipients.length) !== 0) continue;
+      var from = address(message.sender()), recipient = address(to[0].address());
+      if (!input.match) {
+        rows.push({ from: from, to: recipient, candidate: String(message.id()) });
+        continue;
+      }
+      if (from !== input.match.from || recipient !== input.match.to ||
+          (input.candidate && String(message.id()) !== input.candidate)) continue;
+      var subject = String(message.subject());
+      if (!input.candidate && subject !== input.match.subject) continue;
       var content = body(message.content());
       if (content.length > 12000) continue;
-      rows.push({ from: address(message.sender()), to: address(to[0].address()),
-        subject: String(message.subject()), body: content });
+      rows.push({ from: from, to: recipient, subject: subject, body: content });
     }
     return { ok: true, identity: identity, rows: rows };
   }
@@ -181,23 +189,36 @@ export function companionOutgoingMail(mail: OutgoingMailProcess = runMail): Outg
       return { status: 'queued', providerId };
     },
     async verify(attempt, context) {
+      if (!outgoingSentScope(context.grant.scope)) return 'unavailable';
       const { target, identity } = await identify(context);
       const result = sourceRecord(await mail({
-        action: 'verify', ...target, identity, at: attempt.at,
+        action: 'verify', ...target, identity, at: attempt.at, match: attempt.mail,
       }, context.signal));
       if (result.ok !== true || !Array.isArray(result.rows) || result.identity !== identity)
         return 'unavailable';
       context.check();
-      const matches = result.rows.slice(0, 24).some((item) => {
-        const row = sourceRecord(item);
+      for (const item of result.rows.slice(0, 24)) {
+        let row = sourceRecord(item);
         const sender = outgoingEmail(row.from);
         const to = outgoingEmail(row.to);
-        if (!sender || !to || outgoingSender(sender) !== attempt.sender ||
-            typeof row.subject !== 'string' || typeof row.body !== 'string') return false;
+        if (!sender || !to || outgoingSender(sender) !== attempt.sender || outgoingTarget(to) !== attempt.target) continue;
+        if (!attempt.mail && typeof row.candidate === 'string' && /^[1-9]\d{0,15}$/u.test(row.candidate)) {
+          context.check();
+          const found = sourceRecord(await mail({
+            action: 'verify', ...target, identity, at: attempt.at, candidate: row.candidate,
+            match: { from: sender, to, subject: '' },
+          }, context.signal));
+          context.check();
+          if (found.ok !== true || found.identity !== identity || !Array.isArray(found.rows)) return 'unavailable';
+          if (found.rows.length !== 1) continue;
+          row = sourceRecord(found.rows[0]);
+          if (outgoingEmail(row.from) !== sender || outgoingEmail(row.to) !== to) continue;
+        }
+        if (typeof row.subject !== 'string' || typeof row.body !== 'string') continue;
         const draft: MailDraft = { kind: 'mail', to, subject: row.subject, body: row.body };
-        return outgoingFingerprint(draft) === attempt.fingerprint;
-      });
-      return matches ? 'matching' : 'missing';
+        if (outgoingFingerprint(draft) === attempt.fingerprint) return 'matching';
+      }
+      return 'missing';
     },
   };
 }

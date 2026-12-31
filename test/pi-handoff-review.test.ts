@@ -109,10 +109,10 @@ test('a handoff message uses only a current reviewed result, preserves chronolog
   const scope = renderToStaticMarkup(createElement(HandoffScope, { value: [], busy: false, onChange: () => assert.fail() }));
   assert.equal(scope.match(/type="checkbox"/g)?.length, 3);
   assert.doesNotMatch(scope, /checked/);
-  const receipt = renderToStaticMarkup(createElement(HandoffReceipt, { task, browse: () => assert.fail(), reclaim: async () => assert.fail() }));
+  const receipt = renderToStaticMarkup(createElement(HandoffReceipt, { task, browse: () => assert.fail(), stopFollowup: async () => assert.fail() }));
   assert.match(receipt, /仅查看原对话和交付/);
-  assert.match(receipt, /查看工作台（只读）/);
-  assert.match(receipt, /我来接管/);
+  assert.match(receipt, /查看事项/);
+  assert.match(receipt, /停止助理跟进/);
   assert.doesNotMatch(receipt, /\/work\/a/);
   const timeline = handoffTimeline(messages, [task]);
   assert.equal(timeline.messages.length, messages.length + 1);

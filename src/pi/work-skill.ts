@@ -1,5 +1,6 @@
 import { isSkillName, MAX_SKILL_BYTES, type InstalledSkill } from '../core/skills';
 import type { CapabilityDefinition } from './capability-types';
+import { canOpenWorkRepository } from './work-repository-guard';
 import type { Message, Session, View } from './shared';
 
 export type LibrarySkill = InstalledSkill & { editable: boolean };
@@ -14,13 +15,34 @@ export type WorkDraft = { kind: 'skill'; recipe: SkillRecipe } | { kind: 'tool';
 export type WorkSuggestion = { kind: 'suggestion'; reason: string };
 export type WorkPreview = WorkDraft | WorkSuggestion;
 
+export type ProjectSkillSummary = { path: string; name: string; enabled: boolean; description?: string; issue?: string };
+export type ProjectSkillDetail = ProjectSkillSummary & { revision: string; files: string[] };
+export type ProjectSkillAction =
+  | { action: 'list' | 'find' }
+  | { action: 'inspect'; path: string }
+  | { action: 'enable' | 'disable' | 'draft'; path: string; revision: string }
+  | { action: 'preview'; path: string; revision: string; file: string };
+
+export type ProjectSkillRequest = { op: 'project'; id: string; workspace: string } & ProjectSkillAction;
+export type ProjectSkillResponse =
+  | { status: 'projectList'; items: ProjectSkillSummary[]; issues: string[] }
+  | { status: 'projectDetail'; item: ProjectSkillDetail }
+  | { status: 'projectPreview'; content: string }
+  | { status: 'projectDraft'; text: string };
+
+export function projectSkillSession(s: Session | undefined): s is Session {
+  return canOpenWorkRepository(s) && workSkillSession(s);
+}
+
 export type WorkSkillRequest =
+  | ProjectSkillRequest
   | { op: 'detail'; name: string; hash: string }
   | { op: 'confirm'; id: string; reply: string }
   | { op: 'trial'; id: string; reply: string; draft: WorkDraft }
   | { op: 'save'; id: string; reply: string; ticket: string };
 
 export type WorkSkillResponse =
+  | ProjectSkillResponse
   | { status: 'detail'; instructions: string }
   | { status: 'requested' }
   | { status: 'trial'; ticket: string; output: string }

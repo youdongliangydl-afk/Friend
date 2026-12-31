@@ -77,8 +77,22 @@
     display: none;
   }
 }
-.pi-pending-card[data-work-plan]:has(.work-plan-summary) .pi-pending-actions {
-  position: static;
+.pi-pending-card[data-work-plan] .work-plan-summary {
+  margin: 0;
+  border: 0;
+  border-radius: inherit;
+  padding: 14px;
+}
+.pi-pending-card[data-work-plan] {
+  background: var(--work-panel, var(--pi-paper));
+  border-color: var(--pi-line);
+}
+.work-plan-inline { border-radius: inherit; }
+.work-plan-inline[open] { padding: 0 12px 12px; }
+.work-plan-legacy {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 .work-plan-document {
   color: var(--pi-ink);
@@ -125,39 +139,26 @@
   font-size: 15px;
   margin: 18px 0 6px;
 }
-.work-plan-document > pre,
-.work-plan-version code {
+.work-plan-document > pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: text;
   font: 12px/1.7 ui-monospace, monospace;
 }
-.work-plan-version {
+.work-plan-actions {
+  margin-top: 22px;
+  padding: 4px 0;
   border-top: 1px solid var(--pi-line);
-  margin-top: 24px;
-  padding-top: 9px;
-  color: var(--pi-secondary);
-  font-size: 12px;
 }
-.work-plan-version summary {
-  cursor: pointer;
+.work-plan-actions .pi-button {
+  border: 1px solid var(--pi-line);
+  background: var(--pi-paper);
 }
-.work-plan-version code {
-  display: block;
-  margin-top: 6px;
+.work-plan-actions .pi-primary {
+  color: var(--pi-paper);
+  background: var(--pi-brand);
+  border-color: transparent;
 }
-.work-plan-scope {
-  display: grid;
-  gap: 7px;
-  margin: 10px 0;
-  color: var(--pi-ink);
-  font-size: 13px;
-}
-.work-plan-scope > div { display: grid; grid-template-columns: 5.5em minmax(0,1fr); gap: 5px; }
-.work-plan-scope dt, .work-plan-scope > div:last-child { color: var(--pi-secondary); }
-.work-plan-scope dd { margin: 0; white-space: pre-wrap; user-select: text; }
-.pi-pending-list:has(.work-plan-scope) { max-height: min(46vh,460px); }
-.pi-pending-card[data-work-plan] .pi-pending-actions:has(.work-plan-edit) { position: sticky; bottom: 0; padding: 6px 0; background: var(--work-panel, var(--pi-paper)); }
 .work-plan-edit { margin-right: auto; }
 .work-plan-amend {
   flex: 1 1 100%;
@@ -178,3 +179,5 @@
   font-size: 13px;
 }
 .pi-pending-actions .work-once { margin-right: auto; color: var(--pi-secondary); font-size: 12px; }
+
+.pi-pending-card[data-work-plan] .pi-pending-actions { position: static; }

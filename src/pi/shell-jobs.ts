@@ -8,6 +8,7 @@ import { executeProject, type ProjectExecution, type ProjectSandbox } from '../t
 import type { Init } from './engine-session';
 import type { PiHost } from './host';
 import { jobTools } from './job-tools';
+import type { JobFailure } from './job-feedback';
 import type { OpenAIConfig } from './model-config';
 import { addModelSecrets, sessionSecrets } from './session-secrets';
 import type { ShellJob, ShellJobOutput } from './shared';
@@ -24,6 +25,7 @@ interface Job {
   abort: AbortController;
   read: () => Output;
   done: Promise<void>;
+  feedback?: { request: string; revision: number; epoch?: number; profile?: string; offered?: boolean };
 }
 interface Scope {
   workspace: string;
@@ -31,6 +33,7 @@ interface Scope {
   projectExecution?: ProjectExecution;
   secrets: Set<string>;
   jobs: Map<string, Job>;
+  feedbackTimer?: NodeJS.Timeout;
 }
 
 function redact(value: string, secrets: Set<string>, partial = false) {
@@ -62,7 +65,7 @@ export class ShellJobs {
   private running = 0;
   onChange?: (id: string) => void;
 
-  constructor(private readonly host: PiHost) {}
+  constructor(private readonly host: PiHost, private readonly notifyFailure?: (id: string) => void) {}
 
   bind(init: Init) {
     if (init.kind === 'assistant') return;
@@ -115,6 +118,41 @@ export class ShellJobs {
     };
   }
 
+  // Keep the original record for the task page. Only the issuing Agent's
+  // terminal read or a matching model dispatch consumes its notification.
+  acknowledge(id: string, jobIds: string[]) {
+    const scope = this.scopes.get(id);
+    for (const key of jobIds) {
+      const job = scope?.jobs.get(key);
+      if (job && job.info.status !== 'running') job.feedback = undefined;
+    }
+  }
+
+  failures(id: string, request: string, revision: number, wake: boolean) {
+    const scope = this.scope(id);
+    const result: JobFailure[] = [];
+    if (!scope || (wake && scope.feedbackTimer)) return result;
+    const s = this.host.catalog.get(id);
+    for (const job of scope.jobs.values()) {
+      const owner = job.feedback;
+      if (!owner || (!wake && owner.offered) || !job.info.endedAt || job.abort.signal.aborted ||
+          (job.info.status !== 'failed' && job.info.status !== 'timeout') ||
+          owner.revision !== revision || owner.request !== request || owner.epoch !== s.effectEpoch ||
+          owner.profile !== s.profileId) continue;
+      const { jobId, command, cwd, status, exitCode, signal, timeoutMs, output, truncated, projectChange } =
+        this.read(id, job.info.jobId, 4000);
+      result.push({
+        jobId, command: redact(command, scope.secrets), cwd: redact(cwd, scope.secrets),
+        status, exitCode, signal, timeoutMs, output, truncated, publication: projectChange?.status,
+      });
+      // An active turn may already have sent its last request. Keep its offer
+      // until acknowledged, or consume it once on the next idle transition.
+      if (wake) job.feedback = undefined;
+      else owner.offered = true;
+    }
+    return result;
+  }
+
   completion(id: string, jobId: string) {
     const { job } = this.find(id, jobId);
     return job.done.then(() => ({ ...job.info }));
@@ -135,6 +173,7 @@ export class ShellJobs {
     const scope = this.scopes.get(id);
     if (!scope) return;
     this.stopAll(id);
+    clearTimeout(scope.feedbackTimer);
     this.scopes.delete(id);
     if (scope.jobs.size) this.onChange?.(id);
     await Promise.all(Array.from(scope.jobs.values(), (job) => job.done));
@@ -169,8 +208,11 @@ export class ShellJobs {
     };
     check();
     if (name === 'list_jobs') return this.list(id);
-    if (name === 'read_job')
-      return this.read(id, args.jobId as string, (args.maxChars as number | undefined) ?? 8000);
+    if (name === 'read_job') {
+      const result = this.read(id, args.jobId as string, (args.maxChars as number | undefined) ?? 8000);
+      this.acknowledge(id, [result.jobId]);
+      return result;
+    }
     if (name === 'stop_job') return this.stop(id, args.jobId as string);
 
     const {
@@ -266,6 +308,10 @@ export class ShellJobs {
       throw new ToolFailure('blocked' in failure ? failure.error : '命令进程未能启动。');
     }
     const job: Job = { info, abort, read: () => read?.() ?? { output: '', truncated: false }, done: Promise.resolve() };
+    if (committedRequest) {
+      const s = this.host.catalog.get(id);
+      job.feedback = { request: committedRequest, revision, epoch: s.effectEpoch, profile: s.profileId };
+    }
     this.running++;
     if (scope.jobs.size >= historyLimit) {
       const oldest = Array.from(scope.jobs.values()).find((item) => item.info.status !== 'running');
@@ -295,6 +341,21 @@ export class ShellJobs {
         this.running--;
         info.endedAt = Date.now();
         if (this.scopes.get(id) === scope) this.onChange?.(id);
+        if (this.scopes.get(id) === scope && job.feedback && !abort.signal.aborted &&
+            (info.status === 'failed' || info.status === 'timeout')) {
+          // Coalesce nearby failures and let a foreground command (e.g. changing
+          // project) take priority over an idle wake. An in-flight turn can still
+          // use the result as soon as RunnerEffects commits its terminal receipt.
+          clearTimeout(scope.feedbackTimer);
+          scope.feedbackTimer = setTimeout(() => {
+            scope.feedbackTimer = undefined;
+            if (this.scopes.get(id) === scope) this.notifyFailure?.(id);
+          }, 250).unref();
+          setImmediate(() => {
+            if (this.scopes.get(id) === scope && job.feedback && !abort.signal.aborted &&
+                this.host.catalog.sessions.get(id)?.status !== 'idle') this.notifyFailure?.(id);
+          });
+        }
       });
     this.onChange?.(id);
     return { ...info };

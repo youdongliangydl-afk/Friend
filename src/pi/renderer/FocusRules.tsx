@@ -6,7 +6,6 @@ import { errorText } from './personal-bridge';
 const labels = { focus: '重点关注', exclude: '不推荐' };
 type Field = keyof typeof labels;
 const keyOf = (topic: string) => topic.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLocaleLowerCase();
-const date = new Intl.DateTimeFormat('zh-CN', {dateStyle: 'medium', timeStyle: 'short'});
 
 // Update one list at a time. Contradictory changes need an explicit decision,
 // and an old editor must not overwrite a rule from another window.
@@ -28,13 +27,11 @@ type Draft = { field: Field; before: string; value: string; confirm?: boolean };
 export function FocusRules({ view, run }: Pick<CompanionProps, 'view' | 'run'>) {
   const { prefs } = view;
   const [draft, setDraft] = useState<Draft>();
-  const [open, setOpen] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   function edit(field: Field, before = '') {
     setDraft({ field, before, value: before });
-    setOpen(undefined);
     setError('');
     setNotice('');
   }
@@ -55,7 +52,7 @@ export function FocusRules({ view, run }: Pick<CompanionProps, 'view' | 'run'>) 
     }
   }
   const editor = draft && (
-    <form className="memory-source-panel memory-form" onSubmit={save}>
+    <form className="memory-editor memory-form" onSubmit={save}>
       {draft.confirm ? <p>删除{labels[draft.field]}规则「{draft.before}」？</p> :
         <input aria-label={(draft.before ? '修改' : '添加') + labels[draft.field]} autoFocus maxLength={512}
           value={draft.value} placeholder="输入主题" disabled={busy} onChange={e => setDraft({ ...draft, value: e.target.value })} />}
@@ -85,35 +82,18 @@ export function FocusRules({ view, run }: Pick<CompanionProps, 'view' | 'run'>) 
               title={'添加' + labels[field]} onClick={() => edit(field)}><Icon name="plus" size={16} /></button>
           </div>
           {draft?.field === field && !draft.before && editor}
-          {prefs[field].map((value, index) => {
-            const source = prefs.preferenceOrigins?.find(origin => origin.field === field && origin.index === index);
+          {prefs[field].map(value => {
             const id = field + ':' + value;
-            const expanded = open === id;
             const editing = draft?.field === field && draft.before === value;
             return (
               <article className="memory-row" key={id}>
                 <div className="memory-row-main">
                   <p className="memory-row-text">{value}</p>
-                  <div className="memory-buttons">
-                    <span className="memory-badge" data-origin="explicit">{source?.quote ? '你明确说过' : '你已指定'}</span>
-                    <button type="button" className="memory-link" aria-expanded={expanded} disabled={!!draft}
-                      aria-label={'查看来源 ' + value} onClick={() => setOpen(expanded ? undefined : id)}>来源 {expanded ? '⌃' : '⌄'}</button>
-                    <button type="button" className="memory-link memory-muted-link" disabled={!!draft}
-                      aria-label={'修改或删除 ' + value} title="修改或删除这条记录" onClick={() => edit(field, value)}>
-                      <Icon name="compose" size={16} />
-                    </button>
-                  </div>
+                  <button type="button" className="memory-link memory-muted-link" disabled={!!draft}
+                    aria-label={'修改或删除 ' + value} title="修改或删除这条记录" onClick={() => edit(field, value)}>
+                    <Icon name="compose" size={16} />
+                  </button>
                 </div>
-                {expanded && <div className="memory-source-panel">
-                  <div className="memory-source-meta">
-                    {source ? (source.quote ? '你的直接指令' : '个人助理设置') + ' · ' + date.format(source.at)
-                      : '来源未记录'}
-                  </div>
-                  {source?.quote && <p>“{source.quote}”</p>}
-                  <div className="memory-buttons memory-align-end">
-                    <button type="button" className="pi-button" onClick={() => edit(field, value)}>纠正</button>
-                  </div>
-                </div>}
                 {editing && editor}
               </article>
             );

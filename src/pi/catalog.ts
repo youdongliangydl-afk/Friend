@@ -10,7 +10,7 @@ import { pauseGoal } from './goal-state';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, realpathSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import type { Session, QueueItem, Pending, Settings, Message, AdvisorReview } from './shared';
 import type { RoleBoundary } from './session-role';
 
@@ -20,6 +20,8 @@ export interface QuotaProcessingBinding {
   authority: number;
 }
 export interface StoredSession extends Session {
+  /** Host-owned identities for one delegated checkout, never renderer input. */
+  delegationWorktree?: import('./delegation-worktree').DelegationWorktree;
   /** An explicit move binds two directory identities to this Work session only. */
   projectTransfer?: ProjectTransfer;
   // Main-process directory identity, never part of a renderer snapshot.
@@ -56,6 +58,7 @@ export interface StoredSession extends Session {
   roleHistory?: RoleBoundary[];
 }
 export function publicSession({
+  delegationWorktree,
   projectTransfer,
   personalHome,
   draftRestore,
@@ -74,6 +77,9 @@ export function publicSession({
   roleHistory,
   ...summary
 }: StoredSession): Session {
+  if (delegationWorktree && delegationWorktree.child === summary.id &&
+      delegationWorktree.owner === summary.parentId && delegationWorktree.checkout.path === summary.workspace)
+    Object.assign(summary, { delegationWorktreeName: basename(summary.workspace) });
   if (projectTransfer && currentTransfer({ ...summary, projectTransfer, personalHome }) && previousAvailable(projectTransfer))
     Object.assign(summary, { previousWorkspace: projectTransfer.previous.path });
   return draftRestore ? { ...summary, restoredDraft: true } : summary;

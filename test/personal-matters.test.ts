@@ -62,7 +62,7 @@ test('one live slot per matter updates in place, skips inaccessible rows and lea
   assert.deepEqual(second.messages, first.messages);
   const html = render(h(PersonalMatterStatus, { card: second.cards.get(id)!, onQuote: never, onOpen: never }));
   assert.match(html, /待补件.*现在补充.*查看事项/s);
-  assert.doesNotMatch(html, /内部步骤|工作摘要|ticket/);
+  assert.doesNotMatch(html, /内部步骤|工作摘要|ticket|分工|已同步到/);
   assert.equal(matterTimeline(messages, [active], new Map(), new Map(), [], ['m']).cards.size, 0);
   assert.equal(matterTimeline(messages, [group], reports, reportTimes, []).cards.size, 0);
   assert.equal(messages.length, 1);

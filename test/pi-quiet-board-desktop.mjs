@@ -704,8 +704,8 @@ async function checkConflict() {
   await excerpt().getByText('Amount=43', { exact: true }).waitFor();
   await excerpt().getByText('Amount=42', { exact: true }).waitFor();
   await compare.locator('summary').click();
-  assert.equal(await compare.locator('pre[aria-label="当前项目文件全文"]').textContent(), mine);
-  assert.equal(await compare.locator('pre[aria-label="候选全文"]').textContent(), candidate);
+  assert.equal(await compare.locator('pre[aria-label="当前文件全文"]').textContent(), mine);
+  assert.equal(await compare.locator('pre[aria-label="我保留的版本全文"]').textContent(), candidate);
   await capture('overlap');
   proof.checks.push('同一行并发修改，原件与候选分别保留，面板节选和全文与磁盘一致，未提前结案');
 

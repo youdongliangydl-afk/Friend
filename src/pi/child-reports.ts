@@ -1,3 +1,4 @@
+import { delegationWorkspace } from './delegation-worktree';
 import { createHash } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
 import { active, type StoredSession } from './catalog';
@@ -109,7 +110,7 @@ export class ChildReports {
     const link = catalog.db
       .prepare('SELECT status,entry FROM pi_delegations WHERE owner=? AND child=?')
       .get(ownerId, childId);
-    if (!link || child.parentId !== ownerId || child.workspace !== owner.workspace) return;
+    if (!link || child.parentId !== ownerId || !delegationWorkspace(owner, child)) return;
     const status = link.status === null ? null : String(link.status);
     const entry = link.entry === null ? null : String(link.entry);
     const pending =
@@ -329,7 +330,7 @@ export class ChildReports {
         !child ||
         !link ||
         child.parentId !== id ||
-        child.workspace !== owner.workspace ||
+        !delegationWorkspace(owner, child) ||
         this.scope(child) !== binding.child_scope
       )
         continue;

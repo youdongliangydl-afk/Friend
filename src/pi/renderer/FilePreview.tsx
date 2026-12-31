@@ -1,5 +1,6 @@
 import { fileViewport, scrollToRange } from './reveal-search';
 import { Icon } from '../../renderer/Icons';
+import { CodeSelection, type CodeSource } from './CodeSelection';
 import {
   createContext,
   useContext,
@@ -50,7 +51,9 @@ export function FilePreview({
   issueLine,
   version,
   staleMatch,
+  codeSource,
 }: {
+  codeSource?: CodeSource;
   spot?: FileSpot;
   issueLine?: number;
   version?: string;
@@ -203,20 +206,25 @@ export function FilePreview({
           )}
         </div>
       ) : (
-        <pre
-          data-read-file={fileKey}
-          ref={raw}
-          className={'file-source ' + (className ?? '')}
-          data-wrap={prefs.wrapFiles}
-        >
-          {text && text.length < 180000 && text.split('\n', 2001).length <= 2000
-            ? text.match(/[^\n]*\n|[^\n]+$/g)?.map((line, i) => (
-                <span className="pi-code-line" key={i} data-n={i + 1}>
-                  {line}
-                </span>
-              ))
-            : text ? largeSource(text, issueLine) : '文件为空'}
-        </pre>
+        <>
+          <pre
+            data-read-file={fileKey}
+            ref={raw}
+            className={'file-source ' + (className ?? '')}
+            data-wrap={prefs.wrapFiles}
+          >
+            {text && text.length < 180000 && text.split(/\r\n?|\n/, 2001).length <= 2000
+              ? text.match(/[^\r\n]*(?:\r\n?|\n)|[^\r\n]+$/g)?.map((line, i) => (
+                  <span className="pi-code-line" key={i} data-n={i + 1}>
+                    {line}
+                  </span>
+                ))
+              : text ? largeSource(text, issueLine) : '文件为空'}
+          </pre>
+          {codeSource && codeSource.owner === sessionId && !version && text &&
+            <CodeSelection key={fileKey + codeSource.revision} source={codeSource} path={path}
+              raw={raw} text={text} error={tell} />}
+        </>
       )}
     </>
   );

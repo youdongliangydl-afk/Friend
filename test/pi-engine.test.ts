@@ -871,14 +871,15 @@ test('a completed shell side effect is preserved but not automatically repeated 
 });
 
 test('Pi manual compaction keeps the complete transcript and full fork, missing files fail closed', async (t) => {
-  const { start, actions, config, home, workspace, dataDir } = await fixture(t);
-  const w = start({ config: { ...config, contextWindow: 16384, maxOutputTokens: 1024 } });
+  const { start, actions, config, home, workspace, dataDir, requests } = await fixture(t);
+  const w = start({ config: { ...config, contextWindow: 24576, maxOutputTokens: 1024 } });
   const ready = await w.wait('ready');
   actions.push('first reply', 'second reply', 'native summary');
   for (const id of ['one', 'two']) {
     w.prompt(id + ' long'.repeat(4200), id);
     assert.ok(!(await w.wait('settled')).error);
   }
+  assert.equal(requests.length, 2, 'do not pre-empt the explicit compact with a threshold summary');
   w.send({ type: 'compact' });
   const compacted = await w.wait('compacted');
   assert.ok(!compacted.error, compacted.error);
@@ -1433,26 +1434,29 @@ test('Personal hides both ring metrics until its model route is rechecked after 
   assert.equal(requests.length, 1);
 });
 
-test('Work model activity excludes compaction and the window is unknown between 82% and 18%', async t => {
+// 80% starts automatic compaction before the request settles. Exercise both
+// that boundary and explicit compaction below it with the same held summary.
+for (const percent of [82, 72]) test(`Work model activity excludes compaction and the window is unknown between ${percent}% and 18%`, async t => {
   const { host, id, actions, viewWhen, settled, requests } = await correctingChat(t);
   const { gate: beforeEnd, release } = activityGate(t);
   const reading = (percent: number) => ({
     text: 'reply', input: Math.round(defaultContextWindow * percent / 100) - 5, stop: 'stop' as const, cached: 500,
   });
-  actions.push('first', reading(82), { text: 'summary', input: 90, stop: 'stop', beforeEnd }, reading(18));
+  actions.push('first', reading(percent), { text: 'summary', input: 90, stop: 'stop', beforeEnd }, reading(18));
   host.send({ type: 'send', id, text: 'Previous question' });
   await settled();
   host.send({ type: 'send', id, text: 'synthetic context '.repeat(2600) });
-  const before = await settled();
-  assert.equal(before.contextUsage?.window?.tokens, Math.round(defaultContextWindow * .82));
+  const automatic = percent >= 80;
+  const before = automatic ? await viewWhen(() => requests.length === 3) : await settled();
+  assert.equal(before.contextUsage?.window?.tokens, Math.round(defaultContextWindow * percent / 100));
   assert.equal(before.contextUsage?.cache?.read, 500);
-  host.compact(id);
+  if (!automatic) host.compact(id);
   const compacting = await viewWhen(() => requests.length === 3);
   assert.equal(compacting.session.status, 'running');
   assert.equal(compacting.modelActive, false);
   release();
   const compressed = await settled();
-  assert.equal(compressed.compaction?.reason, 'manual');
+  assert.equal(compressed.compaction?.reason, automatic ? 'threshold' : 'manual');
   assert.equal(compressed.contextUsage?.window, undefined);
   assert.deepEqual(compressed.contextUsage?.cache, before.contextUsage?.cache);
   host.send({ type: 'send', id, text: 'Next question' });
@@ -2379,8 +2383,8 @@ test('host retryWithoutReadImage rejects turns without a successful read_image t
     return { view, user };
   }
 
-  // No tool after the last user message.
-  let attempt = await run('没有工具', () => actions.push(413));
+  // With no tool call, Pi compacts on the first 413 and retries once. Fail that retry too.
+  let attempt = await run('没有工具', () => actions.push(413, 'overflow summary', 413));
   await assert.rejects(host.retryWithoutReadImage(id, attempt.user.id), /没有成功执行过 read_image/);
 
   // Only a non-read_image tool after the last user message.
@@ -2496,7 +2500,8 @@ test('compaction visibility: automatic threshold compaction publishes context us
 
 test('compaction visibility: manual compactions keep the newest card, ignore failed or cancelled attempts, and survive history reload', async (t) => {
   const { start, actions, config, dataDir, workspace, requests } = await fixture(t);
-  const small = { ...config, contextWindow: 16384, maxOutputTokens: 1024 };
+  // Leave room for two adjacent retained turns before each manual request.
+  const small = { ...config, contextWindow: 24576, maxOutputTokens: 1024 };
   const w = start({ config: small });
   const ready = await w.wait('ready');
   const contextEvents = () =>
@@ -2537,6 +2542,7 @@ test('compaction visibility: manual compactions keep the newest card, ignore fai
   actions.push('manual third reply', 'manual summary two');
   w.prompt('manual context '.repeat(1500), 'manual-turn-3');
   assert.ok(!(await w.wait('settled')).error);
+  assert.equal(compactionEntries().length, 1, 'a second summary must be requested explicitly');
   w.send({ type: 'compact' });
   const secondCompacted = await w.wait('compacted');
   assert.equal(secondCompacted.error, undefined);

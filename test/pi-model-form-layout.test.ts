@@ -263,6 +263,10 @@ test('first connection, add and edit use the same responsive, keyboard-accessibl
         await page.evaluate(() => { delete document.body.dataset.fail; });
         assert.deepEqual((await calls(page)).map((a: { op: string }) => a.op), ['testAndSave']);
         await button('管理模型与代理').click();
+        const details = button('模型详情 example-chat');
+        assert.equal(await details.getAttribute('aria-expanded'), 'false');
+        await details.click();
+        assert.equal(await details.getAttribute('aria-expanded'), 'true');
         await page.locator('[data-model-origin=edit-sample]').click();
         await shot('edit');
         await checkLayout(page);

@@ -1,3 +1,4 @@
+import { delegationWorkspace } from './delegation-worktree';
 import { fullToolMode } from './mode-types';
 import { active, type StoredSession } from './catalog';
 import type { PiHost } from './host';
@@ -39,7 +40,7 @@ export class DelegationTree {
       )
         return;
       const parent: StoredSession | undefined = sessions.get(node.parentId);
-      if (!parent || parent.workspace !== node.workspace) return;
+      if (!parent || !delegationWorkspace(parent, node)) return;
       node = parent;
     }
   }
@@ -47,6 +48,19 @@ export class DelegationTree {
   maySpawn(scope: DelegationScope) {
     const depth = this.host.config.get().desktop?.childDepth;
     return scope.depth < (depth === 2 || depth === 3 ? depth : 1);
+  }
+
+  private readonly preparing = new Map<string, number>();
+
+  // Reserve a slot while Git is checking out the child outside SQLite.
+  reserve(rootId: string) {
+    this.assertCapacity(rootId);
+    this.preparing.set(rootId, (this.preparing.get(rootId) ?? 0) + 1);
+    return () => {
+      const count = this.preparing.get(rootId)! - 1;
+      if (count) this.preparing.set(rootId, count);
+      else this.preparing.delete(rootId);
+    };
   }
 
   // Count even a draining grandchild after its immediate parent has settled.
@@ -63,7 +77,7 @@ export class DelegationTree {
     `,
       )
       .get(rootId)!;
-    if (Number(row.n) >= limit) {
+    if (Number(row.n) + (this.preparing.get(rootId) ?? 0) >= limit) {
       throw Error('当前任务树已达子 Agent 并发上限 ' + limit + '，请先等待现有子任务完成再派发。');
     }
   }

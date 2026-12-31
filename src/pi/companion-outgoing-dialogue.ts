@@ -4,6 +4,16 @@ function utterance(input: string) {
   return input.trim().replace(/^【语音转写】\s*/u, '').normalize('NFKC').trim();
 }
 
+// A question about a previous send can reveal the original local receipt.
+// It cannot start a provider read or open a new approval.
+export function outgoingStatusIntent(input: string): 'mail' | 'lark' | 'either' | undefined {
+  const text = utterance(input).replace(/[\s,。.!?]+$/gu, '');
+  if (!/(?:了|没|已|是否)/u.test(text)) return;
+  const match = /^(?:刚才|刚刚|之前)?(?:这|那)?(?:封|条)?(邮件|询问信|邀请信|信|飞书消息|消息)?(?:已经|到底|刚才)?(?:发(?:送|出|出去|出了|送出去|送成功|成功)?了?吗|发(?:出|送)?了没(?:有)?|有没有发(?:送|出|出去)?|是否已?发(?:送|出)?)$/u.exec(text);
+  if (!match) return;
+  return !match[1] ? 'either' : match[1].includes('消息') ? 'lark' : 'mail';
+}
+
 export function outgoingReviewIntent(input: string): 'review' | 'cancel' | undefined {
   const text = utterance(input).replace(/[\s,。.!]+/gu, '');
   if (/^(?:请|麻烦|先)?(?:取消(?:发送|外发|核对)|别发(?:送)?了?|不发(?:送)?了?|不用发(?:送)?了?|不要发(?:送)?了?)$/u.test(text)) return 'cancel';

@@ -1,4 +1,5 @@
-import type { Action, Snapshot, TaskReference } from '../shared';
+import { handoffId } from './handoff-projection';
+import type { Action, Message, Snapshot, Task, TaskReference } from '../shared';
 import { groupTasksByMatter, resolveDraftDelivery, type MatterGroup } from './assistant-desk';
 import { personalPauseTarget } from './personal-pause-target';
 
@@ -41,7 +42,7 @@ export function matterReferenceIssue(scope: ReferenceScope | undefined, id: stri
   if (!id || !scope || (!scope.matters?.some(m => m.id === id) && !scope.tasks.some(t => t.matterId === id)))
     return '暂时无法查看这件事，请先移除引用。';
   if (scope.unavailableMatterIds?.includes(id))
-    return '部分项目授权已变化，请移除引用或重新选择事项。';
+    return '部分资料授权已变化，请移除引用或重新选择事项。';
 }
 
 // A click dispatched by an old composer cannot be applied to a new draft.
@@ -122,4 +123,26 @@ export function editableMatter(group: MatterGroup, snapshot: Snapshot) {
     projects: [...new Set(group.tasks.map(task => task.workspace).filter(path => grants.has(path)))],
     created: Math.min(group.updated, ...group.tasks.map(task => task.created)), updated: group.updated,
   };
+}
+
+/** The original message must still be in this owner's readable transcript.
+ * Neither the latest follow-up nor a status card is an original request. */
+export function originalMatterMessage(group: MatterGroup, messages: readonly Message[] | undefined,
+  readable: ReadonlySet<string>, handoffs?: ReadonlyMap<string, Task>) {
+  const oldest = Math.min(...group.tasks.map(task => task.created));
+  const initial = group.tasks.filter(task => task.created === oldest);
+  if (!initial.length || initial.some(task => task.takeover || task.projectParticipation?.withdrawn)) return;
+  if (initial.some(task => task.handoff)) {
+    if (initial.length !== 1) return;
+    const task = initial[0], id = handoffId(task);
+    const receipt = handoffs?.get(id);
+    if (receipt?.handoff && receipt.id === task.id && receipt.sessionId === task.sessionId &&
+        receipt.matterId === task.matterId && !receipt.takeover && receipt.status !== 'cancelled') return id;
+    return;
+  }
+  const entry = initial[0].personalOriginEntryId;
+  if (!entry || initial.some(task => task.personalOriginEntryId !== entry)) return;
+  const matches = messages?.filter(m => m.entryId === entry && m.role === 'user' && !m.taskOrigin &&
+    m.personalTurn?.kind !== 'coordination' && !m.priorWorkspace && !m.error && !m.truncated && readable.has(m.id));
+  return matches?.length === 1 ? matches[0].id : undefined;
 }

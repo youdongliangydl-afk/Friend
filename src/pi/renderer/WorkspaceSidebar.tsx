@@ -1,5 +1,6 @@
 import { isSideChat } from '../side-chat';
 import { AssistantWorkNav, type AssistantWorkController } from './AssistantWorkProject';
+import { executionLocation, type WorkLocation } from './assistant-work-model';
 import { SubscriptionMeter } from './SubscriptionMeter';
 import { NavigationGlyph, SidebarChrome } from './SidebarChrome';
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
@@ -117,8 +118,13 @@ export function WorkspaceSidebar({
   onMarkRead,
   onMarkUnread,
 }: Props) {
-  const [archived, setArchived] = useState(false),
+  const [showArchived, setArchived] = useState(false),
     [expansion, setExpansion] = useState<Record<string, { open: boolean; selection?: string }>>({});
+  // This temporary filter owns its disclosure state. Leave the user's saved
+  // filters, archive selection, project order and ordinary disclosures intact.
+  const [reviewGroups, setReviewGroups] = useState<typeof expansion>();
+  const reviewing = mode === 'work' && !!reviewGroups;
+  const archived = !reviewing && showArchived;
   const [menu, setMenu] = useState<string>();
   const [editing, setEditing] = useState<string>();
   const [notice, setNotice] = useState<string>();
@@ -238,7 +244,7 @@ export function WorkspaceSidebar({
   const browsing = !archived;
   const flat = !browsing || view.display === 'task';
   const filters = listFilters(view);
-  const filtered = browsing && filters.length > 0;
+  const filtered = reviewing || (browsing && filters.length > 0);
   const since = cutoff(view.time, today);
   const scheduled = new Set(
     snapshot.chatSchedules?.filter((rule) => rule.enabled).map((rule) => rule.sessionId),
@@ -271,7 +277,31 @@ export function WorkspaceSidebar({
       (session.isChild && session.parentId ? taskBySession.get(session.parentId) : undefined)
     );
   }
-  const sessions = snapshot.sessions
+  // Build the badge and filtered rows from the same live session identities,
+  // independent of saved list filters, disclosure state and the selected chat.
+  const reviewSessions = new Map<string, Session>();
+  const linkedReview = new Map<string, { location: WorkLocation; title: string }>();
+  if (mode === 'work') {
+    for (const session of snapshot.sessions) {
+      if (session.archived || session.kind === 'assistant' || isSideChat(session) || projectExecutions.has(session.id) ||
+          (session.managed && !isUserOwnedTakeover(session))) continue;
+      if ((session.status === 'waiting' && session.workReview === true) ||
+          (session.quota?.state === 'confirm' && session.quota.token))
+        reviewSessions.set(session.id, session);
+    }
+    const index = assistantWork?.index;
+    if (assistantWork?.enabled && index && index.ownerId === assistantWork.ownerId) {
+      for (const item of index.items) for (const execution of item.executions) {
+        if (!execution.awaitingReply || reviewSessions.has(execution.sessionId)) continue;
+        linkedReview.set(execution.sessionId, {
+          location: executionLocation(item, execution),
+          title: item.title === execution.title ? item.title : item.title + ' · ' + execution.title,
+        });
+      }
+    }
+  }
+  const linkedReplies = reviewing ? [...linkedReview.values()] : [];
+  const sessions = (reviewing ? [...reviewSessions.values()] : snapshot.sessions
     .filter((session) => {
       if (session.kind === 'assistant' || isSideChat(session)) return false;
       if (archived !== session.archived) return false;
@@ -309,8 +339,7 @@ export function WorkspaceSidebar({
         unread: unread(session),
         pending: pending(session),
       });
-    })
-    .sort(byPinAndRecency);
+    })).sort(byPinAndRecency);
 
   const visible = new Map(sessions.map((session) => [session.id, session]));
   const assigned = (session: Session) => !!matterOf(session) || projectExecutions.has(session.id);
@@ -371,12 +400,13 @@ export function WorkspaceSidebar({
   for (const item of snapshot.workProjects ?? []) org.projectNames[item.path] ??= item.name;
   const current = snapshot.sessions.find(session => session.id === selectedId);
   const projectHeading = useRef<HTMLDivElement>(null);
+  const sessionList = useRef<HTMLDivElement>(null);
   const listScroll = useRef(0);
   const hidden = !modeSwitch;
   useLayoutEffect(() => {
-    const list = projectHeading.current?.parentElement;
-    if (mode === 'work' && !hidden && list) list.scrollTop = listScroll.current;
-  }, [mode, hidden]);
+    const list = sessionList.current;
+    if (mode === 'work' && !hidden && list) list.scrollTop = reviewing ? 0 : listScroll.current;
+  }, [mode, hidden, reviewing]);
   const pinnedProjects = new Set(org.pinned);
   const ordered = orderedProjects(projects, view, recent);
   const projectRows = [
@@ -687,13 +717,15 @@ export function WorkspaceSidebar({
     );
   }
   function isExpanded(key: string, members: Session[], defaultOpen = false) {
-    const override = expansion[key];
+    const override = (reviewing ? reviewGroups : expansion)[key];
     if (members.some((session) => session.id === selectedId) && override?.selection !== selectedId)
       return true;
     return override?.open ?? (filtered || defaultOpen);
   }
   function toggleGroup(key: string, open: boolean) {
-    setExpansion((previous) => ({ ...previous, [key]: { open: !open, selection: selectedId } }));
+    const change = { [key]: { open: !open, selection: selectedId } };
+    if (reviewing) setReviewGroups(previous => ({ ...previous, ...change }));
+    else setExpansion(previous => ({ ...previous, ...change }));
     setMenu(undefined);
   }
   function groupStatus(group: Session[]) {
@@ -1117,12 +1149,16 @@ export function WorkspaceSidebar({
       <SidebarChrome onCollapse={onCollapse} title={hint('收起侧栏', 'leftPanel')}>{modeSwitch}</SidebarChrome>
       <WorkNavigationActions
         snapshot={snapshot} selectedId={selectedId} onSelect={select} hint={hint}
+        reviewCount={reviewSessions.size + linkedReview.size} reviewing={reviewing} onToggleReview={() => {
+          setMenu(undefined);
+          setReviewGroups(previous => previous ? undefined : {});
+        }}
         onNew={() => onNew()} onNewProject={() => onNew(undefined, true)} onSearch={onSearch} onResources={onResources} onSchedules={onSchedules}
       />
-      <div className="pi-sidebar-main" onScroll={event => {
-        if (event.currentTarget.clientHeight > 0) listScroll.current = event.currentTarget.scrollTop;
+      <div className="pi-sidebar-main" ref={sessionList} onScroll={event => {
+        if (!reviewing && event.currentTarget.clientHeight > 0) listScroll.current = event.currentTarget.scrollTop;
       }}>
-        {getAgentProfiles(snapshot.settings)
+        {!reviewing && getAgentProfiles(snapshot.settings)
           .filter((item) => item.pinned && roleAvailableIn(item, selectedWorkspace))
           .map((item) => (
             <button
@@ -1136,7 +1172,7 @@ export function WorkspaceSidebar({
               <span className="pi-label">{item.name}</span>
             </button>
           ))}
-        <div className="pi-section-title" ref={projectHeading}>
+        {(!reviewing || pinned.length > 0) && <div className="pi-section-title" ref={projectHeading}>
           {browsing ? (
             <button type="button" className="pi-pinned-heading" aria-expanded={pinnedOpen}
               {...dropZone({ kind: 'pin' })} onClick={() => toggleGroup(pinKey, pinnedOpen)}>
@@ -1145,7 +1181,7 @@ export function WorkspaceSidebar({
               {!pinnedOpen && groupStatus(withChildren(pinned))}
             </button>
           ) : <span>已归档</span>}
-          <div className="pi-sidebar-controls">
+          {!reviewing && <div className="pi-sidebar-controls">
             {browsing && (
               <SidebarMenu view={view} change={changeView} projects={projectKeys} filtered={filtered} />
             )}
@@ -1164,15 +1200,15 @@ export function WorkspaceSidebar({
                 <Icon name="plus" size={16} />
               </button>
             )}
-          </div>
-        </div>
+          </div>}
+        </div>}
         {pinned.length > 0 && pinnedOpen && (
           <section className="pi-pinned-sessions" aria-label="置顶会话" {...dropZone({ kind: 'pin' })}>
             <ul className="pi-session-list pi-pinned-list">{pinned.map(renderRow)}</ul>
           </section>
         )}
-        {browsing && flat && <span className="pi-flat-label">本地任务</span>}
-        {filtered && (
+        {browsing && flat && (!reviewing || flatRows.length > 0) && <span className="pi-flat-label">本地任务</span>}
+        {!reviewing && filtered && (
           <button
             className="pi-filter-summary"
             aria-label="清除筛选"
@@ -1185,10 +1221,22 @@ export function WorkspaceSidebar({
             <span aria-hidden="true">{sessions.length}　×</span>
           </button>
         )}
-        {browsing && assistantWork?.enabled && <AssistantWorkNav controller={assistantWork} />}
-        {sessions.length === 0 && (flat || !projectKeys.length) && (!browsing || !assistantWork?.enabled || filtered) && (
+        {!reviewing && browsing && assistantWork?.enabled && <AssistantWorkNav controller={assistantWork} />}
+        {assistantWork && linkedReplies.length > 0 && (
+          <section className="pi-assistant-work-nav" aria-label="助理项目">
+            <div className="pi-section-title">个人助理</div>
+            {linkedReplies.map(({ location, title }) => (
+              <button key={location.sessionId} type="button" title={title} data-assistant-review={location.sessionId}
+                aria-current={assistantWork.target?.location?.sessionId === location.sessionId}
+                onClick={() => assistantWork.open(location)}>
+                <Icon name="chat" size={14} /><span className="pi-label">{title}</span>
+              </button>
+            ))}
+          </section>
+        )}
+        {sessions.length === 0 && !linkedReplies.length && (flat || !projectKeys.length) && (!browsing || !assistantWork?.enabled || filtered) && (
           <p className="pi-project-empty">
-            {archived ? '暂无归档会话' : filtered ? '没有符合筛选条件的会话' : '暂无会话'}
+            {reviewing ? '暂无待审核会话' : archived ? '暂无归档会话' : filtered ? '没有符合筛选条件的会话' : '暂无会话'}
           </p>
         )}
         {flat ? (
@@ -1200,7 +1248,7 @@ export function WorkspaceSidebar({
               .map((row) => renderProject(row))}
           </>
         )}
-        {browsing && assistantWork?.enabled && <AssistantWorkNav controller={assistantWork} recent />}
+        {!reviewing && browsing && assistantWork?.enabled && <AssistantWorkNav controller={assistantWork} recent />}
       </div>
       <div className="pi-moving-session" ref={ghost} aria-hidden="true" hidden={!eligible}>
         {eligible && (source?.title || '新会话')}

@@ -6,6 +6,7 @@ import type { PiHost } from './host';
 import type { Session, Message } from './shared';
 import { createHash } from 'node:crypto';
 import { isActiveNote, preferenceProfile, type TextMemoryBook } from './text-memory-book';
+import { explicitPreference, preferenceId, preferenceSource } from './personal-preference';
 import { noteOrigin } from './text-memory-types';
 import type {
   NoteAction,
@@ -301,7 +302,7 @@ export class TextMemoryController {
       /* There may be no preferences on first launch. */
     }
   }
-  async act(action: NoteAction): Promise<NoteResult> {
+  async act(action: NoteAction, canReadSource?: (sid: string) => boolean): Promise<NoteResult> {
     if (this.closed) throw Error('记忆服务已关闭');
     let sourceDetails: NoteSourceDetail[] | undefined;
     let restriction: NoteResult['restriction'];
@@ -314,9 +315,12 @@ export class TextMemoryController {
       const confirming = action.confirmInference === true && noteOrigin(current) === 'inferred' && text === current.text;
       if (current.text !== text || confirming || (!current.manual && current.origin === 'inferred')) {
         const sourceAt = this.now();
+        const original = preferenceSource(current);
         this.book.apply({
-          ...current, text, manual: true, origin: 'corrected', sourceAt, evidence: [],
-          sources: [{ name: confirming ? '你在关于你中确认' : '你在关于你中修正', at: sourceAt }],
+          ...current, text, manual: true, origin: 'corrected', sourceAt,
+          evidence: original ? current.evidence : [],
+          sources: original ? [{ name: '你已更正', at: sourceAt }, original] :
+            [{ name: confirming ? '你在关于你中确认' : '你在关于你中修正', at: sourceAt }],
         });
       }
     } else if (action?.op === 'add') {
@@ -339,7 +343,8 @@ export class TextMemoryController {
         throw Error('记忆已更新或不存在，请重新打开。');
       // Do not let an earlier, delayed extraction recreate a forgotten entry.
       const mark = this.db.prepare('INSERT OR REPLACE INTO memory_forgotten(topic_hash,at) VALUES(?,?)');
-      mark.run(topicFingerprint(current.scope, current.scopeId, current.topic), this.now());
+      if (preferenceSource(current)) mark.run(current.id, this.now());
+      else mark.run(topicFingerprint(current.scope, current.scopeId, current.topic), this.now());
       this.book.remove(current.id, current.version);
     } else if (action?.op === 'forbidNote') {
       this.book.forbidNote(action.id, action.version, action.preview);
@@ -358,7 +363,7 @@ export class TextMemoryController {
       const current = this.book.get(action.id);
       if (!current || current.state !== 'accepted' || current.version !== action.version)
         throw Error('记忆已更新或不存在，请重新打开。');
-      sourceDetails = this.sourceDetails(current);
+      sourceDetails = this.sourceDetails(current, canReadSource);
     } else if (action?.op !== 'list') throw Error('不支持的记忆操作');
     const assistants = new Set(
       [...this.host.catalog.sessions.values()].filter((s) => s.kind === 'assistant').map((s) => s.id),
@@ -378,7 +383,7 @@ export class TextMemoryController {
     };
   }
 
-  private sourceDetails(note: TextNote): NoteSourceDetail[] {
+  private sourceDetails(note: TextNote, canReadSource?: (sid: string) => boolean): NoteSourceDetail[] {
     const sources = [...(note.sources ?? [])];
     for (const { sid, entryId } of note.evidence) {
       if (sources.some((source) => source.sid === sid && source.entryId === entryId)) continue;
@@ -390,7 +395,9 @@ export class TextMemoryController {
       if (!source.sid || !source.entryId || source.unavailable) return source;
       const { sid, entryId } = source;
       const session = this.host.catalog.sessions.get(sid);
-      if (!canRemember(this.host, session) || session.privateAssignmentHistory) return { ...source, unavailable: true };
+      if (!canRemember(this.host, session) || session.privateAssignmentHistory ||
+          session.detachedAssignment || session.projectDiagnosis || canReadSource?.(sid) === false)
+        return { ...source, unavailable: true };
       let messages = views.get(sid);
       if (!messages) {
         try {
@@ -420,6 +427,23 @@ export class TextMemoryController {
       // earlier ordinary input to be mistaken for this turn by the remember tool.
       this.last.set(s.id, entry);
       if (!validText(m) || this.book.blocked(m.text)) return;
+      const preference = s.kind === 'assistant' && !m.companionRef && !m.truncated && !m.widget &&
+        (!m.personalTurn || m.personalTurn.kind === 'user') && explicitPreference(m.text);
+      if (preference) {
+        if (this.allowLearning?.(s) === false) return;
+        // The direct input stays in the transcript for this turn. Do not submit
+        // it a second time for deferred extraction after the user opts out.
+        const id = preferenceId(s.id, entry);
+        if (this.book.get(id) || this.db.prepare('SELECT 1 FROM memory_forgotten WHERE topic_hash=?').get(id)) return;
+        this.book.apply({
+          id, ...preference, scope: 'session', scopeId: s.id, kind: 'preference', state: 'accepted',
+          manual: true, origin: 'explicit', sourceAt: m.at,
+          evidence: [{ sid: s.id, entryId: entry, text: preference.text }],
+          sources: [{ name: '主对话', sid: s.id, entryId: entry, at: m.at }],
+        });
+        this.afterLearning?.();
+        return;
+      }
       this.db
         .prepare('INSERT OR IGNORE INTO memory_turns(sid,entry,project,profile,created) VALUES(?,?,?,?,?)')
         .run(s.id, entry, projectOf(s), s.profileId ?? '', this.now());
@@ -433,6 +457,8 @@ export class TextMemoryController {
     if (this.allowLearning?.(s) === false) throw Error('当前模型未获准整理记忆');
     const entry = this.last.get(s.id);
     if (!entry) throw Error('本轮没有可用的用户原话');
+    if (s.kind === 'assistant' && this.book.get(preferenceId(s.id, entry)))
+      return { status: 'saved', message: '已保存这条主对话偏好。' };
     const result = this.db
       .prepare(
         'UPDATE memory_turns SET urgent=1,due=?,attempts=0 WHERE sid=? AND entry=? AND urgent=0 AND project=? AND profile=?',
@@ -699,6 +725,8 @@ export class TextMemoryController {
       if (!p || p.entryIds.some((id) => !source.has(id)) || (row.urgent && !p.entryIds.includes(row.entry)))
         continue;
       if (p.kind === 'checkpoint' && p.scope !== 'session') continue;
+      if (p.kind === 'preference' && this.host.catalog.sessions.get(row.sid)?.kind === 'assistant' &&
+          p.entryIds.some(id => /这次|这一次|仅此一次|本次|只用一次|仅限今天|临时安排/u.test(source.get(id)!))) continue;
       const evidenceTimes = p.entryIds.map((id) => times.get(id)!);
       const sourceAt = Math.max(...evidenceTimes);
       const evidence: NoteEvidence[] = p.entryIds.map((entryId) => ({ sid: row.sid, entryId, text: source.get(entryId)! }));

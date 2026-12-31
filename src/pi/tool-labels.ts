@@ -87,6 +87,7 @@ const toolNames: Record<string, string> = {
   task_inspect: '核对事项进度',
   task_continue: '补充事项要求',
   personal_revise: '调整事项',
+  personal_review_copies: '核对旧副本',
   personal_followup: '提议下次核对',
   task_review: '验收事项',
   task_supply_files: '补齐项目资料',

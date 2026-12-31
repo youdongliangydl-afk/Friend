@@ -19,6 +19,7 @@ import {
 } from './companion-contract';
 import type { CompanionPolicy } from './companion-policy';
 import { readableCopy, type PersonalProfile } from './companion-readable';
+import type { CompanionWatches } from './companion-watches';
 import type { CompanionGoals } from './companion-goals';
 import type { Preparations } from './companion-preparations';
 import type { PiHost } from './host';
@@ -39,6 +40,7 @@ export interface CompanionDataOptions {
   policy?: Pick<CompanionPolicy,'revision'|'get'|'update'>;
   goals: Pick<CompanionGoals, 'list'|'get'|'hasClaim'|'remove'|'restore'>;
   preparations: Pick<Preparations, 'exportData'|'dataSessions'|'purgeData'|'cleanup'>;
+  watches?: Pick<CompanionWatches, 'list'|'remove'|'portable'>;
   legacy?: LegacyMatters;
   current?(owner: string): boolean;
   blocked?(owner: string): string | undefined;
@@ -271,11 +273,12 @@ export class CompanionDataService {
     const legacyIds = [...new Set(legacy.map(item => item.id))].sort();
     const archived = matters ? this.restoredMatters(id).filter(item => inRange(item.created, scope)) : [];
     const goals = matters ? this.options.goals.list(id).filter(item => inRange(item.created ?? item.updated, scope)) : [];
+    const watches = matters ? this.options.watches?.list(id).filter(w => inRange(w.created, scope)) ?? [] : [];
     const goalIds = entireRange(scope) ? undefined : goals.map(goal => goal.id);
     const preparations = matters ? this.options.preparations.dataSessions(id, scope.since, scope.until, goalIds) : [];
     const counts = {
       memories: notes.length, conversation: conversation.count + reportIds.length,
-      matters: new Set([...legacyIds, ...archived.map(item => item.id), ...goals.map(item => item.id),
+      matters: new Set([...legacyIds, ...watches.map(item => item.id), ...archived.map(item => item.id), ...goals.map(item => item.id),
         ...preparations.filter(item => item.state === 'ready' || item.state === 'adopted').map(item => item.id)]).size,
     };
     const blocked = this.fullBlocked(owner) ??
@@ -284,10 +287,10 @@ export class CompanionDataService {
         ? '有准备事项或长期目标正在执行，待本轮工作结束后请重新预览。' : undefined);
     const signature = digest({
       owner: [owner.id, owner.file, owner.updated], history: transcriptSignature(history),
-      notes: notes.map(note => [note.id, note.version]), reports: reportIds, legacy, archived, goals, preparations,
+      notes: notes.map(note => [note.id, note.version]), reports: reportIds, legacy, archived, goals, watches, preparations,
       profile, policyRevision: profile && this.options.policy?.revision(id),
     });
-    return {owner, notes, history, conversation, reportIds, legacyIds, archived, goals, goalIds, preparations, counts, profileCounts, signature, blocked};
+    return {owner, notes, history, conversation, reportIds, legacyIds, archived, goals, watches, goalIds, preparations, counts, profileCounts, signature, blocked};
   }
 
   private issue(owner: string, action: WriteAction, scope: Scope, signature: string, counts: Counts,
@@ -332,7 +335,7 @@ export class CompanionDataService {
     const memory = selected.includes('memories');
     const legacy = includeMatters ? this.options.legacy?.read(id) : undefined;
     const matterItems = includeMatters ? [
-      ...this.restoredMatters(id), ...(legacy ? projectMatters(this.db, id, legacy, redact) : []),
+      ...this.restoredMatters(id), ...(this.options.watches?.portable(id) ?? []), ...(legacy ? projectMatters(this.db, id, legacy, redact) : []),
       ...this.options.preparations.exportData(id).filter(item => !item.goalId).map(item => preparationMatter(item, redact)),
     ] : [];
     const matters = [...new Map(matterItems.map(item => [item.id, item])).values()]
@@ -391,6 +394,10 @@ export class CompanionDataService {
           this.eraseConversation(plan, clearConversation);
         }
         if (clearMatters) {
+          for (const watch of plan.watches) {
+            if (!this.options.watches?.remove(id, watch.id)) throw Error('跟进状态已改变，请重新预览。');
+            this.rememberRemoval(id, 'matters', watch.id);
+          }
           for (const goal of plan.goals) {
             if (!this.options.goals.remove(id, goal.id)) throw Error('目标状态已改变，请重新预览。');
             this.rememberRemoval(id, 'matters', goal.id);
@@ -565,7 +572,7 @@ export class CompanionDataService {
     const noteIds = new Set(existingNotes.map(row => String(row.id)));
     const existingMatters = [
       ...this.restoredMatters(id), ...(this.options.legacy?.inventory(id) ?? []),
-      ...this.options.preparations.dataSessions(id), ...this.options.goals.list(id),
+      ...this.options.preparations.dataSessions(id), ...this.options.goals.list(id), ...(this.options.watches?.list(id) ?? []),
     ];
     const matterIds = new Set(existingMatters.map(item => item.id));
     const localDeleted = this.deleted(id);

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { View } from '../shared';
 import { Icon } from '../../renderer/Icons';
 import { duration, stepStatus } from './progress';
+import { hasWorkApprovalCard } from './ApprovalImpact';
 import { workChecks } from './work-issue-model';
 import { isAppliedFileChange } from './workbench-diff-model';
 import {
@@ -99,9 +100,12 @@ export function WorkExecution({ view, inspect, pause }: Omit<HistoryProps, 'turn
     [view.messages, active, open]);
   if (!active) return open ? <History {...{ view, turn: current, inspect }} dismiss={() => toggle(false)} /> : null;
   const { label, count, total, current: hasStep, turn } = executionProgress(view, current);
+  const approval = hasWorkApprovalCard(view.pending[0]);
   return <div className="work-progress-dock">
-    <button type="button" aria-label={'查看执行记录 · ' + label} aria-haspopup="dialog" onClick={() => toggle(true)}>
-      <i aria-hidden="true" /><span title={label}>{label}</span><Icon name="forward" size={14} />
+    <button type="button" aria-label={approval ? undefined : '查看执行记录 · ' + label}
+      aria-haspopup="dialog" onClick={() => toggle(true)}>
+      {approval ? <span>查看执行记录</span> : <><i aria-hidden="true" /><span title={label}>{label}</span></>}
+      <Icon name="forward" size={14} />
     </button>
     {!!total && <>
       <progress value={count} max={total} aria-label={hasStep ? '当前步骤' : '已完成步骤'} />

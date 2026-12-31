@@ -324,33 +324,6 @@
     border-radius: 14px;
     background: var(--work-panel);
   }
-  [data-work-plan] .pi-pending-heading {
-    color: var(--pi-brand);
-    padding: 10px 14px;
-  }
-  [data-work-plan] .pi-pending-body {
-    padding: 0 15px 12px;
-    font-size: 14px;
-  }
-  .work-plan-steps p {
-    margin: 8px 0;
-    line-height: 1.6;
-    white-space: pre-wrap;
-  }
-  .work-plan-steps small,
-  .work-plan-steps details {
-    font-size: 12px;
-    color: var(--pi-secondary);
-  }
-  .work-plan-steps details {
-    margin: 7px 0 10px;
-  }
-  .work-plan-steps summary {
-    cursor: pointer;
-  }
-  .work-plan-steps code {
-    margin-top: 6px;
-  }
   .pi-composer .pi-model-button {
     max-width: clamp(85px, 22cqw, 180px);
   }
@@ -421,20 +394,6 @@
   }
 }
 
-.pi-content[data-work-studio] .work-plan-steps p {
-  display: flex;
-  gap: 10px;
-  align-items: baseline;
-}
-.work-plan-steps b {
-  background: var(--work-tint);
-  color: var(--pi-brand);
-  text-align: center;
-  border-radius: 20px;
-  min-width: 22px;
-  line-height: 22px;
-  font-size: 12px;
-}
 .work-review {
   margin: -10px 0 21px;
   min-width: 0;

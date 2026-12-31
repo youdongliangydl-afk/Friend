@@ -1,4 +1,4 @@
-import { verificationAnchor } from '../work-resume';
+import { interruptedTurnStart, verificationAnchor } from '../work-resume';
 import { WorkExecution } from './WorkExecution';
 import { ReviewPause } from './WorkCheckParts';
 import { pendingCheck } from './work-issue-model';
@@ -15,6 +15,9 @@ import { canPreview, UserText } from './UserText';
 import { MessageQuoteCard } from './MessageQuoteCard';
 import { NextStep, NextSentence, useSuggestions } from './Suggestions';
 import { DraftChip, isPicture } from './Capture';
+import { CodeReferences } from './CodeReferences';
+import { isArea, withWorkReferences, type CodeDraft } from './code-references';
+import { AreaVersionError, checkPageAreas, type DraftArea } from './page-area-reference';
 import { DraftFileProblems, replaceDraftFile, useDraftFiles } from './DraftFiles';
 import { restoredCaptureSource } from './composer-capture';
 import { composerKeys, draftAction, enterChords, inputAction } from '../composer-keys';
@@ -31,6 +34,7 @@ import { attachmentProject, mergeDraftPaths, mentionAtCaret, mentionOptions, typ
 import { MentionPicker } from './MentionPicker';
 import { conversationChoices } from './conversation-excerpt';
 import { conversationSubmission } from './conversation-draft';
+import { conversationEditor } from './conversation-editor';
 import { useConversationReferences } from './ConversationReferences';
 import { ConversationExcerpt } from './ConversationExcerpt';
 import type { MatterGroup } from './assistant-desk';
@@ -102,6 +106,7 @@ type Props = {
   workCall?: WorkCall;
   compactWork?: boolean;
   onInspectCheck?: (id: string) => void;
+  onPreviewRewind?: (message: View['messages'][number]) => void;
   workRoot?: boolean;
   allowSuggestions?: boolean;
   side?: boolean;
@@ -122,6 +127,7 @@ type Props = {
   onCommand?: (name: DesktopCommand) => void;
   recentProjects?: string[];
   conversations?: Session[];
+  personalConversationReferences?: boolean;
   onOpenConversation?: (id: string) => void;
   onSelectSession?: (id:string)=>void;
   onNewProject?: (workspace?: string) => void;
@@ -148,6 +154,8 @@ type Props = {
   groups?: MatterGroup[];
   unavailableMatterIds?: readonly string[];
   onTaskMention?: (key: string) => void;
+  codeDraft?: CodeDraft;
+  onReselectArea?: (area: DraftArea) => void;
   messageQuote?: MessageQuote;
   onQuoteChange: (value?: MessageQuote) => void;
   restoredAttachments?: string[];
@@ -157,7 +165,7 @@ type Props = {
   onResolveRestored?: (original: string, replacement?: string) => void;
   focusVersion: number;
   onSend: (text: string, mode: Mode, attachments: string[], waitSummary?: true,
-    refs?: import('../conversation-reference').ConversationRef[]) => Promise<void>;
+    refs?: import('../conversation-reference').ConversationRef[], codeProject?: string) => Promise<void>;
 };
 export function Composer({
   personalOperation,
@@ -166,6 +174,7 @@ export function Composer({
   workCall,
   compactWork,
   onInspectCheck,
+  onPreviewRewind,
   workRoot = false,
   allowSuggestions = false,
   side = false,
@@ -186,6 +195,7 @@ export function Composer({
   onCommand,
   recentProjects,
   conversations,
+  personalConversationReferences,
   onOpenConversation,
   onSelectSession,
   onNewProject,
@@ -203,6 +213,8 @@ export function Composer({
   groups,
   unavailableMatterIds,
   onTaskMention,
+  codeDraft,
+  onReselectArea,
   messageQuote,
   onQuoteChange,
   restoredAttachments = [],
@@ -219,7 +231,12 @@ export function Composer({
   const caretRef = useRef(0);
   const session = view.session;
   const links = useCardDraft(session.id, rawDraft, updateDraft);
-  const { body: draft, setBody: setDraft } = links;
+  const [referenceRevision, refreshReferences] = useState(0);
+  const projection = useMemo(() => conversationEditor(session.id, links.body, !!personalMain),
+    [session.id, links.body, personalMain, referenceRevision]);
+  const draft = projection.text;
+  const setDraft = (text: string, caret?: number, inserted?: string | null) =>
+    links.setBody(projection.write(text, caret, inserted));
   const workQuestions = useWorkQuestions(view, isManagedSession(session));
   const answering = workQuestions.answering && !workCall?.review;
   const fileProject = attachmentProject(session);
@@ -274,7 +291,11 @@ export function Composer({
   const review = workCall?.review;
   const editor = useExpandedDraft(textarea, !!review || !!answering);
   const [wrapped, setWrapped] = useState(false);
-  const hasContent = review ? !!review.text.trim() : !!rawDraft.trim() || attachments.length > 0;
+  const code = !side && session.kind === 'chat' && codeDraft?.items.length ? codeDraft : undefined;
+  const [areaIssue, setAreaIssue] = useState<AreaVersionError>();
+  const liveDraft = useRef({ rawDraft, attachments, items: code?.items });
+  liveDraft.current = { rawDraft, attachments, items: code?.items };
+  const hasContent = review ? !!review.text.trim() : !!rawDraft.trim() || attachments.length > 0 || !!code;
   const voiceAvailable = workCall && !workCall.call && !workCall.consent && !queueEditing && !processing && !submitting;
   const availableGroups = useMemo(() => unavailableMatterIds?.length
     ? (groups ?? []).filter(group => !unavailableMatterIds.includes(group.id)) : groups ?? [],
@@ -333,6 +354,7 @@ export function Composer({
   }, [view.messages, view.imageUsage]);
   const stopped = stoppedChat(view);
   const recheck = compactWork && !side ? verificationAnchor(view) : undefined;
+  const rewindStart = recheck && stopped && onPreviewRewind ? interruptedTurnStart(view) : undefined;
   const [resuming, setResuming] = useState(false);
   // Only the accepted, in-flight primary message moves up into the conversation.
   const received = workCall?.receipt?.status==='received' ? workCall.receipt.requestId : undefined;
@@ -412,6 +434,7 @@ export function Composer({
       !picker &&
       !taskReference &&
       !messageQuote &&
+      !code &&
       !attachments.length &&
       !restoredAttachments.length &&
       !draftNotice?.restoring &&
@@ -451,9 +474,17 @@ export function Composer({
     workMode !== 'plan' &&
     (view.tools.includes('spawn_agent') || (!view.tools.length && !session.parentId));
   const references = useConversationReferences({
-    id: session.id, draft, input: textarea, personal: !!personalMain, open: onOpenConversation, fail: setError,
+    id: session.id, draft: links.body, projection, input: textarea, personal: !!personalMain,
+    enabled: !!personalConversationReferences || !!onOpenConversation, open: onOpenConversation, fail: setError,
     query: mention?.filesOnly || mention?.search.includes('/') ? undefined : mention?.search,
-    edit: value => { setDraft(value); setMention(undefined); setSlashOpen(false); setPicker(undefined); },
+    edit: value => {
+      // Replacing a selection with a newer source can leave the same saved title.
+      if (value === links.body) refreshReferences(n => n + 1);
+      links.setBody(value);
+      setMention(undefined);
+      setSlashOpen(false);
+      setPicker(undefined);
+    },
   });
   const mentionOpen = mention !== undefined;
   const mattersOnly = personalMain && !mention?.filesOnly;
@@ -514,7 +545,7 @@ export function Composer({
   const currentProfile = session.profileId
     ? settings.profiles.find((p) => p.id === session.profileId)
     : activeModel;
-  const waitScope = workRoot && !side && !references.count && !taskReference && !messageQuote && !attachments.length &&
+  const waitScope = workRoot && !side && !code && !references.count && !taskReference && !messageQuote && !attachments.length &&
     !restoredAttachments.length && !draftNotice?.restoring && !draftNotice?.missing &&
     currentProfile && !currentProfile.locked && !currentProfile.unlocking
     ? waitSummaryScope(view, currentProfile.id)
@@ -1050,8 +1081,8 @@ export function Composer({
     setDragging(false);
     if (e.dataTransfer.files.length) paste(Array.from(e.dataTransfer.files));
   }
-  function changeDraft(text: string, position: number, filesOnly?: boolean) {
-    setDraft(text);
+  function changeDraft(text: string, position: number, filesOnly?: boolean, inserted?: string | null) {
+    setDraft(text, position, inserted);
     setPicker(undefined);
     caretRef.current = position;
     const prefix = text.slice(0, position);
@@ -1183,7 +1214,7 @@ export function Composer({
       return;
     }
     if (replyMode === 'unavailable' || dictating || sending.current || submitting || processing || needsVision || draftNotice?.restoring ||
-        draftNotice?.missing || (!rawDraft.trim() && !attachments.length)) return;
+        draftNotice?.missing || (!rawDraft.trim() && !attachments.length && !code)) return;
     if (staged) {
       if (staged.command.disabled) return setError('暂时不能执行这条命令，草稿已保留。');
       setSelectedShortcut(undefined);
@@ -1215,7 +1246,22 @@ export function Composer({
     try {
       const {text: message, conversationRefs} = conversationSubmission(session.id, rawDraft.trim());
       const labelNeeded = message && voiceDrafts.current.has(session.id) && !message.includes('【语音转写】');
-      await onSend(labelNeeded ? '【语音转写】' + message : message, mode, attachments, waitSelected ? true : undefined, conversationRefs);
+      const body = labelNeeded ? '【语音转写】' + message : message;
+      if (code) {
+        const outgoing = withWorkReferences(session, body, code.items);
+        const areas = code.items.filter(isArea);
+        if (areas.length) {
+          setAreaIssue(undefined);
+          await checkPageAreas(session, areas, window.friendPi);
+          const live = liveDraft.current;
+          if (!composeRoot.current || live.items !== code.items || live.rawDraft !== rawDraft ||
+              (draftEditor && draftEditor.text !== rawDraft) || live.attachments.length !== attachments.length ||
+              live.attachments.some((path, n) => path !== attachments[n]))
+            throw Error('草稿已变化，请核对后再发送。');
+        }
+        await onSend(outgoing, mode, attachments, undefined, conversationRefs, session.workspace);
+        code.remove(code.items);
+      } else await onSend(body, mode, attachments, waitSelected ? true : undefined, conversationRefs);
       editor.collapse();
       if (workQuestions.following) workQuestions.switchTo(false);
       if (waitSelected) setWaitGrant((current) => current === waitGrant ? undefined : current);
@@ -1227,7 +1273,8 @@ export function Composer({
           /当前模型可以使用对话与附件|这次模型选择或附件已变化/u.test(detail)) {
         setReviewModel(true);
         setPicker('model');
-      } else setError(detail);
+      } else if (e instanceof AreaVersionError) setAreaIssue(e);
+      else setError(detail);
     } finally {
       sending.current = false;
       setSubmitting(false);
@@ -1548,7 +1595,7 @@ export function Composer({
           onQuestionSettings={onQuestionSettings}
           focusNext={() => textarea.current?.focus({ preventScroll: true })} stop={stopCurrent} />
       )}
-      {answering && workCall && <WorkSpeech model={workCall} context="chat" hasDraft={!!rawDraft.trim()} />}
+      {answering && workCall && <WorkSpeech model={workCall} context="chat" hasDraft={!!rawDraft.trim() || !!code} />}
       {review && workCall && <WorkSpeech model={workCall} context="chat"
         disabled={!!processing || submitting || !!currentProfile?.unlocking || !!queueEditing} />}
       {ordinaryCommands && !session.isChild && !session.takeover && workMode === 'goal' && (
@@ -1607,6 +1654,10 @@ export function Composer({
         <section className="we-resume" aria-label="恢复检查">
           <div><strong>{stopped ? '已暂停' : '检查中断'}</strong><span>已记录写入 · {recheck.file}</span></div>
           <small>从上次检查继续，不重复写入或外发。执行项目测试前会请你核对脚本。</small>
+          {rewindStart && onPreviewRewind && (
+            <button type="button" className="pi-button" disabled={resuming || submitting || !!draftNotice?.restoring}
+              onClick={() => onPreviewRewind(rewindStart)}>预览本轮回退</button>
+          )}
           <button type="button" className="pi-button pi-primary" disabled={resuming || submitting || !!draftNotice?.restoring}
             onClick={() => {
               setResuming(true);
@@ -1841,7 +1892,7 @@ export function Composer({
                     </>
                   )}
                   {workCall && liveVoice && liveVoice.item===item && <WorkSpeech model={workCall} context="chat" queued
-                    hasDraft={!!rawDraft.trim() || !!attachments.length || !!messageQuote}/>}
+                    hasDraft={!!rawDraft.trim() || !!attachments.length || !!messageQuote || !!code}/>}
                   {(take || item.status === 'uncertain') && onRestoreDraft && (
                     <button
                       type="button"
@@ -1852,7 +1903,7 @@ export function Composer({
                       disabled={!!draftNotice?.restoring || !!pendingOp || !!queueEditing || submitting ||
                         (busy && !take) || !!session.quota}
                       onClick={() => {
-                        if (taskReference || messageQuote || references.count) {
+                        if (taskReference || messageQuote || references.count || code) {
                           setError('当前草稿已有引用，请先手动移除引用，再取回这条消息。');
                           return;
                         }
@@ -1943,6 +1994,11 @@ export function Composer({
           </button>
         )}
         {!review && references.summary}
+        {!review && code && <CodeReferences draft={code} disabled={submitting || !!draftNotice?.restoring}
+          focus={focusDraft} areaIssue={areaIssue} onReselect={onReselectArea && (item => {
+            editor.collapse();
+            onReselectArea(item);
+          })} />}
         {!review && <CardDraftTray links={links} error={setError} disabled={submitting || !!draftNotice?.restoring} />}
         {workCall && <WorkDeliveryWarnings model={workCall} pending={()=> {
           if(!queued.length) return false;
@@ -1954,7 +2010,7 @@ export function Composer({
           completedCheck={typeof workCall.notice==='object' && endedWithCheck(view.messages)}
           disabled={!!processing || submitting || !!currentProfile?.unlocking || !!queueEditing}
           onCancel={()=>{setPreview(false);returnToDraft(textarea.current)}}
-          hasDraft={!!draft.trim() || !!attachments.length || !!messageQuote} />}
+          hasDraft={!!draft.trim() || !!attachments.length || !!messageQuote || !!code} />}
         {waitSelected && (
           <button
             type="button"
@@ -2195,6 +2251,7 @@ export function Composer({
             }}
             rows={2}
             aria-label={side ? '侧栏输入消息 · ' + session.title : '输入消息'}
+            aria-description={references.description}
             aria-controls={mention ? mentionId : undefined}
             aria-activedescendant={
               mention && mentionReady && mentionOptionsList.length
@@ -2229,7 +2286,7 @@ export function Composer({
                                   : '描述任务，或输入 / 选择技能'
                               : '发送消息，或输入 @ 引用文件…'
             }
-            onChange={(e) => changeDraft(e.target.value, e.target.selectionStart)}
+            onChange={(e) => changeDraft(e.target.value, e.target.selectionStart, undefined, (e.nativeEvent as InputEvent).data)}
             onKeyDown={keydown}
             onSelect={(e) => {
               if (mention && e.currentTarget.selectionStart !== caretRef.current) setMention(undefined);

@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../../renderer/Icons';
 import type { CapabilitySummary } from '../capability-types';
-import type { LibrarySkill } from '../work-skill';
+import type { Session } from '../shared';
+import { ProjectSkills } from './ProjectSkills';
+import { projectSkillSession, type LibrarySkill } from '../work-skill';
 import { CapabilitySources } from './CapabilitySources';
 import './capability-sources.css';
 
 interface Props {
   installed: LibrarySkill[];
+  project?: Session;
   tools?: CapabilitySummary[];
   onDraft: (text: string) => Promise<void>;
   act: typeof window.friendPi.act;
@@ -33,7 +36,8 @@ export function libraryRows(installed: LibrarySkill[], tools: CapabilitySummary[
   }).sort((a, b) => Number((b.skill ?? b.tool).enabled) - Number((a.skill ?? a.tool).enabled));
 }
 
-export function SkillLibrary({ installed, tools = [], onDraft, act, onClose, manageTools }: Props) {
+export function SkillLibrary({ installed, project, tools = [], onDraft, act, onClose, manageTools }: Props) {
+  const [projectTab, selectTab] = useState<{ key: string; source: 'list' | 'find' }>();
   const [query, search] = useState('');
   const [choice, choose] = useState<string>();
   const [detail, show] = useState<{ key: string; text: string; edit: string }>();
@@ -113,10 +117,23 @@ export function SkillLibrary({ installed, tools = [], onDraft, act, onClose, man
     </div>;
   }
   const draft = (text: string) => void perform(() => onDraft(text));
+  const current = modal && projectSkillSession(project) ? project : undefined;
+  const projectKey = JSON.stringify([current?.id, current?.workspace]);
+  const source = projectTab?.key === projectKey ? projectTab.source : undefined;
+  useEffect(() => { selectTab(undefined); }, [projectKey]);
   const body = <>
     {modal && <header><h2>{selected ? '技能详情' : '插件与技能'}</h2>
       <button type="button" className="pi-icon-button" aria-label="关闭技能库" onClick={onClose}>×</button>
     </header>}
+    {current && !selected && <div className="ws-project-tabs">
+      <button className="ws-link" type="button" aria-pressed={!source}
+        onClick={() => selectTab(undefined)}>已安装</button>
+      <button className="ws-link" type="button" aria-pressed={!!source}
+        onClick={() => selectTab({ key: projectKey, source: 'list' })}>本项目 · {current.workspace.split('/').at(-1)}</button>
+      {!source && <button className="ws-link" type="button" onClick={() => selectTab({ key: projectKey, source: 'find' })}>查找项目技能</button>}
+    </div>}
+    {current && source ? <ProjectSkills key={projectKey + source} project={current}
+      initial={source} onDraft={onDraft} errorText={skillError} /> : <>
     <div className="ws-body">
       {selected && item ? <>
         {row(selected)}
@@ -161,6 +178,7 @@ export function SkillLibrary({ installed, tools = [], onDraft, act, onClose, man
         if (result.message) { search(''); notify(result.message); }
       })} />}
     </footer>
+    </>}
   </>;
   return modal ?
     <dialog className="ws-library" aria-label="插件与技能" ref={dialog}

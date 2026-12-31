@@ -1,3 +1,4 @@
+import { delegationWorkspace } from './delegation-worktree';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { AgentCheckpoints } from './agent-checkpoints';
@@ -87,6 +88,7 @@ function policy(s: StoredSession) {
     s.effectEpoch, s.permission, s.archived, s.workspace, s.branch, s.workMode ?? 'normal',
     s.agentMode, s.agentModeDefinition?.version, s.disabledTools, s.readFiles,
     s.profileId, s.model, s.agent, s.thinkingChoice, s.projectDiagnosis,
+    ...(s.delegationWorktree ? [s.delegationWorktree] : []),
   ]);
 }
 
@@ -203,7 +205,7 @@ export class SpawnLedger {
 
   private child(parent: StoredSession, row: Row) {
     const s = this.host.catalog.sessions.get(row.child);
-    if (!s || s.parentId !== parent.id || s.workspace !== parent.workspace || s.archived ||
+    if (!s || s.parentId !== parent.id || !delegationWorkspace(parent, s) || s.archived ||
       s.taskId || s.kind !== 'chat' || this.profile(s) !== row.child_scope) return invalid();
     this.session(s);
     const edge = this.db.prepare('SELECT status FROM pi_delegations WHERE child=? AND owner=?').get(s.id, parent.id);
@@ -262,13 +264,12 @@ export class SpawnLedger {
     return { owner, child, received, acknowledged: proof.received, ...links };
   }
 
-  // The caller supplies a synchronous factory which checks capacity, creates
-  // the restricted child and its delegation edge. No IPC until this returns.
-  claim(
+  // Validate the exact original request before any asynchronous checkout. Re-run
+  // the same checks in claim() before committing the child and its ownership.
+  preflight(
     parent: StoredSession, args: Record<string, unknown>, callId: string | undefined,
-    revision: number | undefined, signal: AbortSignal, createWithCapacity: () => StoredSession,
-  ): SpawnClaim {
-    const { catalog } = this.host;
+    revision: number | undefined, signal: AbortSignal,
+  ) {
     const owner = parent.id;
     const turn = this.host.currentRequestId(owner);
     if (!turn || !callId?.trim() || callId.includes('\0') || revision === undefined ||
@@ -283,13 +284,27 @@ export class SpawnLedger {
         throw Error('同一派工编号的参数或版本不一致，请核对原任务。');
       const { child, bound } = this.inspect(prior);
       this.live(parent, turn, signal);
-      return {
+      const existing: SpawnClaim = {
         id: prior.id, owner, turn, child, request: prior.request,
         disposition: bound && child.status !== 'interrupted' ? 'existing' : 'uncertain'
       };
+      return { existing };
     }
     const proof = this.original(parent, turn, call);
     if (proof.signature !== signature) return invalid();
+    return { owner, turn, call, lookup, signature, proof, revision };
+  }
+
+  // The caller supplies a synchronous factory which checks capacity, creates
+  // the restricted child and its delegation edge. No IPC until this returns.
+  claim(
+    parent: StoredSession, args: Record<string, unknown>, callId: string | undefined,
+    revision: number | undefined, signal: AbortSignal, createWithCapacity: () => StoredSession,
+  ): SpawnClaim {
+    const { catalog } = this.host;
+    const intent = this.preflight(parent, args, callId, revision, signal);
+    if (intent.existing) return intent.existing;
+    const { owner, turn, call, lookup, signature, proof } = intent;
     const id = randomUUID(), request = randomUUID();
     const before = new Set(catalog.sessions.keys());
     try {
@@ -305,7 +320,8 @@ export class SpawnLedger {
         const child = createWithCapacity();
         check();
         if (before.has(child.id) || child.status !== 'idle' || child.permission !== 'ask' ||
-          child.workspace !== parent.workspace || child.parentId !== owner || child.kind !== 'chat' ||
+          !delegationWorkspace(parent, child) || (child.workspace !== parent.workspace) !== (args.worktree === true) ||
+          child.parentId !== owner || child.kind !== 'chat' ||
           child.taskId || child.archived || child.file || child.piSessionId ||
           digest(child.disabledTools ?? []) !== digest(parent.disabledTools ?? []) ||
           digest(child.readFiles ?? []) !== digest(Array.isArray(args.readFiles) ? [...new Set(args.readFiles)] : []) ||
@@ -315,7 +331,7 @@ export class SpawnLedger {
         this.db.prepare(`
           INSERT INTO pi_spawn_ledger(id,owner,turn,call_id,revision,signature,source,scope,child,request,child_scope)
           VALUES(?,?,?,?,?,?,?,?,?,?,?)
-        `).run(id, owner, turn, call, revision, signature, proof.source, proof.scope, child.id, request, this.profile(child));
+        `).run(id, owner, turn, call, intent.revision, signature, proof.source, proof.scope, child.id, request, this.profile(child));
         return { id, owner, turn, child, request, disposition: 'fresh' };
       });
       // Recheck the filesystem boundary outside SQLite, just before dispatch.

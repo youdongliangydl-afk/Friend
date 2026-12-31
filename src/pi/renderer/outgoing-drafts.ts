@@ -39,8 +39,10 @@ export function outgoingItems(messages?: Message[], view?: CompanionView): Outgo
       : draft.kind === 'lark' && !view?.outgoing?.larkChats.includes(draft.to) ? '请重新选择收件会话' : '';
     const status = receipt?.stopped ? '已停止跟进' : receipt?.status === 'accepted' ? '已接收' :
       receipt?.status === 'sending' ? '已提交' : receipt?.status === 'rejected' ? '未发送' :
-      receipt ? '待查回执' : missing ? '待补充' : '待确认';
-    const summary = receipt ? (receipt.kind === 'mail' ? 'Apple Mail' : '飞书') + ' · ' + status :
+      receipt ? '待查回执' : saved?.needsUpdate ? '待修改' : missing ? '待补充' : '待确认';
+    const summary = receipt ? (receipt.kind === 'mail' ? 'Apple Mail' : '飞书') + ' · ' +
+        (receipt.stopped ? '结果待核实，不会重发' : status) :
+      saved?.needsUpdate ? '要求已变，旧确认已失效' :
       missing || draft.to + (view?.outgoing?.available.includes(draft.kind)
         ? ' · 核对对象和全文后发送' : ' · 发送前需连接并核对全文');
     return { id, at: receipt?.at ?? saved?.updated ?? at, title, status, summary, pending: status === '待确认' };

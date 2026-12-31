@@ -250,8 +250,8 @@ test('authorizing an old edit cannot replace a newly changed file, even at the i
   const result = f.run('edit',{path:'summary.txt',oldText:'hello',newText:'new'});
   const card = await f.pending();
   writeFileSync(file,'another version');
-  f.host.answer(f.owner.id,card.id,true);
-  assert.notEqual((await result).receipt.status,'ok');
+  assert.throws(() => f.host.answer(f.owner.id,card.id,true), /已变化/);
+  assert.equal((await result).receipt.status,'superseded');
   assert.equal(readFileSync(file,'utf8'),'another version');
 });
 

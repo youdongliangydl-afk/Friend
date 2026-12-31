@@ -1,0 +1,72 @@
+.watch-panel.meeting-card {
+  --meeting-blue: color-mix(in srgb, #267af1 62%, var(--pi-ink));
+  --meeting-warn: color-mix(in srgb, #d57c09 69%, var(--pi-ink));
+  --meeting-green: color-mix(in srgb, #11a27d 68%, var(--pi-ink));
+  padding: 18px 22px;
+  background: linear-gradient(color-mix(in srgb, #4285ff 5%, var(--companion-card)), var(--companion-card) 118px);
+  container-type: inline-size;
+}
+.meeting-card h3 { margin: 8px 0 15px; font-size: 1.38em; line-height: 1.4; }
+.meeting-card :is(select, textarea, input:not([type=checkbox])) {
+  box-sizing: border-box; display: block; min-width: 0; max-width: 100%; width: 100%; padding: 6px 8px;
+  border: 1px solid var(--watch-rule); border-radius: 8px; font: inherit; color: var(--pi-ink);
+  background: var(--pi-paper);
+}
+.meeting-card :is(select, textarea):focus-visible { outline: 2px solid var(--companion-link); outline-offset: 2px; }
+.meeting-card textarea { resize: vertical; user-select: text; }
+.meeting-fields { display: flex; flex-wrap: wrap; gap: 7px; margin: 6px 0; }
+.meeting-fields > :is(label, input, select) { flex: 1 1 100px; min-width: 0; }
+.meeting-fields > label:last-child { flex-basis: 180px; }
+.meeting-fields > select { flex-basis: 132px; }
+.meeting-fields > label { display: grid; gap: 4px; color: var(--pi-secondary); }
+.meeting-party { padding-block: 5px; border-top: 1px solid var(--watch-rule); margin-top: 6px; }
+.meeting-card .watch-sources details { width: 100%; }
+.meeting-card summary { cursor: pointer; list-style: none; color: var(--meeting-blue); }
+.meeting-card blockquote {
+  padding: 10px 14px; margin: 10px 0; white-space: pre-wrap; user-select: text; unicode-bidi: plaintext;
+  max-height: 32vh; overflow: auto; border-inline-start: 3px solid var(--watch-rule);
+  border-radius: 0 8px 8px 0; background: color-mix(in srgb, #6594d0 7%, var(--companion-card));
+}
+.meeting-timeline { --label: min(23%, 6em); margin: 15px 0; font-variant-numeric: tabular-nums; }
+.meeting-axis {
+  display: flex; justify-content: space-between; gap: 4px; margin-left: var(--label);
+  color: var(--pi-secondary); font-size: .85em;
+}
+.meeting-slot { display: grid; grid-template-columns: var(--label) auto; margin-top: 6px; align-items: center; }
+.meeting-slot strong { padding-right: 6px; }
+.meeting-slot div { display: grid; position: relative; font-size: .92em; padding: 5px; text-align: center; isolation: isolate; }
+.meeting-slot div::before {
+  position: absolute; content: ''; inset: -3px 0; z-index: -2;
+  background: linear-gradient(to right, var(--watch-rule) 1px, transparent 1px) left / 25% 100%;
+  border-right: 1px solid var(--watch-rule);
+}
+.meeting-slot i {
+  position: absolute; z-index: -1; top: 0; bottom: 0; border-radius: 6px; min-width: 1px;
+  background: color-mix(in srgb, #4285ff 17%, var(--companion-card));
+}
+.meeting-slot[data-gap] i { background: color-mix(in srgb, #ffab2e 26%, var(--companion-card)); }
+.meeting-slot[data-gap] span { color: var(--meeting-warn); font-weight: 600; }
+.meeting-replies > details { border-bottom: 1px solid var(--watch-rule); }
+.meeting-replies summary {
+  display: grid; grid-template-columns: 30px 1fr 1fr auto; align-items: center; gap: 8px;
+  padding: 10px 0; color: var(--pi-ink); font-variant-numeric: tabular-nums;
+}
+.meeting-replies summary::-webkit-details-marker { display: none; }
+.meeting-replies summary b {
+  display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%;
+  color: var(--meeting-blue); background: color-mix(in srgb, currentColor 10%, var(--companion-card));
+}
+.meeting-replies details:nth-child(3n+2) b { color: var(--meeting-warn); }
+.meeting-replies details:nth-child(3n+3) b { color: var(--meeting-green); }
+.meeting-replies summary:hover strong, .meeting-replies summary small { color: var(--meeting-blue); }
+.meeting-replies summary span:last-child { color: var(--meeting-green); font-size: .93em; }
+.meeting-replies summary span[data-warn] { color: var(--meeting-warn); }
+.meeting-update, .meeting-inquiry, .meeting-card .companion-outgoing { margin-block: 12px; }
+.meeting-inquiry { border-top: 1px solid var(--watch-rule); padding-top: 12px; }
+.meeting-inquiry textarea { margin-top: 8px; }
+@container (max-width: 490px) {
+  .watch-content .meeting-card { padding: 12px; }
+  .meeting-replies summary { grid-template-columns: 30px 1fr auto; gap: 2px 8px; }
+  .meeting-replies summary b { grid-row: 1 / span 2; }
+  .meeting-replies summary span:nth-child(3) { grid-area: 2 / 2 / 3 / 4; }
+}

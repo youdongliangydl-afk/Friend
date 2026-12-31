@@ -71,6 +71,9 @@ export function contentForWork(args: {
       case 'render':
         if (s.previewPath) add(t,'browser',fileName(s.previewPath));
         break;
+      case 'repository':
+        add(t,'repository');
+        break;
       case 'files':
         if (s.path) add(t,'files',fileName(s.path));
         else if (m?.directoryHasFiles) add(t,'files',undefined,false);
@@ -87,6 +90,6 @@ export function contentForWork(args: {
     const currentChange = current.sessionId === owner && current.selection?.tab === 'changes';
     add(currentChange ? current : workTab(owner,{tab:'changes'}),'changes',undefined,false);
   }
-  const order: Kind[] = ['browser','terminal','files','changes','side'];
+  const order: Kind[] = ['browser','terminal','files','changes','repository','side'];
   return items.sort((a,b)=>order.indexOf(a.kind)-order.indexOf(b.kind));
 }

@@ -13,11 +13,15 @@ type Props = {
   onSearch: () => void;
   onResources: () => void;
   onSchedules: () => void;
+  reviewing: boolean;
+  reviewCount: number;
+  onToggleReview: () => void;
   hint: (label: string, action: 'newTask' | 'search') => string;
 };
 
 export function WorkNavigationActions({
-  snapshot, selectedId, onSelect, onNew, onNewProject, onSearch, onResources, onSchedules, hint,
+  snapshot, selectedId, onSelect, onNew, onNewProject, onSearch, onResources, onSchedules,
+  reviewing, reviewCount, onToggleReview, hint,
 }: Props) {
   const newHint = hint('新建会话', 'newTask');
   const shortcut = newHint.split(' · ')[1];
@@ -49,6 +53,12 @@ export function WorkNavigationActions({
           <NavigationGlyph name="calendar" size={19} />
         </button>
         <TerminalTasksOverview snapshot={snapshot} selectedId={selectedId} onSelect={onSelect} />
+        <button type="button" className="pi-nav-button work-review" aria-label="审核" title="审核"
+          aria-pressed={reviewing} aria-description={reviewCount ? reviewCount + ' 个会话待审核' : undefined}
+          onMouseDown={event => event.preventDefault()} onClick={onToggleReview}>
+          <NavigationGlyph name="review" size={19} />
+          {reviewCount > 0 && <span className="work-review-count" aria-hidden="true">{reviewCount}</span>}
+        </button>
       </div>
     </nav>
   );

@@ -26,3 +26,6 @@
 .pi-ho-receipt button { padding: 6px 11px; background: var(--pi-paper); font-size: 13px; border-radius: 8px; border: 1px solid var(--pi-line); }
 .pi-ho-receipt button:hover { background: var(--pi-accent-hover); }
 .pi-ho-receipt button:focus-visible, .pi-ho-scope input:focus-visible { outline: 2px solid var(--pi-brand); outline-offset: 2px; }
+
+.pi-ho-confirm { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--pi-line); }
+.pi-ho-confirm footer { justify-content: end; }

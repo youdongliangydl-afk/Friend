@@ -11,6 +11,7 @@ export interface DelegatedReceipt {
   summaryMessageId?: string;
   truncated?: boolean;
   batch?: boolean;
+  worktree?: string;
 }
 
 interface ResultReceipt {
@@ -55,7 +56,8 @@ function directChild(
     child.kind !== 'chat' ||
     child.taskId ||
     child.parentId !== parentId ||
-    (parentWorkspace !== undefined && child.workspace !== parentWorkspace)
+    (parentWorkspace !== undefined && child.workspace !== parentWorkspace &&
+      !(child.isChild && child.delegationWorktreeName))
   )
     return;
   return child;
@@ -110,6 +112,11 @@ export function delegatedReceipts(
       if (!receipt || !child) continue;
       update(cards, child, message, receipt, false);
     }
+  }
+  for (const card of cards.values()) {
+    const { session } = card;
+    if (session.isChild && workspace && session.workspace !== workspace && session.delegationWorktreeName)
+      card.worktree = session.delegationWorktreeName;
   }
   return [...cards.values()];
 }

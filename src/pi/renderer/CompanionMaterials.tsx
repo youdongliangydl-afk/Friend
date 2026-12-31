@@ -1,9 +1,10 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from '../../renderer/Icons';
 import {
-  sourceLabels, sources, type CompanionRun, type CompanionView, type MaterialSelection, type SourceKind,
+  sourceLabels, sources, type CompanionRun, type CompanionView, type MaterialSelection, type SourceKind, type WatchTarget,
 } from '../companion-contract';
 import { errorText } from './personal-bridge';
+import { materialRecipient, type RecipientSettings } from './personal-recipient';
 import './CompanionMaterials.css';
 
 type Props = {
@@ -11,6 +12,9 @@ type Props = {
   view: CompanionView;
   run: CompanionRun;
   selection?: MaterialSelection;
+  settings?: RecipientSettings;
+  targets?: WatchTarget[];
+  chatRequest?: string;
   onSelect: (value?: MaterialSelection) => void;
   onManual: () => void;
   onSettings: () => void;
@@ -36,31 +40,33 @@ export function CompanionMaterials(props: Props) {
   const expired = useExpired(selection?.expires);
   const [scope, setScope] = useState<string>();
   const identity = current?.identity ?? '';
-  const key = JSON.stringify([view.owner, view.revision, identity]);
+  const recipient = materialRecipient(current, props.settings);
+  const key = JSON.stringify([view.owner, view.revision, identity, recipient, props.targets, props.chatRequest]);
   const granted = view.prefs.modelGrants[identity] ?? [];
-  const allowed = granted.includes('chat') && granted.includes('apps');
+  const allowed = !!recipient && (granted.includes('chat') || !!props.chatRequest);
 
   if (selection) {
     const valid = allowed && !expired && selection.owner === view.owner && selection.revision === view.revision &&
       selection.model === identity;
     return <div className="companion-materials cm-chosen">
       <span role="status">{valid
-        ? '仅随下一条消息发送 · ' + selection.labels.join('、')
+        ? '「' + selection.labels.join('、') + '」随下一条消息发给 ' + recipient
         : '本次资料已失效，请移除后重新选择。'}</span>
       <button type="button" className="companion-button is-plain" onClick={() => onSelect()}>移除本次资料</button>
     </div>;
   }
   if (!props.onClose && scope !== key) return <button type="button" className="companion-button is-plain companion-materials"
     onClick={() => setScope(key)}><Icon name="folder" size={16} />本次资料</button>;
-  return <Picker key={key} {...props} model={identity} modelLabel={current?.label}
+  return <Picker key={key} {...props} model={identity} modelLabel={recipient}
     allowed={allowed} close={props.onClose ?? (() => setScope(undefined))} />;
 }
 
-function Picker({ view, run, onSelect, onManual, onSettings, model, modelLabel, allowed, close }: Props & {
+function Picker({ view, run, onSelect, onManual, onSettings, model, modelLabel, allowed, close, targets, chatRequest }: Props & {
   model: string; modelLabel?: string; allowed: boolean; close: () => void;
 }) {
-  const [kinds, setKinds] = useState<SourceKind[]>([]);
-  const [busyOnly, setBusyOnly] = useState(true);
+  const available = sources.filter(kind => !targets || targets.some(target => target.kind === kind));
+  const [kinds, setKinds] = useState<SourceKind[]>(() => targets ? available.filter(kind => view.prefs.grants[kind].enabled) : []);
+  const [busyOnly, setBusyOnly] = useState(!targets);
   const [preview, setPreview] = useState<CompanionView['materials']>();
   const [ids, setIds] = useState<string[]>([]);
   const [pending, setPending] = useState(false);
@@ -86,9 +92,10 @@ function Picker({ view, run, onSelect, onManual, onSettings, model, modelLabel, 
     setError('');
     try {
       const result = await run(!preview
-        ? { op: 'materialPreview', kinds, busyOnly }
+        ? { op: 'materialPreview', kinds, busyOnly,
+          ...(targets && { targets: targets.filter(target => kinds.includes(target.kind)) }) }
         : excerptId ? { op: 'materialPreview', workExcerpt: { token: preview.token, id: excerptId } }
-          : { op: 'materialSelect', token: preview.token, ids });
+          : { op: 'materialSelect', token: preview.token, ids, onceFor: model, chatRequest });
       const next = preview && !excerptId ? result.selection : result.materials;
       if (request !== attempt.current || result.owner !== view.owner || result.revision !== view.revision ||
         !next || next.model !== model || next.expires <= Date.now()) {
@@ -110,27 +117,38 @@ function Picker({ view, run, onSelect, onManual, onSettings, model, modelLabel, 
     }
   }
 
+  const rows = preview?.items ?? [];
+  const selected = rows.filter(row => ids.includes(row.id));
+  const choosing = !expired && rows.length > 0;
   return <section className="companion-materials cm-picker" aria-label="本次资料" aria-busy={pending}
     onKeyDown={event => {
       if (event.key === 'Escape') { event.stopPropagation(); leave(); }
     }}>
     <header>
-      <strong>{preview ? '核对随本轮发送的内容' : '选择本次资料'}</strong>
+      <div className="cm-heading">
+        <strong>{preview ? '本次资料' : '选择本次资料'}</strong>
+        {choosing && <small role="status">{selected.length ? '已选 ' + selected.length + ' 段摘录' : '最多 8 段摘录'}</small>}
+      </div>
       {preview
         ? <button type="button" className="companion-button is-link" disabled={pending}
           onClick={() => { setPreview(undefined); setIds([]); setError(''); }}>重新选来源</button>
         : <button type="button" className="companion-button is-link"
           onClick={() => { leave(); onSettings(); }}>管理应用与服务</button>}
     </header>
+    {choosing && modelLabel && <div className="cm-recipient">
+      <span>{allowed ? '随下一条消息发给' : '接收方'}</span><b>{modelLabel}</b>
+    </div>}
     <div className="cm-scroll" key={preview?.token ?? 'sources'}>
       {!preview ? <>
         <div className="cm-kinds">
-          {sources.map(kind => {
+          {available.map(kind => {
             const grant = view.prefs.grants[kind];
+            const scope = targets ? targets.filter(t => t.kind === kind).map(t =>
+              t.object + (t.filter ? ' · ' + t.filter : '')).join('、') : grant.scope;
             return <label key={kind}>
               <input type="checkbox" aria-label={sourceLabels[kind]} disabled={!grant.enabled || pending}
                 checked={kinds.includes(kind)} onChange={() => setKinds(toggle(kinds, kind))} />
-              <span>{sourceLabels[kind]}<small title={grant.enabled ? grant.scope : undefined}>{grant.enabled ? grant.scope : '未授权'}</small></span>
+              <span>{sourceLabels[kind]}<small title={grant.enabled ? scope : undefined}>{grant.enabled ? scope : '未授权'}</small></span>
             </label>;
           })}
         </div>
@@ -141,9 +159,8 @@ function Picker({ view, run, onSelect, onManual, onSettings, model, modelLabel, 
         </label>
       </> : expired ? <p role="alert">预览已过期，请重新选来源。</p>
         : preview.items.length === 0 ? <p role="status">{busyOnly
-          ? '未识别时段，请重选来源或补充时间。' : '没有可选资料。请检查来源范围或手动补充。'}</p>
+          ? '未识别时段，请重选来源或补充时间。' : '没有可选资料，请重选来源或手动补充。'}</p>
         : <>
-          <p>最多 8 条，发送时交给{modelLabel || '当前模型'}。</p>
           {preview.items.map(item => <Fragment key={item.id}>
             <label>
               <input type="checkbox" disabled={pending || (!ids.includes(item.id) && ids.length >= 8)}
@@ -158,16 +175,17 @@ function Picker({ view, run, onSelect, onManual, onSettings, model, modelLabel, 
           </Fragment>)}
         </>}
     </div>
-    {!allowed && <p role="status">请在设置的「外部模型」中允许当前模型使用「对话与附件」和「应用信息」。</p>}
+    {!modelLabel ? <p role="status">请先选择可用模型。</p>
+      : !allowed && <p role="status">请先在主对话中授权本轮对话。</p>}
     {error && <p role="alert">{error}</p>}
     <footer>
       <button type="button" className="companion-button is-primary"
-        disabled={pending || (preview ? !ids.length || expired || !allowed : !kinds.length)}
+        disabled={pending || !modelLabel || (preview ? !selected.length || expired || !allowed : !kinds.length)}
         onClick={() => void submit()}>
-        {pending ? '正在核对…' : preview ? '允许本次读取' : '查看可选资料'}
+        {pending ? '正在核对…' : preview ? '仅允许这一次' : '查看可选资料'}
       </button>
       <button type="button" className="companion-button" onClick={() => { leave(); onManual(); }}>改用手动补充</button>
-      <button type="button" className="companion-button is-plain" onClick={leave}>暂不允许</button>
+      <button type="button" className="companion-button is-plain" onClick={leave}>先用现有资料</button>
     </footer>
   </section>;
 }

@@ -1,4 +1,5 @@
 import type { Session } from '../shared';
+import { canOpenWorkRepository } from '../work-repository-guard';
 import type { ReadingState } from './Workbench';
 import type { TreeState } from './ProjectTree';
 import { chatTab, emptyDeck, homeId, workTab, type Deck, type WorkspaceTab } from './workspace-tabs';
@@ -93,6 +94,8 @@ function restoreTab(value: unknown, owner: string, sessions: Map<string, Session
     case 'changes':
       if (turnId !== undefined && !identifier(turnId)) return;
       return workTab(sessionId, turnId === undefined ? { tab } : { tab, turnId });
+    case 'repository':
+      return sessionId === owner && canOpenWorkRepository(session) ? workTab(sessionId, { tab }) : undefined;
     case 'activity':
     case 'delivery':
     case 'browser':

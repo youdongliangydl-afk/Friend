@@ -1,8 +1,9 @@
 import { useId, useRef, useState, type FormEvent } from 'react';
 import type { PersonalBoardItem, PersonalDecision, PersonalDecisionResponse, PersonalDecisionResult } from '../personal-board-contract';
 import { Icon } from '../../renderer/Icons';
+import { FileReviewTarget } from './PersonalFileApproval';
 import { displayName } from './personal-matter-view';
-import { PersonalDecisionContext } from './PersonalDecisionContext';
+import { missingLocation, PersonalDecisionContext } from './PersonalDecisionContext';
 import { errorText, personalTasksApi } from './personal-bridge';
 import { countPendingDecisions, type PersonalDecisionFeed } from './personal-decision-feed';
 
@@ -21,7 +22,7 @@ function ticketKey({ id, token, version, compare, updated }: PersonalDecision) {
 export function decisionFeedback(result: PersonalDecisionResult, action?: Action) {
   if (result.message?.trim()) return result.message;
   if (result.status === 'uncertain') return '提交结果待核实，暂不重复操作。';
-  if (action === 'revealProject') return '已请求在访达中显示项目，仍在等待补齐资料。';
+  if (action === 'revealProject') return '已请求在访达中显示文件夹，仍在等待补齐资料。';
   if (result.status === 'pending') return '这项决定仍待处理，请核对最新内容。';
   if (action === 'stopChecking') return '已结束等待，结果仍未知。';
   if (!action) return '已核对这次提交的结果。';
@@ -105,11 +106,42 @@ function DecisionForm({ decision, submit, visible, refreshing, openMatter, missi
 
   if (!visible) return null;
   const kind = decision.kind && {
-    project: '选择项目', missing: '补齐资料',
+    project: '选择文件夹', missing: '补齐资料', trash: '核对旧副本',
     conflict: decision.compare?.reason === 'changed' ? '共用文件确认' : '共用文件冲突',
   }[decision.kind];
   const ready = decision.choices.length === 1 && decision.choices[0].id === 'ready' &&
     (decision.canRevealProject || decision.kind === 'missing') ? decision.choices[0] : undefined;
+  if (decision.kind === 'trash' && !uncertain) {
+    const selected = selection?.kind === 'choice' ? selection.choiceId :
+      decision.choices.length === 1 ? decision.choices[0].id : undefined;
+    const copy = decision.choices.find(choice => choice.id === selected);
+    const preview = copy && decision.trashPreviews?.[copy.id];
+    return <li className="pi-board-decision pa-file-review" aria-busy={busy}>
+      {expired && <p role="alert">副本已变化，请重新核对。</p>}
+      <fieldset className="pi-board-decision-form" disabled={busy} aria-label="选择一个旧副本">
+        {decision.choices.map((choice, index) => decision.choices.length === 1
+          ? <FileReviewTarget key={choice.id} path={choice.label} detail={choice.detail}/>
+          : <label className="pi-board-decision-option" key={choice.id}>
+            <input type="radio" name={name} checked={selected === choice.id}
+              aria-label={choice.label} aria-describedby={choice.detail ? name + '-' + index : undefined}
+              onChange={() => choose({ kind: 'choice', choiceId: choice.id })} />
+            <FileReviewTarget path={choice.label} detail={choice.detail} detailId={name + '-' + index}/>
+          </label>)}
+      </fieldset>
+      {preview !== undefined && <details key={selected}>
+        <summary>预览</summary>
+        <pre tabIndex={0} aria-label="旧副本预览">{preview || '（空文件）'}</pre>
+      </details>}
+      <p className="pi-board-text">保留原文件和最新副本。旧副本移到本机废纸篓，清空前可还原。</p>
+      <div className="pi-pending-actions">
+        <button type="button" className="pi-button pa-file-destructive" disabled={busy || !copy}
+          onClick={() => copy && void send({ kind: 'choice', choiceId: copy.id })}>移到废纸篓</button>
+        {decision.allowReject && <button type="button" className="pi-button"
+          disabled={busy} onClick={() => void send({ kind: 'reject' })}>取消</button>}
+      </div>
+      {feedback && <p role={feedback.error ? 'alert' : 'status'}>{feedback.message}</p>}
+    </li>;
+  }
   if (missing && decision.kind === 'missing' && decision.state === 'pending' && !uncertain && ready) {
     const paths = decision.paths ?? [];
     return <li className="pi-board-decision pa-missing" aria-busy={busy}>
@@ -122,24 +154,28 @@ function DecisionForm({ decision, submit, visible, refreshing, openMatter, missi
       <div className="pa-missing-pick">
         <Icon name="file" size={22}/>
         <div>
-          {paths.map(path => <b key={path} title={path}>{paths.filter(p => displayName(p) === displayName(path)).length > 1
-            ? path : displayName(path)}</b>)}
+          {paths.map(path => {
+            const location = missingLocation(decision, path);
+            const filename = displayName(path);
+            return <div key={path}><b>{filename}</b>
+              {location !== filename && <small><bdi>{location}</bdi></small>}</div>;
+          })}
           <small>{missing.pick ? '所选文件先加入对话草稿，核对后再发送。' : '已加入草稿，请核对后发送。'}</small>
         </div>
         {missing.pick && <button type="button" className="pi-button pi-primary" disabled={busy} onClick={missing.pick}>
-          <Icon name="plus" size={14}/>选择文件
+          <Icon name="plus" size={14}/>{paths.length === 1 ? '选择这份文件' : '选择文件'}
         </button>}
       </div>
       <div className="pa-missing-recheck">
         <div>
-          也可以放回原项目目录
+          也可以放回原文件夹
           {decision.canRevealProject && <button type="button" disabled={busy} onClick={() => void send('revealProject')}>
-            <Icon name="folder" size={14}/>打开文件夹
+            <Icon name="folder" size={14}/>显示文件夹
           </button>}
-          <small>仅检查原目录，文件齐全后按原要求继续。</small>
+          <small>{paths.length === 1 ? '只核对这份文件，补齐后继续。' : '只核对这些文件，补齐后继续。'}</small>
         </div>
         <button type="button" disabled={busy} onClick={() => void send({kind:'choice',choiceId:ready.id})}>
-          已放回项目，重新检查
+          已放回，重新检查
         </button>
       </div>
       {expired && <p>内容已变更，请重新核对。</p>}
@@ -162,7 +198,7 @@ function DecisionForm({ decision, submit, visible, refreshing, openMatter, missi
           {feedback?.status === 'uncertain'
             ? <p role="status">{feedback.message}{decision.canStopChecking && '结束等待会保留未知结果，不会重发。'}</p>
             : <p>{decision.canStopChecking ? '未核实收件。结束等待会保留未知结果，不会重发。'
-              : decision.canCheck ? '提交结果待核实。核对只读取结果，不会重新执行。' : '提交结果待核实，暂时不能重复提交。'}</p>}
+              : decision.canCheck ? '提交结果待核实。只核对已有结果，不会重复操作。' : '提交结果待核实，暂时不能重复提交。'}</p>}
           {decision.canCheck && <button type="button" className="pi-button" disabled={busy} onClick={() => void send()}>
             核对结果
           </button>}
@@ -173,7 +209,7 @@ function DecisionForm({ decision, submit, visible, refreshing, openMatter, missi
         <div className="pi-decision-input-actions">
           {decision.canRevealProject && <div>
             <button type="button" className="pi-button" disabled={busy} aria-describedby={name + '-reveal'}
-              onClick={() => void send('revealProject')}>在访达中显示项目</button>
+              onClick={() => void send('revealProject')}>在访达中显示文件夹</button>
             <small id={name + '-reveal'}>仅打开目录，任务继续等待。</small>
           </div>}
           <div>
@@ -279,7 +315,7 @@ function conversationDecision(d: PersonalDecision): PersonalDecision {
     rejectEffect: '取消本次选择，其他事项不受影响。',
   };
   if (d.kind === 'missing') return {
-    ...publicFields, title: '补充资料',
+    ...publicFields, title: '补充资料', inputProject: d.inputProject && displayName(d.inputProject),
     detail: '可以随消息附上文件，也可以放回原目录后继续。',
     rejectEffect: '结束本次等待，保留已有文件。',
   };

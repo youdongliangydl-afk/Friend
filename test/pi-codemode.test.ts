@@ -363,7 +363,9 @@ test('unconfigured, assistant, task, goal, plan and workspaces containing sessio
 
 test('native compaction and reopening preserve the actual transcript while mode changes enable or withdraw codemode', async (t) => {
   const { start, actions, requests, workspace, config } = await fixture(t);
-  const initial = start({ config: { ...config, contextWindow: 16384, maxOutputTokens: 1024 } });
+  // Keep the long turns intact, but leave enough room for Pi's tool definitions.
+  // A 16K window already auto-compacts before this test's explicit request.
+  const initial = start({ config: { ...config, contextWindow: 24576, maxOutputTokens: 1024 } });
   const ready = await initial.wait('ready');
   assert.ok(!ready.tools.includes('codemode'));
   actions.push('first reply', 'recent reply', 'native summary fixture');
@@ -371,6 +373,7 @@ test('native compaction and reopening preserve the actual transcript while mode 
     initial.prompt(marker + ' long'.repeat(4200));
     assert.equal((await initial.wait('settled')).error, undefined);
   }
+  assert.equal(requests.length, 2, 'both user turns must precede manual compaction');
   initial.send({ type: 'compact' });
   const compacted = await initial.wait('compacted');
   assert.equal(compacted.error, undefined);

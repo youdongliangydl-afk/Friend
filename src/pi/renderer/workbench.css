@@ -946,3 +946,16 @@
     border-bottom: 1px solid var(--pi-line);
   }
 }
+.pwb-overview-tree {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 48%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--pi-secondary);
+  border-radius: 5px;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  padding: 2px 6px;
+  font-size: 11px;
+}

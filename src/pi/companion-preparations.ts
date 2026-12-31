@@ -23,7 +23,7 @@ export type PreparationClaim = PreparationBinding & {
 };
 export type PreparationLease = { owner: string; id: string; sessionId: string; token: string; attempt: number };
 type PreparationResult = Pick<Preparation, 'title' | 'reason' | 'body' | 'source' | 'priority'>;
-type Finish = { skipped?: boolean; used?: number; binding?: PreparationBinding; result?: PreparationResult; retryable?: boolean };
+type Finish = { publishInMatter?: () => void; skipped?: boolean; used?: number; binding?: PreparationBinding; result?: PreparationResult; retryable?: boolean };
 type Job = {
   id: string;
   session_id: string;
@@ -331,7 +331,10 @@ export class Preparations {
         row.binding === bindingSignature(outcome.binding) &&
         (job.expected_version === 0 ? !current :
           current?.version === job.expected_version && current.state === 'ready' && current.expires > now);
-      if (validClaim && outcome.skipped && !job.goal_id && !outcome.result) {
+      if (validClaim && (outcome.skipped || outcome.publishInMatter) && !job.goal_id && !outcome.result) {
+        // Matter follow-ups share this transaction, quota and cleanup, with
+        // their own projection instead of a second card on the shelf.
+        outcome.publishInMatter?.();
         // A verified no-op consumes its measured usage and suppresses retries for this snapshot.
         this.db.prepare(`
           UPDATE pi_companion_preparation_jobs SET state='complete' WHERE owner=? AND session_id=?
@@ -469,6 +472,10 @@ export class Preparations {
     this.db.prepare('DELETE FROM pi_companion_preparations WHERE owner=? AND id=?').run(owner, item.id);
     if (item.state === 'ready') this.queueCleanup(owner, item.sessionId, item.id, now);
     this.cancelMatter(owner, item.id, now);
+  }
+
+  cleanupAfterRevision(owner:string, sessionId:string, matterId:string) {
+    this.queueCleanup(owner,sessionId,matterId,this.now());
   }
 
   private queueCleanup(owner: string, sessionId: string, id: string, now: number) {

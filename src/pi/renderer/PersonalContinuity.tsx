@@ -5,7 +5,7 @@ import type {
 } from '../personal-continuity-contract';
 
 const planLabels: Record<PersonalContinuityView['status'], string> = {
-  proposed: '待你授权', scheduled: '已授权一次', completed: '已跟进', revoked: '已撤销',
+  proposed: '待你授权', scheduled: '已安排', completed: '已跟进', revoked: '已撤销',
   expired: '已过期', blocked: '未能跟进', dismissed: '未授权',
 };
 const operators = { gt:'超过', gte:'达到或超过', lt:'低于', lte:'低于或等于' } as const;
@@ -106,8 +106,9 @@ export function followupAction(ownerId: string, plan: PersonalContinuityView, op
   return { ownerId, op, id: plan.id, token: plan.token };
 }
 
-export function PersonalFollowups({ ownerId, plans, selected, show, submit }: {
+export function PersonalFollowups({ ownerId, plans, selected, show, submit, inline }: {
   ownerId: string;
+  inline?: boolean;
   plans: PersonalContinuityView[];
   selected?: string;
   show: (id?: string) => void;
@@ -164,7 +165,7 @@ export function PersonalFollowups({ ownerId, plans, selected, show, submit }: {
   </div>;
   if (plan.status === 'dismissed' && !detailed) return (
     <section className="pa-reply pa-followups pa-declined" aria-label="未授权跟进">
-      <Icon name="history" size={16}/><strong>{plan.title}</strong><span role="status">未授权，不会执行</span>
+      <Icon name="history" size={16}/><strong>{plan.title}</strong><span role="status">未授权</span>
       <button type="button" aria-expanded="false" onClick={() => setOpened(identity)}>
         查看范围<Icon name="forward" size={14}/>
       </button>
@@ -177,36 +178,42 @@ export function PersonalFollowups({ ownerId, plans, selected, show, submit }: {
     [['dismiss', '暂不授权'], ['confirm', approve]] : [['dismiss', '暂不授权']]
     : plan.status === 'scheduled' ? [['revoke', '撤销跟进']] :
       plan.triggeredAt && !plan.read ? [['ack','标为已读']] : [];
-  return <section className="pa-reply pa-followups" aria-label="跟进范围" key={plan.id}>
+  const once = !plan.repeatMinutes;
+  return <section className="pa-reply pa-followups" data-once={once || undefined} aria-label="跟进范围" key={plan.id}>
     <div className="pa-reply__heading">
-      <strong>{proposed && <Icon name="eye" size={16}/>} {plan.title}</strong>
-      <span className="pa-plan-state">{proposed ? detailed ? '核对' + category + '授权 · 未授权' : '仅预览 · 未授权' : planState(plan)}</span>
-      <button type="button" onClick={() => plan.status === 'dismissed' ? setOpened(undefined) : show()}>收起</button>
+      <strong>{proposed && !once && <Icon name="eye" size={16}/>} {plan.title}</strong>
+      <span className="pa-plan-state">{!proposed ? planState(plan) : !detailed ? '仅预览 · 未授权'
+        : once ? '待你授权' : '核对' + category + '授权 · 未授权'}</span>
+      {(!inline || plan.status === 'dismissed') && <button type="button"
+        onClick={() => plan.status === 'dismissed' ? setOpened(undefined) : show()}>收起</button>}
     </div>
-    <p className="pa-plan-project">项目　{plan.project}{plan.taskTitle && ' · ' + plan.taskTitle}</p>
-    <p>{plan.repeatMinutes ? '首次核对' : '跟进时间'}　{date(plan.at)}
-      {plan.repeatMinutes && <> · {rhythm(plan)}核对一次</>}
-      <br/>{plan.repeatMinutes ? '截止时间' : '最晚执行'}　{date(plan.expiresAt)}
+    <p className="pa-plan-project">{once ? '来源' : '资料位置'}　{plan.project}</p>
+    <p className="pa-plan-time">
+      <span>{once ? '核对一次' : '首次核对'}　{date(plan.at)}
+        {plan.repeatMinutes && <> · {rhythm(plan)}核对一次</>}
+      </span>
+      {!once && <br/>}<span>{once ? '截止' : '截止时间'}　{date(plan.expiresAt)}</span>
       {plan.nextAt && plan.nextAt !== plan.at && <><br/>下次核对　{date(plan.nextAt)}</>}
     </p>
     {plan.condition && <p><strong>{plan.sources[0].label} {operators[plan.condition.operator]} {plan.condition.threshold}</strong>
       {' · 满足时提醒一次并结束'}</p>}
     <ul>{plan.sources.map((s, i) => <li key={i}>
       <b>{s.label}</b>　{s.basis}
-      <span>{s.previousPath ? '基准 ' + s.previousPath + ' → ' : ''}本期 {s.path}</span>
+      <span>{s.previousPath ? '基准 ' + s.previousPath + ' → 本期 ' : once ? '' : '本期 '}{s.path}</span>
     </li>)}</ul>
     {plan.summary && (plan.condition || !plan.comparisons.some(row => row.detail === plan.summary)) && <p>{plan.summary}</p>}
     {plan.triggeredAt && <p>达到条件　{date(plan.triggeredAt)}</p>}
     {!plan.condition && (plan.status === 'completed' || plan.checkedAt) && <ComparisonRows rows={plan.comparisons}/>}
     {proposed && plan.repeatMinutes && <p>{plan.sources.some(source=>source.previousPath) && '批准时先读取基准，之后与上一次核对的结果比较。'}
-      只按上述周期读取列出的项目资料，离线错过多次只核对一次。到期自动结束，可提前撤销。不改原件，不外发。
+      只按上述周期读取列出的资料，离线错过多次只核对一次。到期自动结束，可提前撤销。不改原件，不外发。
       {!detailed && '查看详情后才能确认。'}</p>}
-    {proposed && !plan.repeatMinutes && <p>授权时核对基准，到时只在这个项目读取列出的文件一次。不改原件，不外发。
-      {detailed ? '在到时执行前，可从工作台打开事项，回主对话选择「撤销跟进」。' : '可撤销。查看详情后才能选择「授权跟进一次」。'}
+    {proposed && once && <p className="watch-permissions">
+      {plan.sources.some(source => source.previousPath) && '授权时读取基准 · '}
+      只读所列文件 · 不外发 · 执行前可撤销
     </p>}
-    {plan.status === 'scheduled' && <p>{plan.repeatMinutes ? '只按上述周期核对' : '仅按上述范围读取一次'}，不改原件，不外发。撤销后不再执行。</p>}
+    {plan.status === 'scheduled' && plan.repeatMinutes && <p>只按上述周期核对，不改原件，不外发。</p>}
     {failure?.id === plan.id && failure.token === plan.token &&
-      <p role="alert">暂时无法确认操作结果，请核对项目授权和最新跟进状态。</p>}
+      <p role="alert">暂时无法确认操作结果，请核对资料授权和最新跟进状态。</p>}
     {proposed && plan.condition && editing === identity ?
       <ConditionEditor key={identity} value={plan.condition} locked={!!pending}
         close={()=>setEditing(undefined)} save={value=>void act(plan,'edit',value)}/> :

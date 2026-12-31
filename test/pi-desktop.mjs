@@ -397,6 +397,10 @@ try {
   };
   endpoint = await fixture(mock);
   harness = await isolatedApp(endpoint, executable);
+  const settingsDir = join(harness.data, 'pi-settings');
+  mkdirSync(settingsDir, { recursive: true });
+  writeFileSync(join(settingsDir, 'preferences.json'), JSON.stringify({ desktop: { startupView: 'last' } }),
+    { mode: 0o600, flag: 'wx' });
   await step('00 附件快照与两步完成状态', async () => {
     await openApp();
     await resize(1360, 850);
@@ -532,7 +536,7 @@ try {
     const approval = page.locator('[data-request-id]').filter({ hasText: report });
     await approval.waitFor();
     assert.equal(readFileSync(safeFile(a, report), 'utf8'), firstVersion);
-    await approval.getByRole('button', { name: '批准本次', exact: true }).click();
+    await approval.getByRole('button', { name: '批准本次写入', exact: true }).click();
     await waitAnswer(a.id, '已更新报告为 BETULA_7592。');
     assert.equal(readFileSync(safeFile(a, report), 'utf8'), secondVersion);
     await openWorkbench();
@@ -1022,24 +1026,40 @@ try {
   await step('12 规划模式确认、具体操作审批与目标模式', async () => {
     const planSession = await newChat();
     await button('添加附件与工作模式').click();
-    await page.locator('.pi-workmode-popover').getByRole('button', { name: /^规划/ }).click();
+    await page.getByRole('group', { name: '添加附件与工作模式', exact: true }).getByRole('button', { name: '规划模式', exact: true }).click();
     await eventually(async () => (await view(planSession.id)).session.workMode === 'plan', '未进入规划模式');
     await send(prompts.plan);
-    const confirm = page.locator('[data-request-id]').filter({ hasText: '确认任务计划' });
-    await confirm.waitFor();
+    const card = page.locator('[data-work-plan][data-request-id]');
+    const preview = card.getByRole('button', { name: '查看完整计划', exact: true });
+    await preview.waitFor();
+    assert.equal(await card.getByRole('button').count(), 1, '计划预览卡只提供全文入口');
+    const [plan] = (await view(planSession.id)).pending;
+    assert.equal(plan.tool, 'confirm_plan');
+    assert.equal(await card.getAttribute('data-request-id'), plan.id);
+    assert.equal(await preview.getAttribute('data-plan-id'), plan.planDocument.id);
     await capture('19-plan-confirm');
     const file = safeFile(planSession, 'denied-file.txt');
     assert.equal(existsSync(file), false);
-    await confirm.getByRole('button', { name: '批准本次', exact: true }).click();
-    const approval = page.locator('[data-request-id]').filter({ hasText: 'denied-file.txt' });
+    await preview.click();
+    const document = page.locator('.work-plan-document[data-plan-view="' + plan.planDocument.id + '"]');
+    const controls = document.locator('footer[data-request-id="' + plan.id + '"]');
+    await controls.waitFor();
+    assert.match(await document.innerText(), /先确认要写入的报告/);
+    assert.deepEqual(await controls.getByRole('button').allTextContents(), ['修改计划', '拒绝', '按计划执行']);
+    assert.equal((await view(planSession.id)).pending[0].id, plan.id, '查看全文不能批准计划');
+    await capture('19b-plan-document');
+    await controls.getByRole('button', { name: '按计划执行', exact: true }).click();
+    const approval = page.locator('[data-write-review][data-request-id]').filter({ hasText: 'denied-file.txt' });
     await approval.waitFor();
+    assert.notEqual(await approval.getAttribute('data-request-id'), plan.id);
+    assert.match(await approval.innerText(), /不得写入/);
     assert.equal(existsSync(file), false, '批准计划本身不允许直接写入');
     await approval.getByRole('button', { name: '拒绝', exact: true }).click();
     await waitAnswer(planSession.id, '计划已批准，但具体写入已拒绝，文件未创建。');
     assert.equal(existsSync(file), false);
     assert.equal((await view(planSession.id)).session.workMode, 'normal');
     await button('添加附件与工作模式').click();
-    await page.locator('.pi-workmode-popover').getByRole('button', { name: /^目标/ }).click();
+    await page.getByRole('group', { name: '添加附件与工作模式', exact: true }).getByRole('button', { name: '目标模式', exact: true }).click();
     await eventually(async () => (await view(planSession.id)).session.workMode === 'goal', '未进入目标模式');
     await send(prompts.goal);
     const goal = await waitAnswer(planSession.id, '目标已核验，依据保留。');
@@ -1072,7 +1092,7 @@ try {
     await page
       .locator('[data-request-id]')
       .filter({ hasText: report })
-      .getByRole('button', { name: '批准本次', exact: true })
+      .getByRole('button', { name: '批准本次写入', exact: true })
       .click();
     await waitAnswer(session.id, '已更新报告为 BETULA_7592。');
     const file = safeFile(session, report);

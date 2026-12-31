@@ -1,3 +1,5 @@
+import { WorkRepository } from './WorkRepository';
+import { canOpenWorkRepository } from '../work-repository-guard';
 import { WorkFileList } from './WorkFileList';
 import { latestTurnStart } from './work-turn-files';
 import { htmlPath } from './work-preview-model';
@@ -14,6 +16,7 @@ import { Icon } from '../../renderer/Icons';
 import { ProjectTree, type TreeState } from './ProjectTree';
 import { workspaceViews } from './workspace-tabs';
 import { FilePreview } from './FilePreview';
+import type { CodeReference } from './code-references';
 import { ImageCard } from './DisplayCards';
 import { workImagePath, workFileError } from './work-file-preview';
 import { WorkTable } from './ChatTable';
@@ -29,7 +32,7 @@ export interface WorkbenchSelection {
   path?: string;
   messageId?: string;
   turnId?: string;
-  tab?: 'files' | 'changes' | 'activity' | 'delivery' | 'browser' | 'render' | 'checks' | 'plan' | 'table' | 'jobs';
+  tab?: 'files' | 'changes' | 'activity' | 'delivery' | 'browser' | 'render' | 'checks' | 'plan' | 'table' | 'jobs' | 'repository';
   tableKey?: string;
   previewPath?: string;
   line?: number;
@@ -59,7 +62,12 @@ export interface WorkbenchProps {
   selection?: WorkbenchSelection;
   onClose?: () => void;
   onPlanBack?: () => void;
-  studio?: { openTerminal: () => void; terminalHidden: boolean; preview: (path: string) => void };
+  studio?: {
+    openTerminal: () => void;
+    terminalHidden: boolean;
+    preview: (path: string) => void;
+    quoteCode?: (item: CodeReference) => void;
+  };
   sessions?: Session[];
   onSelectSession?: (id: string) => void;
   onLocate?: (messageId: string) => void;
@@ -146,7 +154,10 @@ export function Workbench({
   const [listing, setListing] = useState(false);
   const [files, setFiles] = useState<string[]>([]);
   const [disk, setDisk] = useState('');
-  const [revision, setRevision] = useState<string>();
+  const workspace = studio?.quoteCode ? view.session.workspace : undefined;
+  const [fileRead, setFileRead] = useState<{ id: string; workspace?: string; path: string; hash?: string }>();
+  const revision = fileRead && fileRead.id === id && fileRead.workspace === workspace && fileRead.path === path
+    ? fileRead.hash : undefined;
   // A new result must verify disk contents. Leaving search keeps the current preview mounted.
   const [loadSpot, setLoadSpot] = useState(spot);
   const body = useRef<HTMLDivElement>(null);
@@ -294,17 +305,17 @@ export function Workbench({
     setLoading(true);
     setError('');
     window.friendPi
-      .read(id, path)
+      .read(id, path, workspace)
       .then((result) => {
         if (live) {
           setDisk(result.text);
-          setRevision(result.hash);
+          setFileRead({ id, workspace, path: result.path, hash: result.hash });
         }
       })
       .catch((e) => {
         if (live) {
           setDisk('');
-          setRevision(undefined);
+          setFileRead(undefined);
           setError(workFileError(e));
         }
       })
@@ -314,7 +325,7 @@ export function Workbench({
     return () => {
       live = false;
     };
-  }, [id, path, version, documentPath, isImage, changes.at(-1)?.id, loadSpot]);
+  }, [id, workspace, path, version, documentPath, isImage, changes.at(-1)?.id, loadSpot]);
   // Wait for asynchronous content before restoring the previous reading position.
   useLayoutEffect(() => {
     if (!loading && body.current && memory.scrollTop) body.current.scrollTop = memory.scrollTop;
@@ -359,6 +370,7 @@ export function Workbench({
   const content = version ? selectedVersion?.after : disk;
   const showTab = (next: Tab) => navigate({ tab: next });
   const branch = view.session.branch;
+  const repositoryAvailable = canOpenWorkRepository(view.session);
   const environmentLabel = prefs.displayMode === 'daily' ? '任务资料' : '环境信息';
   const locationButton = (
     <button
@@ -413,6 +425,12 @@ export function Workbench({
               <span>变更</span>
               {changes.length > 0 && <small>{changes.length}</small>}
             </button>
+            {repositoryAvailable && (
+              <button onClick={() => showTab('repository')}>
+                <Icon name="source" size={16} />
+                <span>Git</span>
+              </button>
+            )}
             <button onClick={() => showTab('activity')}>
               <Icon name="plan" size={16} />
               <span>工具与终端输出</span>
@@ -488,6 +506,9 @@ export function Workbench({
                 <span className="pwb-overview-child-name">
                   <Icon name="swarm" size={15} />
                   <span>{child.title}</span>
+                  {child.isChild && child.workspace !== view.session.workspace && child.delegationWorktreeName && (
+                    <code className="pwb-overview-tree" title={child.delegationWorktreeName}>{child.delegationWorktreeName}</code>
+                  )}
                 </span>
                 <small data-status={child.status}>{statusLabel(child.status)}</small>
               </button>
@@ -504,7 +525,7 @@ export function Workbench({
             <Icon name="back" size={16} />
           </button>
           <nav className="pwb-tabs" aria-label="工作台视图">
-            {workspaceViews.map(([key, label, icon]) => (
+            {workspaceViews.filter(([key]) => key !== 'repository' || repositoryAvailable).map(([key, label, icon]) => (
               <button
                 key={key}
                 title={label}
@@ -646,6 +667,8 @@ export function Workbench({
                     <Empty text="该版本没有可预览的内容" />
                   ) : error && !content ? null : (
                     <FilePreview
+                      codeSource={!version && workspace && revision && studio?.quoteCode
+                        ? { owner: id, workspace, revision, add: studio.quoteCode } : undefined}
                       issueLine={selection?.line}
                       spot={spot && revision === spot.hash ? spot : undefined}
                       staleMatch={!!spot && revision !== spot.hash}
@@ -699,6 +722,13 @@ export function Workbench({
               onSelect={(path, messageId, line) => navigate({tab: 'files', path, messageId, line})}
             />
           )}
+          {tab === 'repository' && (repositoryAvailable ? (
+            <WorkRepository
+              key={JSON.stringify([id, view.session.workspace])}
+              sessionId={id}
+              revision={view.session.status + ':' + (changes.at(-1)?.id ?? '')}
+            />
+          ) : <Empty text="此会话无法打开 Git 仓库" />)}
           {tab === 'jobs' && (
             <div className="desk-jobs">
               <header><strong>会话终端</strong>

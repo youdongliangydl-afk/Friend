@@ -41,6 +41,8 @@ import { ProjectDialog } from './ProjectDialog';
 import { conversationLink, type ConversationRef } from '../conversation-reference';
 import { pruneConversationDrafts } from './conversation-draft';
 import { Composer } from './Composer';
+import { useCodeDraft } from './code-references';
+import { checkPageAreas, type DraftArea, type PageAreaReference } from './page-area-reference';
 import { verificationAnchor } from '../work-resume';
 import { stoppedChat } from './stopped-chat';
 import { WaitResults } from './WaitResults';
@@ -70,7 +72,7 @@ import { themePatch, type FeaturedTheme } from './appearance-palettes';
 import { FirstConnection, hasSavedConnection, needsFirstConnection } from './FirstConnection';
 import { QuitWaiting } from './QuitWaiting';
 import { Workbench, type WorkbenchSelection, type ReadingState } from './Workbench';
-import { OpenWorkPlan } from './WorkPlanDocument';
+import { OpenWorkPlan, WorkPlanDecision } from './WorkPlanDocument';
 import { WorkspaceTabs } from './WorkspaceTabs';
 import { contentForWork, coverWorkChat, workRoute } from './work-content';
 import { isAppliedFileChange } from './workbench-diff-model';
@@ -102,11 +104,18 @@ import { canDraftAnswer, matchingQuestion, pendingChoice, replyReference, usePer
 import { fileCitation, fileReferenceLabel, publishedTimes } from './personal-editions';
 import { ChoiceReminder, PersonalReplyPrompt } from './PersonalReplyPrompt';
 import { PersonalFollowups } from './PersonalContinuity';
+import type { PersonalContinuityRequest } from '../personal-continuity-contract';
+import type { WatchTarget } from '../companion-contract';
+import { anchoredOnce, onceMessageId, watchCards, watchDraft, watchRequest, withWatchCards,
+  type WatchEdit, type WatchRequest } from './personal-watch';
+import { WatchConversation, WatchRevision } from './WatchResult';
+import './personal-watch.css';
 import { reportFileEntry } from './delivery-reader';
 import { SideChatHistory } from './SideChatHistory';
 import { isSideChat } from '../side-chat';
 import { SessionRolePicker } from './SessionRolePicker';
 import { WorkDetails } from './WorkDetails';
+import { canOpenWorkRepository } from '../work-repository-guard';
 import { StudioHome, PanelIcon } from './StudioHome';
 import { WorkCreation, NewProjectDialog, type Creation } from './WorkCreation';
 import { StartProjectPicker, WorkProjectLabel } from './WorkProjectLabel';
@@ -132,6 +141,7 @@ import './assistant-shell.css';
 import '../../renderer/markdown-code.css';
 import './friend-brand.css';
 import { OutgoingContext } from './CompanionOutgoing';
+import { RecoveredQuestionContext } from './RecoveredQuestion';
 import { outgoingCards } from './outgoing-drafts';
 import { useWorkPdf } from './PdfReader';
 import { DeliveryReader, DeliveryBodies, PersonalReportFiles, type DeliveryReaderHandle } from './DeliveryReader';
@@ -139,6 +149,7 @@ import './delivery-reader.css';
 import { MatterRail } from './MatterRail';
 import { CompanionAbout } from './CompanionAbout';
 import { CompanionMaterials } from './CompanionMaterials';
+import { PersonalAccessRequest, PersonalFeeRequest } from './PersonalConsent';
 import { mainGoalRequest, type GoalRequest } from './goal-proposal';
 import { CompanionChat, CompanionPrepared } from './CompanionPages';
 import { CompanionWelcome, companionWelcomeStep, FirstDeliveryOffer } from './CompanionSettings';
@@ -153,6 +164,7 @@ import { workVoiceSession } from '../work-voice-policy';
 import { WorkSpeech } from './WorkSpeech';
 import { FreefallControls, FreefallMessageSlot, FreefallSessionDock, freefallMessage } from './FreefallControls';
 import { PersonalStatusStrip } from './PersonalStatusStrip';
+import { supplyPairs } from '../personal-supply';
 import { usePersonalSupply } from './useMatterSupply';
 import { matterBackground, personalMatterGroups, reviewGrant } from './personal-matter-view';
 import {
@@ -171,6 +183,7 @@ import './companion-pages.css';
 import { confirmationCount, usePreparationGallery } from './preparation-gallery';
 import './preparation-gallery.css';
 import { PersonalFileHistory } from './PersonalFileHistory';
+import { PreferenceReceipt } from './PreferenceReceipt';
 import { matterTimeline, PersonalMatterStatus } from './PersonalMatterStatus';
 import { outgoingItems } from './outgoing-drafts';
 import './personal-matters.css';
@@ -636,6 +649,8 @@ function App() {
   const [mode, setMode] = useState<ProductMode>(savedMode.current.mode ?? 'work');
   const assistantWork = useAssistantWork(mode === 'work' ? rawSnapshot : undefined);
   const closeAssistantWork = assistantWork.close;
+  const assistantWorkTargetRef = useRef(assistantWork.target);
+  assistantWorkTargetRef.current = assistantWork.target;
   const inAssistantProject = mode === 'work' && !!assistantWork.target;
   const inAssistantProjectRef = useRef(inAssistantProject);
   inAssistantProjectRef.current = inAssistantProject;
@@ -650,6 +665,11 @@ function App() {
   const [projectModal, setProjectModal] = useState(false);
   const leaveCreation = useCallback(() => { creationOpen.current = false; setCreating(false); }, []);
   const assistantEntry = useRef<Promise<string | undefined> | undefined>(undefined);
+  const [assistantEntryFailed, setAssistantEntryFailed] = useState(false);
+  // Before the assistant exists we cannot use a normal session-bound DraftBuffer.
+  // Never assign this text to the previously selected Work conversation.
+  const entryDraft = useRef<{owner?: string; text: string} | undefined>(undefined);
+  const entryEditor = useRef<HTMLTextAreaElement>(null);
   const workScope = useMemo(() => scopeSnapshot(rawSnapshot, 'work'), [rawSnapshot]);
   const personalScope = useMemo(() => scopeSnapshot(rawSnapshot, 'personal'), [rawSnapshot]);
   const workIds = useMemo(
@@ -762,10 +782,15 @@ function App() {
   const [companionFocus, setCompanionFocus] = useState<{ owner: string; id: string }>();
   const [creatingGoalFor, setCreatingGoalFor] = useState<string>();
   const [goalRequest, setGoalRequest] = useState<GoalRequest>();
+  const [watchAsk, setWatchAsk] = useState<WatchRequest>();
+  const [watchEdit, setWatchEdit] = useState<WatchEdit>();
+  const [onceTargets, setOnceTargets] = useState<WatchTarget[]>();
+  const watchRows = useMemo(() => watchCards(companion.view, personalScope?.continuity, watchAsk),
+    [companion.view, personalScope?.continuity, watchAsk]);
   const [pendingAlert, setPendingAlert] = useState<{ owner: string; id: string }>();
   const [incomingOverlay, setIncomingOverlay] = useState<OverlayDraft>();
   const [overlayRef, setOverlayRef] = useState<{owner:string; reference:CompanionWindowReference}>();
-  const [pendingWorkSource, setPendingWorkSource] = useState<{ session: string; id: string; entry: string; token: number }>();
+
   const [pendingPersonalFile, setPendingPersonalFile] = useState<{ owner: string; task: string; file: TaskFile; report?: string }>();
   const modelTurn = useRef<{
     owner: string; profile: string; identity: string; revision: number; requestId: string;
@@ -852,6 +877,7 @@ function App() {
     return binding ? ' · ' + binding : '';
   }
   const [maximized, setMaximized] = useState(false);
+  const [areaRequest, requestArea] = useState<DraftArea>();
   const [checkRequest, requestCheck] = useState<{ sessionId: string; workspace: string; id: string }>();
   const [workbenchOpen, setWorkbenchOpen] = useState(false);
   useEffect(() => {
@@ -954,6 +980,7 @@ function App() {
   const selected = creating || inAssistantProject || (mode === 'personal' && selectedId !== ownerId)
     ? undefined : snapshot?.sessions.find((session) => session.id === selectedId);
   const ordinaryDeck = mode === 'work' && selected && ordinaryWorkDisplay(selected) && !inAssistantProject;
+  const codeDraft = useCodeDraft(ordinaryDeck ? selected : undefined, workScope?.sessions);
   const activeTab = ordinaryDeck
     ? workRoute(deck, selected.id, !!scopeWorkView(views[selected.id])?.messages.some(isAppliedFileChange))
     : currentTab(deck, selectedId ?? '');
@@ -964,6 +991,12 @@ function App() {
   const fileSelection = activeTab.selection;
   const workbenchSessionId =
     activeTab.type === 'work' && fileSelection && tabVisible ? activeTab.sessionId : undefined;
+  const pageTab = ordinaryDeck && workbenchOpen && !terminalOpen && !studioLanding &&
+    workbenchSessionId === selectedId && fileSelection?.tab === 'render' ? activeTab.id : undefined;
+  const pageTarget = useRef({ pageTab, items: codeDraft?.items });
+  pageTarget.current = { pageTab, items: codeDraft?.items };
+  const planOwner = mode === 'work' && fileSelection?.tab === 'plan' && workbenchSessionId
+    ? snapshot?.sessions.find(session => session.id === workbenchSessionId) : undefined;
   const secondarySession = sideId;
   const [workVisits] = useState(() => new WorkVisits());
   const [searchFile, setSearchFile] = useState<WorkFile>();
@@ -1059,6 +1092,8 @@ function App() {
   const recoveredQuotes = useRef(new Map<string,MessageQuote>());
   const [draftNotices,setDraftNotices] = useState<Record<string,DraftNotice>>({});
   const [attachments, setAttachments] = useState<Record<string, string[]>>({});
+  const currentAttachments = useRef(attachments);
+  currentAttachments.current = attachments;
   const [verifiedCaptures, setVerifiedCaptures] = useState<Record<string, string[]>>({});
   const [restoredAttachments, setRestoredAttachments] =
     useState<Record<string, string[]>>(savedAttachmentDrafts);
@@ -1096,6 +1131,9 @@ function App() {
   useLayoutEffect(() => {
     personalReading.current = undefined;
     setMaterialsFor(undefined);
+    setWatchAsk(undefined);
+    setWatchEdit(undefined);
+    setOnceTargets(undefined);
     if (ownerId) setPersonalPage('chat');
     setRailOpen(false);
     setTextJump(undefined);
@@ -1259,6 +1297,22 @@ function App() {
         if (!current()) return;
         draftBuffers.current.set(id,open());
       }
+      if (!inWork && data.session.kind === 'assistant') {
+        setAssistantEntryFailed(false);
+        const note = entryDraft.current;
+        const target = draftBuffers.current.get(id);
+        if (note && target && (!note.owner || note.owner === id)) {
+          const text = [target.text, note.text].filter(Boolean).join('\n');
+          if (text.length <= 180000) {
+            if (note.text) target.edit(text);
+            entryDraft.current = undefined;
+          } else {
+            setSessionNotice('原稿和补充文字合计过长，请缩短补充内容。');
+            setAssistantEntryFailed(true);
+            return;
+          }
+        }
+      }
       setViews((old) => ({ ...old, [id]: data }));
       if (inWork && modeRef.current === 'work' && selectedRef.current === id) setWaitOwner(id);
     } catch (e) {
@@ -1268,9 +1322,19 @@ function App() {
         selectedRef.current === id
       ) {
         setWaitOwner(undefined);
-        setError(messageError(e));
+        if (inWork) setError(messageError(e));
+        else setAssistantEntryFailed(true);
       }
     }
+  }, []);
+  const ensureAssistant = useCallback(async (): Promise<string | undefined> => {
+    const current = rawSnapshotRef.current;
+    if (!current || !desktopPrefs(current.settings).assistantEnabled) return undefined;
+    if (current.assistantId) return current.assistantId;
+    // Startup, the mode switch and retries share the same in-flight request.
+    assistantEntry.current ??= bridge.act({ type: 'assistant' }).then(result => result.id)
+      .catch(() => undefined).finally(() => { assistantEntry.current = undefined; });
+    return assistantEntry.current;
   }, []);
   const refresh = useCallback(async () => {
     const seq = ++refreshSequence.current;
@@ -1289,7 +1353,9 @@ function App() {
       if (!initialized.current) {
         const initial = resolveInitialMode({
           saved: savedMode.current.mode,
-          startupView: desktopPrefs(result.settings).startupView,
+          // An absent preference is distinct from a deliberate “last session”.
+          startupView: result.settings.desktop?.startupView,
+          hasPreviousWork: !!savedMode.current.workSession || source.sessions.some(s => s.kind === 'chat' && !s.isChild && !s.taskId),
           assistantEnabled: desktopPrefs(result.settings).assistantEnabled,
         });
         modeRef.current = initial;
@@ -1361,16 +1427,16 @@ function App() {
         setConnectionOpen(needsFirstConnection(result.settings));
         const landing = desktopPrefs(result.settings).startupView;
         if (modeRef.current === 'personal') {
-          // The single assistant is used or initialised once. Nothing is sent and
-          // no task or project operation is started.
-          const created = result.assistantId
-            ? { id: result.assistantId }
-            : await bridge.act({ type: 'assistant' });
-          if (created.id) {
-            select(created.id, false, true);
+          const token = modeToken.current;
+          const assistant = await ensureAssistant();
+          if (modeRef.current !== 'personal' || token !== modeToken.current) return;
+          if (!assistant) setAssistantEntryFailed(!rawSnapshotRef.current?.assistantId);
+          else {
+            select(assistant, false, true);
             setAssistantNav(true);
-            void refreshView(created.id);
-            void refresh();
+            if (rawSnapshotRef.current?.assistantId === assistant) {
+              id = assistant;
+            } else void refresh();
           }
         } else if (landing === 'new' || (!id && scoped.sessions.length === 0)) {
           const created = await bridge.act({ type: 'new' });
@@ -1395,7 +1461,7 @@ function App() {
         connectionRead.current = undefined;
       }
     }
-  }, [select, refreshView]);
+  }, [select, refreshView, ensureAssistant]);
   useEffect(() => {
     void refresh();
     const stopNotification = bridge.openSession((id) => {
@@ -1530,8 +1596,17 @@ function App() {
           throw Error('事项或当前引用已变化，请核对进度后重试。');
       }
       try {
+        const changedRecipient = action.type === 'update' && action.id === rawSnapshotRef.current?.assistantId &&
+          action.patch.profileId !== undefined &&
+          action.patch.profileId !== rawSnapshotRef.current?.sessions.find(s => s.id === action.id)?.profileId;
         const result = await bridge.act(action);
         if (action.type === 'update' && action.patch.profileId) {
+          if (changedRecipient && materialsLive.current?.owner === action.id) {
+            // Preserve the expired indicator so the draft cannot silently lose its reference.
+            const stale = { ...materialsLive.current, expires: 0 };
+            materialsLive.current = stale;
+            setSelectedMaterials(stale);
+          }
           if (action.chatOnce) {
             const { identity, revision, requestId } = action.chatOnce;
             modelTurn.current = { owner: action.id, profile: action.patch.profileId, identity, revision, requestId };
@@ -1666,24 +1741,6 @@ function App() {
     }
   }
 
-  /** Reuses the controlled assistant action once; repeated entries never create a session. */
-  async function ensureAssistant(): Promise<string | undefined> {
-    if (!desktopPrefs(rawSnapshotRef.current?.settings).assistantEnabled) return undefined;
-    const existing = rawSnapshotRef.current?.assistantId;
-    if (existing) return existing;
-    if (!assistantEntry.current)
-      assistantEntry.current = (async () => {
-        try {
-          return (await act({ type: 'assistant' })).id;
-        } catch {
-          return undefined;
-        } finally {
-          assistantEntry.current = undefined;
-        }
-      })();
-    return assistantEntry.current;
-  }
-
   async function enterPersonal(restorePage = false) {
     if (!desktopPrefs(rawSnapshotRef.current?.settings).assistantEnabled) {
       setSessionNotice('个人助理已在设置中停用');
@@ -1702,22 +1759,26 @@ function App() {
     }
     setPersonalSearchOpen(false);
     setError('');
+    setAssistantEntryFailed(false);
     setSessionNotice('');
     setWaitOwner(undefined);
     setMode('personal');
     setWorkbenchOpen(false);
     persistMode();
-    const id = await ensureAssistant();
+    const assistant = await ensureAssistant();
     // A newer switch wins, so a late answer never moves the shell or the selection.
     if (token !== modeToken.current || modeRef.current !== 'personal') return;
+    const id = rawSnapshotRef.current?.assistantId ?? assistant;
     if (!id) {
-      enterWork();
+      setAssistantEntryFailed(true);
+      setPersonalPage('chat');
       return;
     }
     select(id, false, true);
     setAssistantNav(restorePage ? assistantNavOverride ?? true : true);
-    void refreshView(id);
-    return id;
+    if (rawSnapshotRef.current?.assistantId === id) void refreshView(id);
+    else await refresh();
+    return token === modeToken.current && modeRef.current === 'personal' ? id : undefined;
   }
 
   useEffect(() => {
@@ -1756,6 +1817,7 @@ function App() {
         ...before.tasks.flatMap((t) => t.runs.map((r) => r.sessionId)),
       ]);
       const result = await bridge.act({ type: 'reset', assistantId: id });
+      entryDraft.current = undefined;
       if (!result.id) throw Error('初始化未返回助理会话');
       const after = await bridge.snapshot().catch(() => undefined);
       const retained = new Set(
@@ -1951,7 +2013,12 @@ function App() {
       cancelled = true;
     };
   }, [attachments, restoredAttachments, replying.active?.owner, replying.active?.paths, cacheMembership]);
-  async function send(id: string, text: string, mode: Mode, paths: string[], waitSummary?: true, conversationRefs?: ConversationRef[]) {
+  async function send(id: string, text: string, mode: Mode, paths: string[], waitSummary?: true,
+    conversationRefs?: ConversationRef[], codeProject?: string) {
+    if (codeProject !== undefined && (modeRef.current !== 'work' || selectedRef.current !== id ||
+        rawSnapshotRef.current?.sessions.find(s => s.id === id)?.workspace !== codeProject ||
+        views[id]?.session.workspace !== codeProject || !workStudio))
+      throw Error('会话或项目已切换，请返回原对话后再发送。');
     const reply = replying.active?.owner === id ? replying.active : undefined;
     const replyTo = reply ? reply.quote : quotesLive.current[id];
     if (waitSummary && (modeRef.current !== 'work' || selectedRef.current !== id || waitOwner !== id || !policy.current.workIds.has(id) ||
@@ -1970,6 +2037,17 @@ function App() {
     if (overlayReference && (companionRef || cachedTask || replyTo || materialsLive.current))
       throw Error('本次悬浮窗引用不能和其他引用合用，请先移除其中一项。');
     const once = personal && !reply ? materialsLive.current : undefined;
+    if (once && once.expires <= Date.now()) throw Error('本次资料已失效，请移除后重新选择。');
+    if (personal && !reply && watchEdit?.owner === id) {
+      if (selectedRef.current !== id || !companion.view || !watchDraft(companion.view, watchEdit))
+        throw Error('成果已更新或到期，请重新预览。');
+      if (replyTo || paths.length || companionRef || cachedTask || overlayReference || conversationRefs || once ||
+          personalSearchOpen || creatingGoalFor === id || settingsOpen || personalPage !== 'chat')
+        throw Error('请单独填写这份成果的修改要求。');
+      if (!text.trim() || text.trim().length > 2000) throw Error('修改要求请填写 1 至 2000 字。');
+      setWatchEdit({ ...watchEdit, text: text.trim() });
+      return;
+    }
     if (conversationRefs && (reply || companionRef || cachedTask || once || waitSummary || overlayReference))
       throw Error('请先移除其他事项或本次资料，再单独引用完整会话。');
     if (once && (once.owner !== id || once.token !== materials?.token || companionRef || cachedTask ||
@@ -1983,7 +2061,7 @@ function App() {
     }
     if (reply) {
       if (!personal || selectedRef.current !== id || !views[id] || attachmentProject(views[id].session) !== reply.project)
-        throw Error('项目已切换，请回到原稿再重新选择。');
+        throw Error('资料位置已变化，请回到原稿重新选择。');
       if (reply.target.kind === 'answer' && !matchingQuestion(reply.target, decisionFeed))
         throw Error('待办已变化，请重新查看。');
       if (reply.target.kind === 'file' && !currentFileReply(reply.target.reference, reply.target.reportId))
@@ -1994,6 +2072,14 @@ function App() {
         !overlayReference && !conversationRefs &&
         !attachments[id]?.length && !restoredAttachments[id]?.length &&
         (!companionRef || (companionRef.kind === 'goal' && creatingGoalFor !== id))) {
+      const proposal = !companionRef && creatingGoalFor !== id && watchRequest(id, text);
+      if (proposal) {
+        if (watchAsk?.owner === id) throw Error('请先核对或取消上一条跟进安排。');
+        setWatchAsk(proposal);
+        if (draftValues.current[id] === original) updateDraft(id, '');
+        setTextJump({ owner: id, id: 'watch-' + proposal.anchor, textOnly: true });
+        return;
+      }
       const target = companionRef && companion.view.goals.find(item => item.id === companionRef.id);
       const request = mainGoalRequest(id, text, creatingGoalFor === id, target);
       if (request) {
@@ -2028,7 +2114,8 @@ function App() {
         text,
         mode,
         attachments: paths,
-        ...(paths.some(p => !p.startsWith('/') && !draftToken(p)) && views[id] && {attachmentProject: attachmentProject(views[id].session)}),
+        ...(codeProject !== undefined ? {attachmentProject: codeProject} :
+          paths.some(p => !p.startsWith('/') && !draftToken(p)) && views[id] && {attachmentProject: attachmentProject(views[id].session)}),
         replyTo,
         ...context,
         ...(companionRef && { companionRef }),
@@ -2626,8 +2713,9 @@ function App() {
   const progressTimeline = useMemo(() => receiptTimeline && reports ?
     matterTimeline(receiptTimeline.messages, railGroups, reports, reportTimes, liveDecisions ?? [], snapshot?.unavailableMatterIds)
     : undefined, [receiptTimeline, railGroups, reports, reportTimes, liveDecisions, snapshot?.unavailableMatterIds]);
-  const companionMessages = useMemo(() => progressTimeline && (progressTimeline.cards.size || companionEntries.length)
-    ? mergeCompanionEntries(progressTimeline.messages, companionEntries) : undefined, [progressTimeline, companionEntries]);
+  const companionMessages = useMemo(() => progressTimeline && (progressTimeline.cards.size || companionEntries.length || watchRows.size)
+    ? withWatchCards(mergeCompanionEntries(progressTimeline.messages, companionEntries), watchRows) : undefined,
+    [progressTimeline, companionEntries, watchRows]);
   const searchRecords = useMemo(() => {
     const messages = new Map(personalMessages?.map(message => [message.id, message]));
     const rows: PersonalSearchRecord[] = (readableText?.conversation ?? []).map(hit => {
@@ -2652,7 +2740,7 @@ function App() {
     }
     return rows.sort((left, right) => right.at - left.at);
   }, [personalMessages, readableText, reports, matterIndex, companion.view, companionEntries]);
-  const canLocate = (id: string) => progressTimeline?.cards.has(id) || companionEntriesById.has(id) || receiptTimeline?.cards.has(id) ||
+  const canLocate = (id: string) => watchRows.has(id) || progressTimeline?.cards.has(id) || companionEntriesById.has(id) || receiptTimeline?.cards.has(id) ||
     readableText?.conversation.some(m => m.id === id);
   function locatePersonalText(id: string) {
     if (!ownerId || modeRef.current !== 'personal' || selectedRef.current !== ownerId ||
@@ -2684,41 +2772,9 @@ function App() {
       if (modeRef.current === 'personal' && rawSnapshotRef.current?.assistantId === selectedRef.current) showPersonalPage('about');
       else void enterPersonal().then(id => { if (id) showPersonalPage('about'); });
     }
-    function openMemorySource(event: Event) {
-      if (!(event instanceof CustomEvent)) return;
-      const { sid, messageId, entryId } = event.detail ?? {};
-      if (typeof sid !== 'string' || typeof messageId !== 'string' || typeof entryId !== 'string') return;
-      if (sid === ownerId && modeRef.current === 'personal') {
-        const original = personalMessages?.find(message => message.id === messageId && message.entryId === entryId);
-        if (original) locatePersonalText(original.id);
-        else setSessionNotice('这条主对话记录暂时无法查看。');
-        return;
-      }
-      if (!scopeSnapshot(rawSnapshotRef.current, 'work')?.sessions.some(session => session.id === sid && !session.archived)) {
-        setSessionNotice('来源会话暂时无法查看。');
-        return;
-      }
-      enterWork(sid);
-      setWorkbenchOpen(false);
-      setTraceSession(undefined);
-      setPendingWorkSource({ session: sid, id: messageId, entry: entryId, token: modeToken.current });
-    }
     window.addEventListener('friend:about', openAbout);
-    window.addEventListener('friend:memory-source', openMemorySource);
-    return () => {
-      window.removeEventListener('friend:about', openAbout);
-      window.removeEventListener('friend:memory-source', openMemorySource);
-    };
-  }, [ownerId, settingsOpen, mode, personalMessages, readableText, receiptTimeline, companionEntriesById, maximized]);
-  useEffect(() => {
-    if (mode !== 'work' || !pendingWorkSource || pendingWorkSource.session !== selectedId ||
-      pendingWorkSource.token !== modeToken.current || !workIds.has(selectedId)) return;
-    const original = views[selectedId]?.messages.find(message => message.id === pendingWorkSource.id &&
-      message.entryId === pendingWorkSource.entry);
-    if (!original) return;
-    locate(original.id);
-    setPendingWorkSource(undefined);
-  }, [pendingWorkSource, selectedId, views, workIds, mode]);
+    return () => window.removeEventListener('friend:about', openAbout);
+  }, [ownerId, settingsOpen, mode]);
   useEffect(() => {
     if (!pendingPersonalFile || pendingPersonalFile.owner !== ownerId || selectedId !== ownerId ||
       mode !== 'personal' || personalPage !== 'chat' || !deliveryReader.current) return;
@@ -2926,7 +2982,7 @@ function App() {
       if (workItems.some(item=>item.id===tab.id) || tab.type!=='work') continue;
       const tool=tab.selection?.tab;
       if(!tool) continue;
-      const title=({browser:'网页',files:'文件',changes:'变更',jobs:'后台任务',render:'页面预览',checks:'检查记录',plan:'计划',table:'表格',delivery:'交付',activity:'活动'})[tool];
+      const title=({browser:'网页',files:'文件',changes:'变更',repository:'Git',jobs:'后台任务',render:'页面预览',checks:'检查记录',plan:'计划',table:'表格',delivery:'交付',activity:'活动'})[tool];
       workItems.push({id:tab.id,kind:tool==='browser'?'browser':tool==='jobs'?'terminal':'files',title,
         selected:!studioTerminal && activeTab.id===tab.id,onSelect:()=>visit(tab),onClose:()=>closeWorkspaceTab(tab.id)});
     }
@@ -2936,7 +2992,7 @@ function App() {
       else if (!item.onClose && deck.tabs.some(t=>t.id===item.id)) item.onClose=()=>closeWorkspaceTab(item.id);
     }
   }
-  function showWorkTool(tab: 'files'|'changes'|'render'|'checks') {
+  function showWorkTool(tab: 'files'|'changes'|'render'|'checks'|'repository') {
     if (!workStudio || !view) return;
     if (!studioLanding && !studioTerminal && workbenchOpen && currentTool?.tab === tab && !(tab === 'files' && currentTool.path)) return;
     const page = currentTool?.tab === 'files' && !currentTool.messageId &&
@@ -2961,6 +3017,32 @@ function App() {
     setMaximized(false);
     if (modeRef.current === 'work' ? narrowWork : !dockAssistantOnEntry()) setWorkbenchOpen(false);
     setTraceSession(previous => previous?.id === id ? undefined : previous);
+  }
+  async function quoteArea(area: PageAreaReference) {
+    if (!workStudio || !view || !codeDraft || !pageTab) return false;
+    const id = view.session.id;
+    const sequence = selectionSequence.current;
+    await checkPageAreas(view.session, [area], bridge);
+    const owner = rawSnapshotRef.current?.sessions.find(s => s.id === id);
+    if (modeRef.current !== 'work' || selectedRef.current !== id || selectionSequence.current !== sequence ||
+        inAssistantProjectRef.current || !policy.current.workIds.has(id) || invalidSessions.current.has(id) ||
+        !ordinaryWorkDisplay(owner) || owner?.workspace !== area.workspace || pageTarget.current.pageTab !== pageTab ||
+        pageTarget.current.items !== codeDraft.items)
+      throw Error('会话、项目或引用已变化，请重新核对。');
+    const buffer = draftBuffers.current.get(id);
+    if (buffer?.restoring) throw Error('正在取回草稿，请稍后再试。');
+    const before = draftValues.current[id] ?? view.session.draft ?? '';
+    const text = codeDraft.addArea(area, before);
+    if (text !== before) updateDraft(id, text);
+    returnToWorkChat(id);
+    setFocusVersions(v => ({ ...v, [id]: (v[id] ?? 0) + 1 }));
+    return true;
+  }
+  function reselectArea(item: DraftArea) {
+    if (!workStudio || selectedRef.current !== item.sessionId || modeRef.current !== 'work' ||
+        !codeDraft?.items.includes(item) || view?.session.workspace !== item.workspace) return;
+    requestArea(item);
+    visit(workTab(item.sessionId, { tab: 'render', previewPath: item.path }));
   }
   function continueWork(text: string) {
     if (!workStudio || !view || selectedRef.current !== view.session.id || modeRef.current !== 'work' ||
@@ -3105,7 +3187,7 @@ function App() {
       if (matterReferenceIssue(scope, group.id)) {
         if (scope?.unavailableMatterIds?.includes(group.id)) {
           browseMatter(group.key);
-          setSessionNotice('部分项目授权已变化，这件事暂时只能查看。');
+          setSessionNotice('部分资料授权已变化，这件事暂时只能查看。');
         } else setSessionNotice('暂时无法查看这件事');
         return;
       }
@@ -3182,6 +3264,11 @@ function App() {
     const mainPersonal = !side && assistantChat && personalMode && id === ownerId;
     const reviewPermission = mainPersonal && companion.view?.owner === id && !welcomeStep
       ? reviewGrant(companion.view, railGroups) : undefined;
+    const reviewGroup = reviewPermission && railGroups.find(group => reviewGrant(companion.view!, [group]));
+    const turn = modelTurn.current;
+    const chatRequest = turn?.owner === id && turn.profile === current.session.profileId &&
+      turn.revision === companion.view?.revision && companion.view.profiles.some(p =>
+        p.id === turn.profile && p.identity === turn.identity) ? turn.requestId : undefined;
     const searching = mainPersonal && personalSearchOpen && welcomeStep !== 'questionnaire';
     const questionnaire = mainPersonal && welcomeStep === 'questionnaire';
     // A completed handoff card can outlive its request. Never apply its
@@ -3222,7 +3309,7 @@ function App() {
     const continuing = held && (!ref || ref === 'matter:' + held.matterId) && !matterReferenceIssue(snapshot, held.matterId)
       ? matchingQuestion(held, decisionFeed) : undefined;
     const replyIssue = reply && (attachmentProject(current.session) !== reply.project ?
-      '项目已切换，请回到原稿重新选择。' : referenceInvalid ? '引用已不可用，请重新选择。' :
+      '资料位置已变化，请回到原稿重新选择。' : referenceInvalid ? '引用已不可用，请重新选择。' :
       reply.target.kind === 'file' ? currentFileReply(reply.target.reference, reply.target.reportId) ?
         undefined : '这版文件暂时无法引用。' :
       question ? undefined : decisionFeed.status === 'loading' ? '正在核对待办…' : '待办已变化，请重新查看。');
@@ -3255,10 +3342,20 @@ function App() {
       !current.session.archived &&
       currentMode &&
       !!currentMode.actions?.length;
-    const canAddPersonal = mainPersonal && !reply && !searching && !welcomeStep && !!companionProps &&
+    async function submitFollowup(request: PersonalContinuityRequest) {
+      const scope = scopeSnapshot(rawSnapshotRef.current, 'personal');
+      if (modeRef.current !== 'personal' || selectedRef.current !== id ||
+          scope?.assistantId !== request.ownerId || !scope.continuity?.some(
+            p => p.id === request.id && p.token === request.token))
+        throw Error('跟进范围已变化。');
+      try { await bridge.personalContinuity(request); }
+      finally { await refresh(); }
+    }
+    const editingWatch = watchEdit?.owner === id ? watchEdit : undefined;
+    const canAddPersonal = mainPersonal && !reply && !searching && !welcomeStep && !!companionProps && !editingWatch &&
       !companionDraftRef && !taskRefs[id] && !quotes[id] && creatingGoalFor !== id && !materials;
     const canPickMaterials = canAddPersonal && !attachments[id]?.length;
-    const greeting = mainPersonal && canAddPersonal && !companionEntries.length && !current.session.error &&
+    const greeting = mainPersonal && canAddPersonal && !companionEntries.length && !watchRows.size && !current.session.error &&
       !current.session.quota && !reviewPermission && !materialsFor && !modelGrantNotice && !current.session.archived;
     const empty =
       (ordinary || greeting) &&
@@ -3283,6 +3380,7 @@ function App() {
     } : undefined;
     return (
       <OpenWorkPlan.Provider value={openPlan}>
+      <RecoveredQuestionContext.Provider value={mainPersonal && id === ownerId ? decisionFeed : undefined}>
       <OutgoingContext.Provider value={mainPersonal && companionProps ? { ...companionProps, cards: outgoingByReply } : undefined}>
       <div
         inert={!side && workStudio && narrowWork && workbenchOpen && !finder || undefined}
@@ -3385,27 +3483,60 @@ function App() {
           companionTimeline={mainPersonal && companionMessages ? {
             messages: companionMessages,
             render: messageId => {
+              const card = watchRows.get(messageId);
+              if (card?.type === 'once') return <article id={'msg-' + messageId} data-message-id={messageId} className="watch-once">
+                <PersonalFollowups ownerId={id} plans={[card.plan]} selected={card.plan.id}
+                  show={setFollowupId} inline submit={submitFollowup}/>
+              </article>;
+              if (card && companionProps) return <WatchConversation card={card} view={companionProps.view} run={companion.run}
+                gallery={gallery} settings={section => openSettings({ section })}
+                onOpen={watchId => showPersonalPage('matters', watchId)}
+                close={() => setWatchAsk(undefined)}
+                once={targets => {
+                  if (card.type !== 'ask') return;
+                  if (!canPickMaterials || overlayRef?.owner === id || (draftValues.current[id] ?? current.session.draft)?.trim()) {
+                    setSessionNotice('请先处理输入框里的草稿或引用。');
+                    return;
+                  }
+                  setWatchAsk(undefined);
+                  setOnceTargets(targets.length ? targets : undefined);
+                  setMaterialsFor(id);
+                  updateDraft(id, '仅核对这一次的资料。原要求为「' + card.request.title + '」');
+                  focusPersonalDraft();
+                }}
+                revise={item => {
+                  if (!canPickMaterials || overlayRef?.owner === id || materialsFor === id ||
+                      (draftValues.current[id] ?? current.session.draft)?.trim()) {
+                    setSessionNotice('请先处理输入框里的草稿或引用。');
+                    return;
+                  }
+                  setWatchEdit(item);
+                  focusPersonalDraft();
+                }}/>;
+
               const status = progressTimeline?.cards.get(messageId);
               if (status) return <PersonalMatterStatus card={status} onQuote={chooseMatter}
-                onOpen={key => { showPersonalPage('matters'); setBrowseKey(key); }} />;
+                onOpen={browseMatter} onFile={openPersonalFile} />;
               const entry = companionEntriesById.get(messageId);
+              if (entry?.kind === 'alert' && entry.alert.preference && ownerId)
+                return <PreferenceReceipt key={entry.id + ':' + entry.alert.preference.version}
+                  id={entry.id} owner={ownerId} alert={entry.alert} />;
               return entry && companionProps ? <CompanionTimelineCard entry={entry} run={companionProps.run} onView={openCompanionTarget} onGoal={openCompanionChat} /> : undefined;
             },
           } : undefined}
           handoffCards={mainPersonal ? receiptTimeline?.cards : undefined}
           renderHandoff={mainPersonal ? task => <HandoffReceipt task={task}
             browse={() => browseMatter('matter:' + task.matterId, true)}
-            reclaim={async () => {
+            stopFollowup={async () => {
               const live = scopeSnapshot(rawSnapshotRef.current, 'personal');
-              if (modeRef.current !== 'personal' || live?.assistantId !== id ||
-                  !live.tasks.some(t => t.handoff && t.id === task.id && t.sessionId === task.sessionId)) {
-                setSessionNotice('交接状态已变化，请重新核对。');
-                return;
-              }
-              try {
-                await act({ type: 'task', taskId: task.id, op: 'takeover' });
-                setSessionNotice('已接管');
-              } catch { /* act surfaces the original error. */ }
+              const version = task.handoff?.controlVersion;
+              if (!version || modeRef.current !== 'personal' || live?.assistantId !== id ||
+                  !live.tasks.some(t => t.handoff?.controlVersion === version &&
+                    t.id === task.id && t.sessionId === task.sessionId && t.matterId === task.matterId))
+                throw Error('交接状态已变化，请重新核对。');
+              await window.friendPi.assistantWork({ op: 'stopHandoff', ownerId: id, itemId: task.matterId,
+                taskId: task.id, sessionId: task.sessionId, version });
+              void refresh();
             }}/> : undefined}
           readingMemory={mainPersonal ? personalReading : ordinary && !side ? workReading.forSession(id) : undefined}
           reportReceipts={assistantChat ? reports : undefined}
@@ -3552,7 +3683,7 @@ function App() {
         {empty && !traceOpen && (
           <div className="pi-start-welcome">
             <h1>{mainPersonal ? <>
-              {companionProps?.view.prefs.name && <>{companionProps.view.prefs.name}，</>}今天想做点什么？
+              {companionProps?.view.prefs.name && <>{companionProps.view.prefs.name}，</>}想让我帮你做什么？
             </> : '这次想完成什么？'}</h1>
           </div>
         )}
@@ -3592,6 +3723,8 @@ function App() {
           <Composer
             workCall={workStudio && ordinary && !side && !voiceOnPanel && id===selectedId ? workCall : undefined}
             compactWork={workStudio && ordinary && id === selectedId}
+            onPreviewRewind={workStudio && !side && ordinary && id === selectedId && terminalState === 'closed' &&
+              !isBusy(current) ? message => setRewind({ session: current.session, message }) : undefined}
             onInspectCheck={workStudio && ordinary && id === selectedId ? inspectCheck : undefined}
             workRoot={workRoot && selected?.status === 'idle' && !selected.quota}
             onSelectSession={mainPersonal ? undefined : inspectSession}
@@ -3612,7 +3745,7 @@ function App() {
             view={current}
             personalMain={mainPersonal}
             onPersonalGoal={canAddPersonal ? () => openCompanionChat() : undefined}
-            onPersonalMaterials={canPickMaterials ? () => setMaterialsFor(id) : undefined}
+            onPersonalMaterials={canPickMaterials ? () => { setOnceTargets(undefined); setMaterialsFor(id); } : undefined}
             personalOperation={personalOperation}
             onQuestionSettings={() => openSettings({ section: '通用', anchor: '倒计时后自动代答' })}
             onComputerSettings={mainPersonal && snapshot?.computerPaused ?
@@ -3628,17 +3761,27 @@ function App() {
                 <span>先移除引用和附件，再修改关注偏好。</span>
                 <button type="button" className="pi-button" onClick={() => setEditingPreferenceFor(undefined)}>继续原对话</button>
               </div>}
-              {reviewPermission && <div className="companion-model-request" role="status">
-                <span>Work 成果待核对。当前模型尚未获准使用「{reviewPermission.missing}」。</span>
-                <button type="button" className="pi-button" onClick={() =>
-                  openSettings({ section: '外部模型' }, reviewPermission.profile)}>查看模型授权</button>
-              </div>}
-              {!reviewPermission && modelGrantNotice?.owner === id && <div className="companion-model-request" role="status">
-                <span>本轮发送等待模型数据授权。</span>
-                <button type="button" className="pi-button" onClick={() =>
-                  openSettings({ section: '外部模型' }, modelGrantNotice.profile)}>确认模型数据范围</button>
-              </div>}
+              {!searching && !welcomeStep && <PersonalFeeRequest
+                key={JSON.stringify([id, current.session.profileId, current.session.personalQuotaUntil])}
+                session={current.session} settings={snapshot!.settings} />}
+              {!searching && !welcomeStep && companionProps && (reviewPermission || modelGrantNotice?.owner === id) &&
+                <PersonalAccessRequest key={JSON.stringify([id, reviewGroup?.key, companionProps.view.revision,
+                  companionProps.view.mainProfileId, modelGrantNotice?.profile])}
+                  view={companionProps.view} settings={snapshot!.settings}
+                  review={reviewPermission && { title: reviewGroup?.title || '这件事', missing: reviewPermission.missing }}
+                  chatRequest={chatRequest} selecting={!!materials || materialsFor === id}
+                  pick={canPickMaterials ? () => { setOnceTargets(undefined); setMaterialsFor(id); } : undefined}
+                  manage={() => openSettings({ section: '外部模型' }, reviewPermission?.profile ?? modelGrantNotice?.profile)}
+                  keep={() => { setModelGrantNotice(undefined); focusPersonalDraft(); }} />}
               {!reply && !searching && !welcomeStep && companionProps && <>
+                {editingWatch && <WatchRevision view={companionProps.view} run={companion.run} edit={editingWatch}
+                  text={drafts[id] ?? current.session.draft ?? ''}
+                  back={() => { setWatchEdit({ ...editingWatch, text: undefined }); focusPersonalDraft(); }}
+                  close={saved => {
+                    if (saved && editingWatch.text === draftValues.current[id]?.trim()) updateDraft(id, '');
+                    setWatchEdit(previous => previous === editingWatch ? undefined : previous);
+                    focusPersonalDraft();
+                  }}/>}
                 {companionDraftRef && (!companionDraftItem || companionDraftItem.version !== companionDraftRef.version) &&
                 <div className="companion-draft-issue" role="status">
                   <span>{companionDraftItem ? '引用版本已更新' : '引用事项暂不可查看'}</span>
@@ -3650,6 +3793,8 @@ function App() {
                   goalRequest={goalRequest?.owner === id ? goalRequest : undefined} onGoalHandled={() => setGoalRequest(undefined)}
                   materials={(materials || (canPickMaterials && materialsFor === id)) &&
                     <CompanionMaterials view={companionProps.view} run={companion.run}
+                    targets={materialsFor === id ? onceTargets : undefined}
+                    settings={snapshot!.settings} chatRequest={chatRequest}
                     onClose={() => setMaterialsFor(undefined)} selection={materials} onSelect={chooseMaterials}
                     onSettings={() => openSettings({ section:'应用与服务' })}
                     onManual={() => { setSessionNotice('可直接补充文字或添加附件。'); focusPersonalDraft(); }} />}
@@ -3661,17 +3806,8 @@ function App() {
                   }} />
               </>}
               {!!snapshot!.continuity?.length && (!reply || !!followupId) && (
-                <PersonalFollowups ownerId={id} plans={snapshot!.continuity}
-                  selected={followupId} show={setFollowupId}
-                  submit={async request => {
-                    const scope = scopeSnapshot(rawSnapshotRef.current, 'personal');
-                    if (modeRef.current !== 'personal' || selectedRef.current !== id ||
-                        scope?.assistantId !== request.ownerId || !scope.continuity?.some(
-                          p => p.id === request.id && p.token === request.token))
-                      throw Error('跟进范围已变化。');
-                    try { await bridge.personalContinuity(request); }
-                    finally { await refresh(); }
-                  }} />
+                <PersonalFollowups ownerId={id} plans={snapshot!.continuity.filter(plan => !anchoredOnce(plan))}
+                  selected={followupId} show={setFollowupId} submit={submitFollowup} />
               )}
               {reply ?
               <PersonalReplyPrompt reply={reply} question={question} unavailable={replyIssue}
@@ -3691,18 +3827,25 @@ function App() {
                       const scope = scopeSnapshot(rawSnapshotRef.current, 'personal');
                       if (!matterReferenceIssue(scope, decision.matterId)) return true;
                       setSessionNotice(scope?.unavailableMatterIds?.includes(decision.matterId)
-                        ? '部分项目授权已变化，请重新选择事项。' : '暂时无法查看这件事');
+                        ? '部分资料授权已变化，请重新选择事项。' : '暂时无法查看这件事');
                       return false;
                     };
                     if (!canPick()) return;
                     const token = modeToken.current;
                     const originalRef = taskRefsLive.current[id];
                     const paths = await bridge.pickFiles(id);
-                    if (!paths.length || token !== modeToken.current || rawSnapshotRef.current?.assistantId !== id ||
-                      modeRef.current !== 'personal' || originalRef !== taskRefsLive.current[id]) return;
-                    if (!canPick()) return;
+                    if (!paths.length) return;
+                    const { decisions } = await bridge.personalTasks({ op:'decisions', ownerId:id });
+                    if (token !== modeToken.current || rawSnapshotRef.current?.assistantId !== id ||
+                      modeRef.current !== 'personal' || originalRef !== taskRefsLive.current[id] || !canPick()) return;
+                    const live = decisions.find(d => d.id === decision.id && d.token === decision.token);
+                    if (!live || live.state !== 'pending' || live.kind !== 'missing' ||
+                        currentAttachments.current[id] !== attachments[id])
+                      return setSessionNotice('待办或附件已变化，请重新核对。');
                     const files = mergeDraftPaths(attachmentProject(current.session), [...(attachments[id] ?? []), ...paths]);
                     if (files.length > 8) return setSessionNotice('一次最多补 8 份文件。');
+                    if (!supplyPairs(live,files))
+                      return setSessionNotice('请按待补清单选择同名文件，或放回对应的文件夹。');
                     if (decision.matterId) chooseMatter('matter:' + decision.matterId);
                     supply.bind(id, files, decision);
                     setAttachments(a => ({ ...a, [id]:mergeDraftPaths(attachmentProject(current.session), [...(a[id] ?? []), ...paths]) }));
@@ -3751,7 +3894,8 @@ function App() {
               needsFirstConnection(snapshot!.settings) ? setConnectionOpen(true) : openSettings('model')
             }
             recentProjects={ordinary ? recentProjects : undefined}
-            onOpenConversation={(mainPersonal && !reply) || ordinary ? source => {
+            personalConversationReferences={mainPersonal && !reply}
+            onOpenConversation={ordinary ? source => {
               if (!scopeSnapshot(rawSnapshotRef.current, 'work')?.sessions.some(s => s.id === source && !s.archived)) {
                 setSessionNotice('来源会话暂时无法查看。');
                 return;
@@ -3783,6 +3927,8 @@ function App() {
                 : undefined
             }
             onClearTaskReference={reply ? leaveReply : () => updateTaskRef(id)}
+            codeDraft={workStudio && ordinary && id === selectedId ? codeDraft : undefined}
+            onReselectArea={workStudio && !side && ordinary && id === selectedId ? reselectArea : undefined}
             messageQuote={reply ? reply.quote : quotes[id]}
             onQuoteChange={(value) => reply ? replying.change({quote: value}) : setQuote(id, value)}
             restoredAttachments={reply ? [] : restoredAttachments[id] || []}
@@ -3807,7 +3953,7 @@ function App() {
                 setAttachments((a) => ({ ...a, [id]: mergeDraftPaths(attachmentProject(current.session), [...(a[id] || []), replacement]) }));
             }}
             focusVersion={!side && (finder?.id === id || searching) ? 0 : focusVersions[id] || 0}
-            onSend={(text, mode, paths, waitSummary, refs) => send(id, text, mode, paths, waitSummary, refs)}
+            onSend={(text, mode, paths, waitSummary, refs, project) => send(id, text, mode, paths, waitSummary, refs, project)}
           />
         ))}
         {!traceOpen && empty && canPickAction && currentMode && (
@@ -3840,6 +3986,7 @@ function App() {
         )}
       </div>
       </OutgoingContext.Provider>
+      </RecoveredQuestionContext.Provider>
       </OpenWorkPlan.Provider>
     );
   }
@@ -3962,6 +4109,10 @@ function App() {
       onAnswer={answerQuestion}
       continuity={snapshot!.continuity} revisions={snapshot!.personalRevisions}
       onFollowup={plan => {
+        if (anchoredOnce(plan)) {
+          locatePersonalText(onceMessageId(plan));
+          return;
+        }
         showPersonalPage('chat');
         setFollowupId(plan.id);
         focusPersonalDraft();
@@ -3970,7 +4121,7 @@ function App() {
       decisions={decisionFeed.status === 'ready' ? decisionFeed.decisions ?? [] : []}
       onQuote={group => chooseMatter(group.key)}
       onOpenReport={openPersonalReport}
-      onHistory={() => setHistoryOwner(ownerId)} statusCards={progressTimeline?.cards}
+      onHistory={() => setHistoryOwner(ownerId)} messages={personalMessages} handoffCards={receiptTimeline?.cards}
       outgoing={outgoingMatters}
       onFile={openPersonalFile} onExpand={() => setRailWide(v => !v)} onClose={() => setRailOpen(false)} />;
   }
@@ -4038,7 +4189,7 @@ function App() {
         />
       )}
       {skillsOpen && mode === 'work' && (
-        <SkillLibrary installed={snapshot.settings.skillLibrary ?? []} tools={snapshot.capabilities}
+        <SkillLibrary project={selected} installed={snapshot.settings.skillLibrary ?? []} tools={snapshot.capabilities}
           act={act} onDraft={insertSkillDraft} onClose={() => setSkillsOpen(false)}
           manageTools={() => { setSkillsOpen(false); openSettings('Skill'); }} />
       )}
@@ -4111,7 +4262,18 @@ function App() {
         </ShowInteractiveTerminal.Provider>
         {inAssistantProject ? (
           <AssistantWorkProject controller={assistantWork} modeSwitch={collapsed ? modeSwitch : undefined}
-            onExpand={collapsed ? () => setSidebarHidden(false) : undefined} onSearch={() => openSessionSearch()} />
+            onExpand={collapsed ? () => setSidebarHidden(false) : undefined} onSearch={() => openSessionSearch()}
+            onTakeover={async id => {
+              const origin = assistantWork.target;
+              if (!origin || origin !== assistantWorkTargetRef.current || modeRef.current !== 'work') return;
+              await refresh();
+              const reclaimed = rawSnapshotRef.current?.sessions.find(session => session.id === id);
+              if (modeRef.current === 'work' && origin === assistantWorkTargetRef.current &&
+                  reclaimed?.takeover && !reclaimed.archived) {
+                select(id, false, true);
+                void refresh();
+              }
+            }} />
         ) : (
         <main
           ref={workMain}
@@ -4208,7 +4370,8 @@ function App() {
                       {prefs.assistantEnabled && mode === 'work' && selected?.taskId && selected.takeover && (
                         <button onClick={() => {
                           setSessionMenuOpen(false);
-                          void act({ type: 'task', taskId: selected.taskId!, op: 'return' }).catch(() => {});
+                          if (window.confirm('把「' + selected.title + '」交还个人助理？仅交还这条会话，后续操作需要重新核对权限。'))
+                            void act({ type: 'task', taskId: selected.taskId!, op: 'return' }).catch(() => {});
                         }}>
                           <Icon name="smart" size={16} />你已接管 · 交还个人助理
                         </button>
@@ -4219,7 +4382,7 @@ function App() {
                           setSessionMenuOpen(false);
                           void act({ type: 'resume', id: view.session.id }).catch(() => {});
                         }}>
-                          <Icon name="history" size={16} />恢复执行
+                          <Icon name="history" size={16} />{personalMode ? '继续处理' : '恢复执行'}
                         </button>
                       )}
                       {canShowRail && (
@@ -4278,7 +4441,7 @@ function App() {
                           else doFind();
                           setSessionMenuOpen(false);
                         }}>
-                          <Icon name="search" size={16} />搜索当前会话
+                          <Icon name="search" size={16} />搜索主对话
                         </button>
                       )}
                       {prefs.assistantEnabled &&
@@ -4321,7 +4484,7 @@ function App() {
                                 setEditing({ owner: selected.id, key: cited.key, record: editable });
                               }}>
                                 <Icon name="file" size={16} />
-                                编辑引用事项的资料与项目
+                                编辑引用事项的资料
                               </button>
                             )}
                             <button onClick={() => {
@@ -4329,7 +4492,7 @@ function App() {
                               setProjectAccessOwner(selected.id);
                             }}>
                               <Icon name="folder" size={16} />
-                              项目授权
+                              资料访问授权
                             </button>
                             <button onClick={() => void copySession(selected, 'export')}>
                               <Icon name="file" size={16} />
@@ -4408,9 +4571,23 @@ function App() {
                 <div>
                   <FriendMark size={54} />
                   <h1>
-                    {error ? '暂时未能载入会话' : workEmpty ? '还没有普通会话' : '正在载入会话…'}
+                    {personalMode ? (assistantEntryFailed || error ? '暂时打不开主对话' : '正在打开主对话…') :
+                      error ? '暂时未能载入会话' : workEmpty ? '还没有普通会话' : '正在载入会话…'}
                   </h1>
-                  {error && !selected && (
+                  {personalMode && (assistantEntryFailed || error) && (
+                    <div className="personal-entry-recovery">
+                      <p>可以先继续写，重新打开后再发送。</p>
+                      <textarea aria-label="主对话临时草稿" ref={entryEditor} rows={3} maxLength={180000}
+                        placeholder="说说你想做的事…"
+                        defaultValue={entryDraft.current?.owner && entryDraft.current.owner !== ownerId ? '' : entryDraft.current?.text}
+                        onChange={event => { entryDraft.current = { owner: ownerId, text: event.target.value }; }} />
+                      <div className="pi-empty-actions">
+                        <button className="pi-button pi-primary" onClick={() => void enterPersonal(true)}>重新打开</button>
+                        <button className="pi-button" onClick={() => entryEditor.current?.focus()}>继续写草稿</button>
+                      </div>
+                    </div>
+                  )}
+                  {!personalMode && error && !selected && (
                     <button className="pi-primary" onClick={() => beginCreation()}>
                       重试创建
                     </button>
@@ -4546,7 +4723,8 @@ function App() {
                 )}
                 {voiceOnPanel && workCall && !inspecting && (workCall.call || workCall.consent) &&
                   <WorkSpeech model={workCall} context="panel" onChat={()=>returnToWorkChat(workCall.session.id)} />}
-                {workStudio && studioLanding ? <StudioHome key={view.session.id} id={view.session.id} page={url=>visit(workTab(view.session.id,{tab:'browser',url}))} side={showSideTool} terminal={()=>dockTerminal(false)} files={showWorkFile} changes={()=>showWorkTool('changes')} pending={openingSide===view.session.id} archived={view.session.archived} recent={deck.tabs.flatMap(t=>t.sessionId===view.session.id && t.selection?.path ? [t.selection.path]:[]).reverse()}/> : !studioTerminal && <>
+                {workStudio && studioLanding ? <StudioHome key={view.session.id} id={view.session.id} page={url=>visit(workTab(view.session.id,{tab:'browser',url}))} side={showSideTool} terminal={()=>dockTerminal(false)} files={showWorkFile} changes={()=>showWorkTool('changes')}
+                  repository={canOpenWorkRepository(view.session) ? () => showWorkTool('repository') : undefined} pending={openingSide===view.session.id} archived={view.session.archived} recent={deck.tabs.flatMap(t=>t.sessionId===view.session.id && t.selection?.path ? [t.selection.path]:[]).reverse()}/> : !studioTerminal && <>
                 {sideId ? (
                   <>
                     <div className="pi-side-heading">
@@ -4590,12 +4768,29 @@ function App() {
                     ) : (
                       <WorkPagePreview key={JSON.stringify([view.session.id, view.session.workspace, activeTab.id])}
                         view={view} initial={currentTool.previewPath} onSource={showWorkFile}
+                        onQuoteArea={pageTab && codeDraft ? quoteArea : undefined}
+                        areaToReselect={areaRequest && codeDraft?.items.includes(areaRequest) &&
+                          areaRequest.path === currentTool.previewPath ? areaRequest : undefined}
+                        onReselectHandled={() => requestArea(undefined)}
                         onSelect={(path) => visit(workTab(view.session.id, { tab: 'render', previewPath: path }))}
                         onContinue={continueWork} />
                     )
                   ) : workbenchSessionId && !views[workbenchSessionId] ? (
                     <div className="pi-loading">正在载入工作台…</div>
                   ) : (
+                    <WorkPlanDecision.Provider value={planOwner ? {
+                      session: planOwner,
+                      act,
+                      onRevisePlan: workStudio && planOwner.id === selectedId ? text => {
+                        const owner = rawSnapshotRef.current?.sessions.find(s => s.id === planOwner.id);
+                        if (!owner || owner.archived || owner.workspace !== planOwner.workspace) return;
+                        appendDraft(owner.id, text, views[owner.id]?.session.draft);
+                        if (modeRef.current === 'work' && selectedRef.current === owner.id) {
+                          setMaximized(false);
+                          setWorkbenchOpen(false);
+                        }
+                      } : undefined,
+                    } : undefined}>
                     <Workbench
                       spot={
                         finder &&
@@ -4628,6 +4823,15 @@ function App() {
                       tree={projectTree(workbenchSessionId ?? view.session.id)}
                       onContentChange={workStudio ? onPanelContent : undefined}
                       studio={workStudio && workbenchSessionId === selectedId ? {
+                        quoteCode: codeDraft && (item => {
+                          const id = item.owner;
+                          if (modeRef.current !== 'work' || selectedRef.current !== id || inAssistantProjectRef.current ||
+                              !policy.current.workIds.has(id) || rawSnapshotRef.current?.sessions.find(s => s.id === id)?.workspace !== item.workspace)
+                            throw Error('会话或项目已切换，请重新选择代码。');
+                          codeDraft.add(item);
+                          returnToWorkChat(id);
+                          setFocusVersions(v => ({ ...v, [id]: (v[id] ?? 0) + 1 }));
+                        }),
                         openTerminal: toggleStudioTerminal,
                         terminalHidden: terminalState === 'hidden',
                         preview: path => visit(workTab(view.session.id, { tab: 'render', previewPath: path })),
@@ -4650,6 +4854,7 @@ function App() {
                         }
                       }}
                     />
+                    </WorkPlanDecision.Provider>
                   ))}
               {currentTool?.tab === 'changes' && <WorkOutput view={view} onTrace={showWorkTrace} />}
                 </>}

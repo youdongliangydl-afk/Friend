@@ -1,0 +1,33 @@
+.ws-library .ws-project-tabs {
+  display: flex;
+  align-items: center;
+  padding: 0 26px 10px;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.ws-project-tabs button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-project-tabs button[aria-pressed=false] { color: var(--pi-secondary); }
+.ws-project-tabs button[aria-pressed=true] { font-weight: 600; }
+.ws-project-tabs button:last-child:not([aria-pressed]) { margin-left: auto; }
+.ws-library .ws-project { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.ws-project .ws-actions small { flex: 1 1 180px; min-width: 0; }
+.ws-project p, .ws-library .ws-project small { margin: 0; }
+.ws-project .ws-project-card { border: 1px solid var(--pi-line); border-radius: 12px; padding: 10px 12px; }
+.ws-project-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ws-project-title { font-size: 15px; font-weight: 600; min-width: 0; }
+.ws-project-heading > span, .ws-project .ws-row > span:last-child, .ws-project .ws-link { flex-shrink: 0; }
+.ws-project-card p { margin-top: 8px; }
+.ws-project-resource { border-top: 1px solid var(--pi-line); padding-top: 10px; margin-top: 10px; }
+.ws-project-file {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+}
+.ws-project .ws-project-resource pre {
+  background: var(--pi-surface);
+  margin: 8px 0 0;
+  padding: 10px;
+  border-radius: 8px;
+  user-select: text;
+}

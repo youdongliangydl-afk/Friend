@@ -298,3 +298,12 @@ test('only a well-formed saved record is restored', () => {
     { mode: 'personal', page: 'board', workSession: 'plain' },
   );
 });
+
+test('fresh Personal landing does not override explicit start choices or existing Work data', () => {
+  assert.equal(resolveInitialMode({ assistantEnabled: true }), 'personal');
+  assert.equal(resolveInitialMode({ assistantEnabled: true, hasPreviousWork: true }), 'work');
+  assert.equal(resolveInitialMode({ assistantEnabled: true, startupView: 'new' }), 'work');
+  assert.equal(resolveInitialMode({ assistantEnabled: true, saved: 'work' }), 'work');
+  assert.equal(resolveInitialMode({ assistantEnabled: false }), 'work');
+  assert.equal(resolveInitialMode({ assistantEnabled: true, startupView: 'assistant', hasPreviousWork: true }), 'personal');
+});
