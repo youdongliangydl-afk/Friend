@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Collaboration } from '../src/pi/collaboration';
 import { PiHost } from '../src/pi/host';
 import { desktopPatch, desktopPrefs, exportAppearance } from '../src/pi/preferences';
 import { reactionChoices, quickReactions, matchesReaction } from '../src/pi/reactions';
@@ -78,37 +79,42 @@ test('advisor and compression preferences are opt-in model bindings outside of e
 
 test('the default advisor only applies to independent new chats; child, managed, archived and busy sessions reject switching', async (t) => {
   const { host, settings, profile } = fixture(t);
+  const collaboration = new Collaboration(host);
+  t.after(() => collaboration.close());
+  host.extension.isDelegatedChild = (s) => collaboration.childIds().has(s.id);
   const ordinary = host.create(),
     child = host.create({ parentId: ordinary.id }),
     task = host.create({ kind: 'task' }),
     assistant = host.create({ kind: 'assistant' });
-  host.extension.isDelegatedChild = (s) => s.id === child.id;
+  host.catalog.db.prepare("INSERT INTO pi_delegations(child,owner,status) VALUES(?,?,'idle')").run(child.id, ordinary.id);
+  const advisorDisabled = { message: '当前会话未启用顾问。' };
+  const advisorUnavailable = { message: '顾问模型暂不可用，请在模型设置中检查配置或重新测试。' };
   assert.equal(ordinary.advisorProfileId, profile.id);
   for (const s of [child, task, assistant]) {
     assert.equal(s.advisorProfileId, undefined);
-    await assert.rejects(host.setAdvisor(s.id, profile.id));
+    await assert.rejects(host.setAdvisor(s.id, profile.id), advisorDisabled);
   }
   assert.equal(host.view(child.id).session.isChild, true);
   assert.equal(host.view(ordinary.id).session.isChild, undefined);
   await host.setAdvisor(ordinary.id, '');
-  await assert.rejects(host.setAdvisor(ordinary.id, 'unknown'));
+  await assert.rejects(host.setAdvisor(ordinary.id, 'unknown'), advisorUnavailable);
   Object.assign(profile, { unlocking: true });
-  await assert.rejects(host.setAdvisor(ordinary.id, profile.id), /顾问模型正在恢复，请稍后再试/);
+  await assert.rejects(host.setAdvisor(ordinary.id, profile.id), { message: '顾问模型正在恢复，请稍后再试。' });
   Object.assign(profile, { unlocking: false });
   profile.locked = true;
-  await assert.rejects(host.setAdvisor(ordinary.id, profile.id), /顾问模型暂不可用.*模型设置/);
+  await assert.rejects(host.setAdvisor(ordinary.id, profile.id), advisorUnavailable);
   profile.locked = false;
   ordinary.archived = true;
-  await assert.rejects(host.setAdvisor(ordinary.id, profile.id));
+  await assert.rejects(host.setAdvisor(ordinary.id, profile.id), advisorDisabled);
   ordinary.archived = false;
   ordinary.status = 'waiting';
-  await assert.rejects(host.setAdvisor(ordinary.id, profile.id));
+  await assert.rejects(host.setAdvisor(ordinary.id, profile.id), { message: '请等当前操作结束后再切换顾问。' });
   ordinary.status = 'idle';
   await host.setAdvisor(ordinary.id, profile.id);
   settings.desktop!.advisorEnabled = false;
   assert.equal(host.create().advisorProfileId, undefined);
   assert.equal(host.view(ordinary.id).session.advisorProfileId, profile.id);
-  await assert.rejects(host.setAdvisor(ordinary.id, ''));
+  await assert.rejects(host.setAdvisor(ordinary.id, ''), advisorDisabled);
 });
 
 test('desktop annotations are scoped by Pi session and entry and are erased with the owner', async (t) => {

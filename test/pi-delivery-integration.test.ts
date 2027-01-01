@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import test, { type TestContext } from 'node:test';
+import type { Pending } from '../src/pi/shared';
 
 const source = resolve(import.meta.dirname, '..');
 const { PiHost } = await import(join(source, 'src/pi/host.ts'));
@@ -110,7 +111,12 @@ async function paired(t: TestContext, scenario: 'read-only' | 'retention' | 'old
   const common = join(workspace, 'common.txt');
   writeFileSync(common, userContent);
   // The checker deliberately executes a test with a side-effect in the isolated project.
-  writeFileSync(join(workspace, 'package.json'), JSON.stringify({ scripts: { test: 'printf test-side-effect > test-created.txt' } }));
+  const testScript = 'printf test-side-effect > test-created.txt';
+  const overwrite = 'printf checker-overwrite > common.txt';
+  const sharedEdit = "printf 'shared PDF and Excel change\\n' >> common.txt; printf 'Excel draft' > excel-draft.txt";
+  const background = scenario === 'background-replacement' ? 'printf replacement > common.txt' :
+    'printf obsolete > old-excel.txt; printf waiting-for-scope; sleep 2';
+  writeFileSync(join(workspace, 'package.json'), JSON.stringify({ scripts: { test: testScript } }));
   const stages: string[] = [];
   let blocked = false;
   const provider = async ({ tools, messages }: Input): Promise<Call | string> => {
@@ -126,13 +132,17 @@ async function paired(t: TestContext, scenario: 'read-only' | 'retention' | 'old
       if (notice && personal) stages.push('unexpected-personal');
       if (key?.startsWith('draft')) {
         const i = Number(key.slice(5));
+        if (i === 0 && result?.status !== 'applied')
+          t.diagnostic('Draft write receipt: ' + textOf(receipt).slice(0, 1000));
         stages.push('draft' + i + (notice?' advice':' clear'));
         return i<7 ? tool('draft'+(i+1),'read',{path:'draft.txt'}) :
           tool('checked','verify_deliverable',{path:'draft.txt'});
       }
       if (key==='checked') {
-        stages.push(notice ? 'stale-notice' : (result?.verified === true && result?.path === 'draft.txt' &&
-          result?.size === Buffer.byteLength('small draft') ? 'resolved' : 'unverified'));
+        const verified = result?.verified === true && result?.path === 'draft.txt' &&
+          result?.size === Buffer.byteLength('small draft');
+        if (!verified) t.diagnostic('Unexpected verification receipt: ' + textOf(receipt).slice(0, 1000));
+        stages.push(notice ? 'stale-notice' : verified ? 'resolved' : 'unverified');
       }
     }
     if (personal) {
@@ -156,16 +166,12 @@ async function paired(t: TestContext, scenario: 'read-only' | 'retention' | 'old
         if (scenario === 'read-only') return tool('conflict', 'delivery_progress', {
           op: 'conflict', version: 1, files: [{ path: 'common.txt', items: ['PDF', 'Excel'] }], plan: '用户已有编辑，请保留共用文件',
         });
-        if (scenario === 'background-replacement')
-          return tool('oldjob', 'start_job', {command:'printf replacement > common.txt'});
-        if (scenario === 'retention') return tool('prepare', 'run_shell', {
-          command: "printf 'shared PDF and Excel change\\n' >> common.txt; printf 'Excel draft' > excel-draft.txt",
-        });
-        return tool('oldjob', 'start_job', { command: 'printf obsolete > old-excel.txt; printf waiting-for-scope; sleep 2' });
+        if (scenario === 'retention') return tool('prepare', 'run_shell', { command: sharedEdit });
+        return tool('oldjob', 'start_job', { command: background });
       }
       if (result?.role === 'check' && scenario === 'read-only') {
         await until(() => blocked || undefined, 'builder hold');
-        return tool('overwrite', 'run_shell', { command: 'printf checker-overwrite > common.txt' });
+        return tool('overwrite', 'run_shell', { command: overwrite });
       }
       return '此轮只准备测试。';
     }
@@ -185,6 +191,33 @@ async function paired(t: TestContext, scenario: 'read-only' | 'retention' | 'old
   const dev = roles.find((role: { role: string }) => role.role === 'build');
   const check = roles.find((role: { role: string }) => role.role === 'check');
   assert.ok(dev?.sessionId && check?.sessionId && dev.sessionId !== check.sessionId);
+  // The original owner must approve each specific operation under 'ask'.
+  // An isolated execution is not the later request to publish its changes.
+  async function approve(sessionId: string, tool: 'write' | 'run_shell' | 'run_tests' | 'start_job', content: string) {
+    const card = await until<Pending>(() => host.view(owner.id).pending[0], 'owner approval for ' + tool);
+    const original = host.pending(sessionId).find((item: Pending) => item.id === card.id);
+    assert.ok(original?.callId, 'the decision must belong to the expected worker call');
+    assert.equal(card.kind, 'approval');
+    assert.notEqual(card.critical, true);
+    assert.equal(card.tool, tool);
+    assert.equal(card.risk, tool === 'write' ? 'write' : 'execute');
+    assert.equal(card.target, tool === 'write' ? join(workspace, 'draft.txt') : workspace);
+    if (tool === 'write') {
+      assert.equal(card.before, '');
+      assert.equal(card.after, content);
+      assert.equal(existsSync(join(workspace, 'draft.txt')), false);
+    } else assert.equal(card.detail, content);
+    manager.answer({ type: 'answer', id: owner.id, requestId: card.id, value: true });
+    const decision = host.catalog.db.prepare('SELECT actor,approved FROM decisions WHERE id=?').get(card.id);
+    assert.equal(decision?.actor, 'user');
+    assert.equal(decision?.approved, 1);
+  }
+  if (scenario === 'long-draft') await approve(dev.sessionId, 'write', 'small draft');
+  else if (scenario === 'read-only') {
+    await approve(check.sessionId, 'run_shell', overwrite);
+    await approve(check.sessionId, 'run_tests', testScript);
+  } else if (scenario === 'retention') await approve(dev.sessionId, 'run_shell', sharedEdit);
+  else await approve(dev.sessionId, 'start_job', background);
   return { base, workspace, common, dev, check, row, stages, host, manager, owner };
 }
 
@@ -192,10 +225,13 @@ test('a paired worker checks its draft without injected retry advice in either r
   const {stages,host,dev,workspace}=await paired(t,'long-draft');
   await until(()=>stages.find(x=>['resolved','stale-notice','unverified'].includes(x)),'delivery verification');
   assert.deepEqual(stages.filter(stage=>stage.startsWith('draft')),Array.from({ length: 8 },(_,i)=>'draft'+i+' clear'));
-  assert.ok(stages.includes('resolved') && !stages.includes('unexpected-personal'), JSON.stringify(stages));
   const receipts = host.view(dev.sessionId).messages.filter((m: {tool?:string})=>m.tool==='verify_deliverable');
   assert.equal(receipts.length,1);
-  assert.equal(parse(receipts[0].text)?.verified,true);
+  const local = parse(receipts[0].text);
+  assert.equal(local?.verified, true, receipts[0].text);
+  assert.equal(local.path, 'draft.txt');
+  assert.equal(local.size, Buffer.byteLength('small draft'));
+  assert.ok(stages.includes('resolved') && !stages.includes('unexpected-personal'), JSON.stringify(stages));
   assert.equal(readFileSync(join(workspace,'draft.txt'),'utf8'),'small draft');
   assert.doesNotMatch(JSON.stringify(host.view(dev.sessionId).messages),/本轮已有多次尝试/);
 });
@@ -206,6 +242,11 @@ test('A06 checker Shell and test scripts respect the frozen shared project', { s
   await until(() => live().messages.find((message: { tool?: string; running?: boolean }) => message.tool === 'start_job' && !message.running), 'checker background receipt');
   await until(() => !host.jobs.active(check.sessionId) || undefined, 'checker background settlement');
   assert.ok(row().hold?.paths.includes('common.txt'), JSON.stringify(row()));
+  for (const tool of ['run_shell', 'run_tests']) {
+    const receipt = live().messages.find((m: { tool?: string }) => m.tool === tool);
+    assert.equal(receipt?.projectChange?.status, 'conflict', tool);
+  }
+  assert.equal(host.jobs.list(check.sessionId).length, 0);
   const result = {
     common: readFileSync(common, 'utf8'),
     testWrite: existsSync(join(workspace, 'test-created.txt')),
@@ -225,6 +266,7 @@ async function reviewSharedWrite(f: Awaited<ReturnType<typeof paired>>, accept: 
     if (completed) throw Error('Missing owner confirmation before Shell publication ' +
       JSON.stringify(completed.projectChange ?? completed.text));
   }, 'wait for shared original preview');
+  assert.equal(pending.tool, 'project_publish');
   assert.equal(pending.before, userContent);
   assert.equal(pending.after, userContent + 'shared PDF and Excel change\n');
   assert.equal(readFileSync(common,'utf8'), userContent);
