@@ -1,13 +1,21 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { Bridge } from './shared';
-import { prepareLaunch } from './renderer/launch';
+import { prepareLaunch, playLaunch } from './renderer/launch';
 import { widgetURL, widgetLimit, widgetProbe } from './widget';
 // The standalone overlay shares index.html but never receives the main-window flag.
 const launchTheme = process.argv.find(arg => arg.startsWith('--friend-launch='))?.split('=')[1];
 if (launchTheme && window === window.top && !location.search) {
+  let shown = false;
+  ipcRenderer.once('pi:playLaunch', () => {
+    shown = true;
+    playLaunch();
+  });
   document.addEventListener('readystatechange', () => {
     const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
-    if (!nav || nav.type === 'navigate') prepareLaunch(launchTheme);
+    if (!nav || nav.type === 'navigate') {
+      prepareLaunch(launchTheme);
+      if (shown) playLaunch();
+    }
   }, { once: true });
 }
 const invoke = (name: string, ...args: unknown[]) => ipcRenderer.invoke('pi:' + name, ...args);

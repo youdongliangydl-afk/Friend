@@ -9,45 +9,96 @@ const executablePath = process.env.FRIEND_STYLE_BROWSER;
 const renderer = new URL('../src/pi/renderer/', import.meta.url);
 const origin = 'https://friend-launch.test';
 
-type LaunchControls = Pick<typeof import('../src/pi/renderer/launch'), 'prepareLaunch' | 'finishLaunch'>;
+type LaunchControls = typeof import('../src/pi/renderer/launch');
 
-async function startLaunch(page: Page, theme: 'light' | 'dark') {
-  await page.evaluate(theme => (Reflect.get(window, 'launch') as LaunchControls).prepareLaunch(theme), theme);
-}
-
-async function seek(page: Page, time: number) {
+async function artwork(page: Page, time?: number) {
   return page.evaluate(time => {
-    const launch = document.querySelector('#friend-launch')!;
-    const animations = launch.getAnimations({ subtree: true });
-    for (const animation of animations) {
-      animation.pause();
-      animation.currentTime = time;
-    }
-    const bounds = ['brand', 'cup-tilt', 'foam', 'splash-small', 'splash-tall'].map(id => {
+    const launch = Reflect.get(window, 'launch') as LaunchControls;
+    if (time !== undefined) launch.paintLaunch(time);
+    return ['cup-left', 'cup-right', 'brand-word'].map(id => {
       const element = document.getElementById(id)!;
-      const { x, y, width, height } = element.getBoundingClientRect();
-      return { x, y, width, height };
+      const { x, y, width, height, right, bottom } = element.getBoundingClientRect();
+      return { x, y, width, height, right, bottom, opacity: Number(getComputedStyle(element).opacity) };
     });
-    const end = Math.max(...animations.map(animation => Number(animation.effect?.getComputedTiming().endTime)));
-    const wordmarkOpacity = getComputedStyle(document.getElementById('brand-word')!).opacity;
-    return { bounds, end, wordmarkOpacity };
   }, time);
 }
 
-test('036 cold-start renderer plays the approved launch and yields to ready controls', {
+function cupDistance([left, right]: Awaited<ReturnType<typeof artwork>>) {
+  return right.x + right.width / 2 - (left.x + left.width / 2);
+}
+
+async function rasterCups(page: Page, time: number) {
+  return page.evaluate(async time => {
+    (Reflect.get(window, 'launch') as LaunchControls).paintLaunch(time);
+    const cup = document.querySelector<SVGSVGElement>('#cup-left')!;
+    const left = cup.getBoundingClientRect();
+    const right = document.querySelector('#cup-right')!.getBoundingClientRect();
+    const silhouette = cup.cloneNode(true) as SVGSVGElement;
+    silhouette.removeAttribute('style');
+    silhouette.style.color = getComputedStyle(cup).color;
+    silhouette.style.setProperty('--pi-paper', getComputedStyle(cup).getPropertyValue('--pi-paper'));
+    for (const droplet of silhouette.querySelectorAll('[id^="splash-"]')) droplet.remove();
+    const image = new Image();
+    image.src = 'data:image/svg+xml,' + encodeURIComponent(new XMLSerializer().serializeToString(silhouette));
+    await image.decode();
+
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.ceil(left.width * 2);
+    canvas.height = Math.ceil(left.height * 2);
+    const context = canvas.getContext('2d')!;
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+    let firstInk = canvas.width, lastInk = 0;
+    for (let y = 0; y < canvas.height; y++) {
+      for (let x = 0; x < canvas.width; x++) {
+        if (data[4 * (y * canvas.width + x) + 3] < 128) continue;
+        firstInk = Math.min(firstInk, x);
+        lastInk = Math.max(lastInk, x + 1);
+      }
+    }
+    if (!lastInk || Math.abs(left.width - right.width) > 1 || Math.abs(left.y - right.y) > 1)
+      throw new Error('Expected two vertically aligned, mirrored cup silhouettes');
+    // Mirrored copies share the same outermost row. Compare both rasterized
+    // rims across the seam, excluding the SVG margins and airborne drops.
+    const pixelWidth = left.width / canvas.width;
+    return {
+      gap: right.right - left.x - 2 * lastInk * pixelWidth,
+      left: left.x + firstInk * pixelWidth,
+      right: right.right - firstInk * pixelWidth,
+    };
+  }, time);
+}
+
+test('036 cold-start renderer plays the approved two-cup launch and yields to user input', {
   skip: !executablePath && 'set FRIEND_STYLE_BROWSER to run the launch renderer in Chromium',
-  timeout: 30_000,
+  timeout: 60_000,
 }, async t => {
   const [html, icon, bundle] = await Promise.all([
     readFile(new URL('index.html', renderer), 'utf8'),
     readFile(new URL('../build/icon.svg', import.meta.url), 'utf8'),
-    build({ bundle: true, write: false, outdir: 'out', platform: 'browser', format: 'esm', stdin: {
-      resolveDir: fileURLToPath(renderer),
-      contents: `import './app.css';
-        import './launch.css';
-        import { prepareLaunch, finishLaunch } from './launch';
-        window.launch = { prepareLaunch, finishLaunch };`,
-    } }),
+    build({ bundle: true, write: false, outdir: 'out', platform: 'browser', format: 'esm', jsx: 'automatic',
+      define: { 'process.env.NODE_ENV': '"production"' },
+      stdin: {
+        loader: 'tsx',
+        resolveDir: fileURLToPath(renderer),
+        contents: `import './app.css';
+          import './navigation.css';
+          import './launch.css';
+          import * as launch from './launch';
+          import { SidebarChrome } from './SidebarChrome';
+          import { createRoot } from 'react-dom/client';
+          import { flushSync } from 'react-dom';
+          window.launch = launch;
+          window.mountRail = mode => {
+            const root = createRoot(document.getElementById('root'));
+            flushSync(() => root.render(<div className="pi-app" data-workspace-mode={mode}>
+              <aside className={'pi-sidebar' + (mode === 'personal' ? ' pi-personal-sidebar' : '')}>
+                <SidebarChrome title="收起侧栏" onCollapse={() => {}} />
+              </aside>
+            </div>));
+          };`,
+      },
+    }),
   ]);
   const responses: Record<string, { body: string; contentType: string }> = {
     '/': { body: html, contentType: 'text/html; charset=utf-8' },
@@ -56,11 +107,12 @@ test('036 cold-start renderer plays the approved launch and yields to ready cont
     '/friend.svg': { body: icon, contentType: 'image/svg+xml' },
   };
   const browser = await chromium.launch({ executablePath, headless: true,
-    args: ['--disable-background-networking', '--use-mock-keychain', '--host-resolver-rules=MAP * ~NOTFOUND'] });
+    args: ['--disable-background-networking', '--disable-gpu', '--use-mock-keychain', '--host-resolver-rules=MAP * ~NOTFOUND'] });
   t.after(() => browser.close());
 
-  async function open(width: number, height: number, options: { reducedMotion?: 'reduce'; query?: string } = {}) {
+  async function open(width: number, height: number, options: { theme?: 'light' | 'dark'; reducedMotion?: 'reduce'; query?: string } = {}) {
     const page = await browser.newPage({ offline: true, serviceWorkers: 'block', viewport: { width, height }, reducedMotion: options.reducedMotion });
+    page.setDefaultTimeout(5000);
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/*', route => {
@@ -69,92 +121,179 @@ test('036 cold-start renderer plays the approved launch and yields to ready cont
       return response ? route.fulfill(response) : route.abort();
     });
     await page.goto(origin + (options.query ?? ''));
-    return { page, errors };
+    const timing = await page.evaluate(theme => {
+      const launch = Reflect.get(window, 'launch') as LaunchControls;
+      launch.prepareLaunch(theme);
+      return launch.launchTiming;
+    }, options.theme ?? 'light');
+    return { page, errors, timing, launch: page.locator('#friend-launch') };
   }
 
-  for (const { width, height, theme } of [
-    { width: 1312, height: 880, theme: 'light' },
-    { width: 720, height: 544, theme: 'dark' },
+  for (const { width, height, theme, mode } of [
+    { width: 1312, height: 880, theme: 'light', mode: 'work' },
+    { width: 720, height: 544, theme: 'dark', mode: 'personal' },
   ] as const) {
-    await t.test(`${theme} ${width}×${height}: cup, foam and splashes lift and the brand docks at the top left`, async sub => {
-      const { page, errors } = await open(width, height);
+    await t.test(`${theme} ${width}×${height}: large first frame, clink, rebound and actual sidebar landing`, async sub => {
+      const { page, errors, timing } = await open(width, height, { theme });
       sub.after(() => page.close());
-      await startLaunch(page, theme);
-      const first = await seek(page, 0);
-      const splash = await seek(page, 165);
-      const rise = await seek(page, 550);
-      const dock = await seek(page, 709);
-      const [firstBrand] = first.bounds;
-      const [riseBrand] = rise.bounds;
-      const [dockBrand] = dock.bounds;
-      assert.equal(Math.round(first.end), 780);
-      assert.equal(Number(first.wordmarkOpacity), 0);
-      assert.equal(Number(rise.wordmarkOpacity), 1);
-      assert.ok(firstBrand.width > 0 && firstBrand.height > 0, 'the first frame should show the brand');
-      assert.ok(firstBrand.x > width * 0.25 && firstBrand.x < width * 0.65, JSON.stringify(firstBrand));
-      for (const [index, part] of ['cup', 'foam', 'small splash', 'tall splash'].entries()) {
-        assert.ok(splash.bounds[index + 1].y < first.bounds[index + 1].y, `${part} should lift`);
-      }
-      assert.ok(riseBrand.y < firstBrand.y && riseBrand.x > dockBrand.x, 'the brand should rise on its way to the corner');
-      assert.ok(dockBrand.x >= 0 && dockBrand.x < 120 && dockBrand.y >= 0 && dockBrand.y < 110, JSON.stringify(dockBrand));
-      assert.ok(dockBrand.width < firstBrand.width, 'the docked wordmark should use the smaller corner size');
-      const wordmark = page.locator('#brand-word');
-      assert.match(await wordmark.textContent() ?? '', /Friend/);
+      const first = await artwork(page);
+      const opening = await rasterCups(page, 0);
+      const wordmark = first[2];
+      const visibleWidth = Math.max(opening.right, wordmark.right) - Math.min(opening.left, wordmark.x);
+      assert.ok(visibleWidth >= width / 2, `opening artwork spans only ${visibleWidth}px of a ${width}px viewport`);
+      assert.ok(first.every(part => part.opacity > 0.9 && part.width > 0 && part.height > 0 &&
+        part.x >= 0 && part.right <= width && part.y >= 0 && part.bottom <= height), JSON.stringify(first));
+      assert.match(await page.locator('#brand-word').textContent() ?? '', /Friend/);
+      assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
+
+      const contact = await artwork(page, timing.contact);
+      const rebound = await artwork(page, timing.rebound);
+      const shrink = await artwork(page, timing.shrink + (timing.dock - timing.shrink) / 2);
+      assert.ok(cupDistance(contact) < cupDistance(first), 'the cups should move toward each other');
+      const { gap: clinkGap } = await rasterCups(page, timing.contact);
+      assert.ok(clinkGap <= 0.5 && clinkGap >= -2, `cup silhouette gap at contact: ${clinkGap}px`);
+      const { gap: reboundGap } = await rasterCups(page, timing.rebound);
+      assert.ok(reboundGap > 2, `cup silhouette gap after rebound: ${reboundGap}px`);
+      assert.ok(rebound.every((part, i) => Math.abs(part.height - first[i].height) < 1),
+        'the cups and wordmark should stay large through the rebound');
+      assert.ok(shrink[2].height < rebound[2].height, 'the wordmark should shrink after the rebound');
+
+      await page.evaluate(mode => {
+        Reflect.get(window, 'mountRail')(mode);
+        (Reflect.get(window, 'launch') as LaunchControls).finishLaunch();
+      }, mode);
+      const [left, right, word] = await artwork(page, timing.dock);
+      const railIcon = await page.locator('.pi-sidebar .pa-brand svg').boundingBox();
+      assert.ok(railIcon);
+      assert.ok(Math.abs(left.x - railIcon.x) < 2 && Math.abs(left.y - railIcon.y) < 2,
+        JSON.stringify({ launchIcon: left, railIcon }));
+      assert.ok(Math.abs(left.width - railIcon.width) < 2 && Math.abs(word.x - railIcon.x - railIcon.width - 7) < 2,
+        JSON.stringify({ launchIcon: left, launchWord: word, railIcon }));
+      assert.ok(right.opacity < 0.1, 'only the docked cup should remain visible');
+      sub.diagnostic(`opening span ${Math.round(visibleWidth)}px/${width}px, silhouette gap ${clinkGap.toFixed(1)}px, rebound gap ${reboundGap.toFixed(1)}px, dock at (${left.x}, ${left.y})`);
       assert.deepEqual(errors, []);
     });
   }
 
-  await t.test('the first ready state clears the launch immediately and keeps the retry button usable', async sub => {
-    const { page, errors } = await open(720, 544);
+  await t.test('the prepared artwork stays on the first frame until actual show, then completes once', async sub => {
+    const { page, errors, timing, launch } = await open(1312, 880);
     sub.after(() => page.close());
-    const launch = page.locator('#friend-launch');
-    await startLaunch(page, 'light');
-    await seek(page, 110);
+    await page.clock.install();
+    const first = await artwork(page);
+    await page.clock.runFor(timing.duration + 100);
+    assert.deepEqual(await artwork(page), first);
+    await page.evaluate(() => {
+      const { finishLaunch, playLaunch } = Reflect.get(window, 'launch') as LaunchControls;
+      finishLaunch();
+      playLaunch();
+    });
+    await page.clock.runFor(timing.contact + 20);
+    assert.equal(await launch.isVisible(), true);
+    assert.ok(cupDistance(await artwork(page)) < cupDistance(first));
+    await page.clock.runFor(timing.duration);
+    assert.equal(await launch.isVisible(), false);
+    await page.evaluate(() => {
+      const { prepareLaunch, finishLaunch, playLaunch } = Reflect.get(window, 'launch') as LaunchControls;
+      prepareLaunch('dark');
+      playLaunch();
+      finishLaunch();
+    });
+    assert.equal(await launch.isVisible(), false);
+    assert.deepEqual(errors, []);
+  });
+
+  await t.test('readiness after the motion ends clears the artwork in the same call', async sub => {
+    const { page, errors, launch, timing } = await open(720, 544);
+    sub.after(() => page.close());
+    await page.clock.install();
+    await page.evaluate(() => (Reflect.get(window, 'launch') as LaunchControls).playLaunch());
+    await page.clock.runFor(timing.duration + 100);
+    assert.equal(await launch.isVisible(), true);
+    const visibleAfterReady = await page.evaluate(() => {
+      (Reflect.get(window, 'launch') as LaunchControls).finishLaunch();
+      return Boolean(document.querySelector('#friend-launch')?.getClientRects().length);
+    });
+    assert.equal(visibleAfterReady, false);
+    assert.deepEqual(errors, []);
+  });
+
+  await t.test('a click skips the launch and reaches the original control', async sub => {
+    const { page, errors, launch } = await open(720, 544);
+    sub.after(() => page.close());
     await page.evaluate(() => {
       const button = document.createElement('button');
-      button.id = 'retry';
-      button.textContent = '重试';
+      button.textContent = '继续';
       button.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-50%,-50%)';
       button.onclick = () => { button.dataset.pressed = 'true'; };
       document.querySelector('#root')!.replaceChildren(button);
+      (Reflect.get(window, 'launch') as LaunchControls).playLaunch();
     });
+    assert.equal(await launch.isVisible(), true);
+    assert.equal(await launch.getAttribute('aria-hidden'), 'true');
+    assert.equal(await launch.evaluate(el => (el as HTMLElement).inert), true);
+    const button = page.getByRole('button', { name: '继续' });
+    await button.click();
+    assert.equal(await button.getAttribute('data-pressed'), 'true');
+    assert.equal(await launch.isVisible(), false);
+    assert.deepEqual(errors, []);
+  });
+
+  await t.test('typing skips the launch and reaches the already focused input', async sub => {
+    const { page, errors, launch } = await open(720, 544);
+    sub.after(() => page.close());
+    await page.evaluate(() => {
+      const input = document.createElement('input');
+      input.setAttribute('aria-label', '输入消息');
+      document.querySelector('#root')!.replaceChildren(input);
+      input.focus();
+      (Reflect.get(window, 'launch') as LaunchControls).playLaunch();
+    });
+    assert.equal(await launch.isVisible(), true);
+    await page.keyboard.press('A');
+    assert.equal(await page.getByRole('textbox', { name: '输入消息' }).inputValue(), 'A');
+    assert.equal(await launch.isVisible(), false);
+    assert.deepEqual(errors, []);
+  });
+
+  await t.test('the first error removes the launch before show and keeps retry usable', async sub => {
+    const { page, errors, launch } = await open(720, 544);
+    sub.after(() => page.close());
+    const visibleAfterError = await page.evaluate(() => {
+      const { finishLaunch, playLaunch } = Reflect.get(window, 'launch') as LaunchControls;
+      const retry = document.createElement('button');
+      retry.textContent = '重试';
+      retry.onclick = () => { retry.dataset.pressed = 'true'; };
+      document.querySelector('#root')!.replaceChildren(retry);
+      finishLaunch(true);
+      playLaunch();
+      return Boolean(document.querySelector('#friend-launch')?.getClientRects().length);
+    });
+    assert.equal(visibleAfterError, false);
+    assert.equal(await launch.isVisible(), false);
     const retry = page.getByRole('button', { name: '重试' });
     await retry.click();
     assert.equal(await retry.getAttribute('data-pressed'), 'true');
-    const result = await page.evaluate(() => {
-      const { finishLaunch, prepareLaunch } = Reflect.get(window, 'launch') as LaunchControls;
-      finishLaunch();
-      const shownAfterReady = Boolean(document.querySelector('#friend-launch')?.getClientRects().length);
-      finishLaunch();
-      prepareLaunch('dark');
-      return {
-        shownAfterReady,
-        shownAfterSecondReady: Boolean(document.querySelector('#friend-launch')?.getClientRects().length),
-        completions: performance.getEntriesByName('friend-launch-finish').length,
-      };
-    });
-    assert.deepEqual(result, { shownAfterReady: false, shownAfterSecondReady: false, completions: 1 });
-    await launch.waitFor({ state: 'hidden' });
     assert.deepEqual(errors, []);
   });
 
-  await t.test('reduced motion shows no running launch animation', async sub => {
-    const { page, errors } = await open(720, 544, { reducedMotion: 'reduce' });
+  await t.test('reduced motion stays on a static frame and clears on readiness', async sub => {
+    const { page, errors, timing, launch } = await open(720, 544, { reducedMotion: 'reduce' });
     sub.after(() => page.close());
-    await startLaunch(page, 'dark');
-    const count = await page.evaluate(() => document.querySelector('#friend-launch')?.getAnimations({ subtree: true }).length ?? 0);
-    assert.equal(count, 0);
+    await page.clock.install();
+    const initial = await artwork(page);
+    await page.evaluate(() => (Reflect.get(window, 'launch') as LaunchControls).playLaunch());
+    await page.clock.runFor(timing.duration + 100);
+    assert.deepEqual(await artwork(page), initial);
     await page.evaluate(() => (Reflect.get(window, 'launch') as LaunchControls).finishLaunch());
-    await page.locator('#friend-launch').waitFor({ state: 'hidden' });
+    assert.equal(await launch.isVisible(), false);
     assert.deepEqual(errors, []);
   });
 
-  await t.test('the companion view opens without a launch animation', async sub => {
-    const { page, errors } = await open(420, 320, { query: '?companion=overlay' });
+  await t.test('the companion view skips launch even when signaled to play', async sub => {
+    const { page, errors, launch } = await open(420, 320, { query: '?companion=overlay' });
     sub.after(() => page.close());
-    await startLaunch(page, 'light');
-    assert.equal(await page.locator('#friend-launch').isVisible(), false);
-    assert.equal(await page.evaluate(() => performance.getEntriesByName('friend-launch-start').length), 0);
+    await page.evaluate(() => (Reflect.get(window, 'launch') as LaunchControls).playLaunch());
+    assert.equal(await launch.isVisible(), false);
     assert.deepEqual(errors, []);
   });
 });

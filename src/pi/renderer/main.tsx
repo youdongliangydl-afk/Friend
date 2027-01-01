@@ -2951,9 +2951,9 @@ function App() {
     },
     onChat: openCompanionChat,
   } : undefined;
-  // The first real surface (including setup or retry) owns this very paint.
+  // The shell loads in parallel. A failed snapshot immediately exposes retry.
   useLayoutEffect(() => {
-    if (snapshot || error) finishLaunch();
+    if (snapshot || error) finishLaunch(!!error);
   }, [!!snapshot, !!error]);
   if (!snapshot)
     return (

@@ -1,32 +1,27 @@
-/* Only the mark moves. No full-window layer sits in front of the application. */
+/* The startup artwork never participates in focus, layout or hit testing. */
 #friend-launch {
-  --launch-y: 67px;
   position: fixed;
-  inset: 0 auto auto 0;
-  width: 124px;
-  height: 33px;
+  inset: 0;
+  z-index: 2147483646;
   pointer-events: none;
   user-select: none;
   color: #192c46;
-  transform: translateY(calc(50vh - 35px));
+  overflow: clip;
 }
-#friend-launch #brand {
-  display: block;
-  transform-origin: 0 0;
-  transform: translateX(calc(50vw - 125px)) scale(2.1);
-}
-#friend-launch #brand-word {
-  font: 670 27px -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
-  letter-spacing: -1.05px;
-}
-#friend-launch #cup-tilt { transform-origin: 508px 782px }
-#friend-launch #foam { transform-origin: 0 308px }
 :root[data-theme='dark'] #friend-launch { color: #e4efff }
-#friend-launch:not([hidden]) + #root > .pi-loading > div:not(:has(button)) { opacity: 0 }
-@media (max-height: 770px) { #friend-launch { --launch-y: 59px } }
-@media (max-height: 580px) { #friend-launch { --launch-y: 42px } }
-@media (prefers-reduced-motion: reduce) {
-  #friend-launch, #friend-launch *, #friend-launch:not([hidden]) + #root > .pi-loading > div {
-    transition: none !important;
-  }
+#friend-launch > * {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  transition: none !important;
 }
+#launch-paper { inset: 0; background: var(--pi-paper, white) }
+#friend-launch svg { width: 33px; height: 33px; transform-origin: center }
+#friend-launch #brand-word {
+  font: 670 27px/33px -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif;
+  letter-spacing: -1.05px;
+  transform-origin: left center;
+}
+#friend-launch:not([hidden]) + #root .pi-sidebar .pa-brand,
+#friend-launch:not([hidden]) + #root > .pi-loading > div:not(:has(button)) { opacity: 0 }

@@ -737,7 +737,13 @@ function show() {
         backgroundThrottling: false,
       },
     });
-    coldLaunch = false;
+    if (coldLaunch) {
+      const first = win;
+      first.once('show', () => {
+        if (!first.webContents.isDestroyed()) first.webContents.send('pi:playLaunch');
+      });
+      coldLaunch = false;
+    }
     markStartup('created');
     if (startupMarks) {
       win.once('show', () => markStartup('show'));

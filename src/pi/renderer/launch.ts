@@ -1,56 +1,128 @@
-// All times are relative to the static document, not to React or the first reply.
-// A single set of keyframes can run on the compositor while the renderer loads.
+// The main process starts this clock when the window is shown, not while hidden.
+export const launchTiming = { contact: 260, rebound: 405, shrink: 440, dock: 890, duration: 960 };
+const { contact, rebound, shrink, dock, duration } = launchTiming;
+const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+function ease(start: number, end: number, time: number) {
+  const t = Math.min(1, Math.max(0, (time - start) / (end - start)));
+  return t * t * (3 - 2 * t);
+}
+
+function artwork(stage: HTMLElement) {
+  const left = stage.querySelector<SVGSVGElement>('#cup-left')!;
+  const right = stage.querySelector<SVGSVGElement>('#cup-right')!;
+  const word = stage.querySelector<HTMLElement>('#brand-word')!;
+  const paper = stage.querySelector<HTMLElement>('#launch-paper')!;
+  const small = stage.querySelector('#splash-small')!;
+  const tall = stage.querySelector('#splash-tall')!;
+  const wordWidth = word.getBoundingClientRect().width || 76;
+  const cup = (element: SVGSVGElement, x: number, y: number, size: number, direction: number) => {
+    element.style.transform = `translate(${x - 16.5}px,${y - 16.5}px) scale(${direction * size / 33},${size / 33})`;
+  };
+  return (ms: number) => {
+    const w = innerWidth, h = innerHeight;
+    const size = Math.min(.435 * w, .57 * h);
+    const scale = Math.min(.58 * w, 1.06 * h) / wordWidth;
+    const gap = Math.max(.057 * h, .665 * h - size * .72 - scale * 21);
+    const top = (h - size * .72 - gap - scale * 21) / 2;
+    const cy = top + .352 * size;
+    const labelY = top + .72 * size + gap + 10.5 * scale;
+    // Measured from the masthead SVG: handle at 118, outer rim at 897 of 1024.
+    // Hold the two mirrored rims together before recoiling. No scaling until then.
+    const hit = ease(30, contact, ms);
+    const bounce = ease(315, rebound, ms);
+    const offset = mix(w * .412 - size * .384, size * .3754, hit) + size * .066 * bounce;
+    // Sweep the drops upward at impact so their tips never form a bridge.
+    const splash = ease(176, contact, ms) - ease(310, rebound, ms);
+    small.setAttribute('transform', `translate(${22 * splash} ${-30 * splash})`);
+    tall.setAttribute('transform', `translate(${8 * splash} ${-26 * splash})`);
+    const lift = Math.sin(hit * Math.PI) * size * .047 - (hit - bounce) * size * .013;
+    const progress = ease(shrink, dock, ms);
+    const target = ms > shrink
+      ? document.querySelector<SVGSVGElement>('.pi-sidebar .pa-brand svg')?.getBoundingClientRect() : null;
+    const hasDock = !!target && target.width > 0 && target.left >= 0;
+    // Keep the whole composition centred as the layout changes from two
+    // cups above the word to a single cup beside it. The flight trails the
+    // initial shrink so the handle never crosses the left edge.
+    const flight = ease(525, dock, ms);
+    const clear = ease(.02, .66, progress);
+    const cx = mix(w / 2, hasDock ? target.left + (40 + wordWidth) / 2 : w / 2, flight);
+    const cyShift = hasDock ? (target.top + target.height / 2 - h / 2) * flight : 0;
+    const side = mix(size, 33, progress);
+    const textScale = mix(scale, 1, progress);
+    const tx = cx - wordWidth * textScale / 2 + 20 * side / 33 * clear;
+    const ty = mix(labelY - (hit - bounce) * .018 * h, h / 2, progress) + cyShift;
+    const x = mix(cx - offset * side / size, tx - 23.5 * side / 33, clear);
+    const y = mix(cy - lift, h / 2, progress) + cyShift - 28 * progress * (1 - ease(.67, 1, progress));
+    const merge = ease(483, 686, ms);
+    const otherSide = side * (1 - merge);
+    cup(left, x, y, side, 1);
+    cup(right, mix(cx + offset * side / size, x + .39 * (side + otherSide), merge), y, otherSide, -1);
+    word.style.transform = `translate(${tx}px,${ty - 16.5}px) scale(${textScale})`;
+    right.style.opacity = String(1 - ease(570, 686, ms));
+    const fade = stage.dataset.ready && !hasDock ? 1 - ease(590, 810, ms) : 1;
+    left.style.opacity = word.style.opacity = String(fade);
+    // Reveal navigation only once the mark is inside its own header row.
+    paper.style.opacity = String(hasDock ? 1 - ease(863, 954, ms) : fade);
+    stage.style.color = ms >= dock && hasDock ? 'var(--pi-ink)' : '';
+  };
+}
+
+let draw: ((ms: number) => void) | undefined;
+let play: (() => void) | undefined;
+export function paintLaunch(ms: number) { draw?.(ms); }
+export function playLaunch() { play?.(); }
+
 export function prepareLaunch(theme: string) {
   const stage = document.getElementById('friend-launch');
   if (!stage?.hidden || location.search || window !== window.top) return;
   if (theme === 'dark' || theme === 'light') document.documentElement.dataset.theme = theme;
   stage.hidden = false;
-  performance.mark('friend-launch-start');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  if (reduced.matches) return;
-
-  // cubic-bezier(1/3,0,2/3,1) is the preview's smoothstep between each pose.
-  const ease = 'cubic-bezier(.33333333,0,.66666667,1)';
-  function motion(element: Element, poses: [number, number][], transform: (v: number) => string) {
-    const duration = poses[poses.length - 1][0];
-    element.animate(poses.map(([ms, v]) => ({
-      offset: ms / duration, easing: ease, transform: transform(v),
-    })), { duration, fill: 'both' });
+  const controller = new AbortController();
+  const { signal } = controller;
+  let frame = 0, elapsed = 0;
+  function end() {
+    if (signal.aborted) return;
+    controller.abort();
+    cancelAnimationFrame(frame);
+    draw = play = undefined;
+    stage!.remove();
+    performance.mark('friend-launch-finish');
   }
-  const part = (id: string) => stage.querySelector('#' + id)!;
-  motion(part('cup-tilt'), [[0,-5.5],[117,7.5],[238,-2.7],[340,.7],[405,0]], v => `rotate(${v}deg)`);
-  motion(part('cup-rise'), [[0,20],[109,-52],[226,12],[342,0]], v => `translateY(${v}px)`);
-  motion(part('foam'), [[0,10],[134,-29],[249,10],[361,0]], v => `translateX(${v}px)`);
-  part('foam').animate([
-    { scale: '1 .97', offset: 0, easing: ease },
-    { scale: '1 1.14', offset: 145/353, easing: ease },
-    { scale: '1 .97', offset: 252/353, easing: ease },
-    { scale: '1 1', offset: 1 },
-  ], { duration: 353, fill: 'both' });
-  motion(part('splash-small'), [[0,12],[79,7],[162,-41],[242,-15],[338,0]],
-    v => `translate(${v * .42}px,${v}px)`);
-  motion(part('splash-tall'), [[0,15],[105,8],[186,-57],[279,-11],[379,0]],
-    v => `translate(${v * .3}px,${v}px)`);
-  part('brand-word').animate({ opacity: [0, 1] }, { delay: 28, duration: 159, easing: ease, fill: 'both' });
-  stage.animate({ transform: ['translateY(calc(50vh - 35px))', 'translateY(var(--launch-y))'] },
-    { delay: 398, duration: 231, easing: ease, fill: 'both' });
-  part('brand').animate({ transform: ['translateX(calc(50vw - 125px)) scale(2.1)', 'translateX(20px) scale(1)'] },
-    { delay: 398, duration: 311, easing: ease, fill: 'both' });
-  // Keep a stationary mark if the app is still loading at 780 ms. The real
-  // shell replaces it at any point, with no backdrop, timer or second logo.
-  const landing = stage.animate([{ color: 'var(--pi-ink)' }],
-    { delay: 700, duration: 80, easing: ease, fill: 'forwards' });
-  const stop = () => {
-    for (const animation of stage.getAnimations({ subtree: true })) animation.cancel();
+  // Never cancel the input itself. Both pointer targets and focus belong to React.
+  for (const name of ['pointerdown', 'keydown', 'wheel', 'beforeinput', 'paste'])
+    window.addEventListener(name, end, { capture: true, passive: true, signal });
+  stage.addEventListener('launch-error', end, { signal });
+  stage.addEventListener('launch-ready', () => {
+    if (reduced.matches || elapsed >= duration) end();
+  }, { signal });
+  reduced.addEventListener('change', end, { signal });
+  draw = artwork(stage);
+  draw(0);
+  window.addEventListener('resize', () => draw?.(elapsed), { signal });
+  if (reduced.matches) return;
+  play = () => {
+    play = undefined;
+    frame = requestAnimationFrame(start => {
+      performance.mark('friend-launch-start');
+      const tick = (now: number) => {
+        elapsed = Math.min(duration, now - start);
+        draw?.(elapsed);
+        if (elapsed < duration) frame = requestAnimationFrame(tick);
+        else if (stage.dataset.ready) end();
+      };
+      tick(start);
+    });
   };
-  reduced.addEventListener('change', stop, { once: true });
-  const detach = () => reduced.removeEventListener('change', stop);
-  void landing.finished.then(detach, detach);
 }
 
-export function finishLaunch() {
+// The preloader and React run in separate JS worlds. Only the cold document
+// owns a mark and its listeners. Neither readiness nor an error waits on IPC.
+export function finishLaunch(error = false) {
   const stage = document.getElementById('friend-launch');
   if (!stage) return;
-  stage.remove();
-  if (!stage.hidden) performance.mark('friend-launch-finish');
+  if (stage.hidden) return stage.remove();
+  if (!stage.dataset.ready) performance.mark('friend-launch-ready');
+  stage.dataset.ready = 'true';
+  stage.dispatchEvent(new Event(error ? 'launch-error' : 'launch-ready'));
 }
