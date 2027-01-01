@@ -1,42 +1,52 @@
 # <img src="build/icon.svg" width="36" alt=""> Friend
 
-**在 Mac 上用语音或文字交办任务，从同一段对话跟进到交付。** 用 [Personal](#personal-agent) 安排日常事务，用 [Work](#work-agent) 在项目里改文件、跑测试、看结果，也可以在 [Bots](#bots) 里让多个成员一起讨论、分工和交付。
+在 Mac 上用语音或文字交办任务。用 [Work](#work-agent) 推进项目，用 [Personal](#personal-agent) 安排日程，或在 [Bots](#bots) 里让多个成员讨论、分工并交付文件。
 
-**主分支源码 · 0.91.0**　包含 Personal、Work、Bots、回复中的图稿和视频，以及 R12 的 Worker 改动。以下安装包对应上一个发布版本。
+**开发进度**　Work 功能基本齐备。Personal 和 Bots 正在开发迭代中。
 
-**[下载 Friend v0.90.0 · Apple Silicon](https://github.com/youdongliangydl-afk/Friend/releases/download/v0.90.0/Friend-0.90.0-macOS-arm64.zip)** · [SHA-256 校验文件](https://github.com/youdongliangydl-afk/Friend/releases/download/v0.90.0/SHA256SUMS.txt) · [更新说明](https://github.com/youdongliangydl-afk/Friend/releases/tag/v0.90.0)
+**[下载 Friend v0.91.0 · Apple Silicon](https://github.com/youdongliangydl-afk/Friend/releases/download/v0.91.0/Friend-0.91.0-macOS-arm64.zip)** · [SHA-256 校验文件](https://github.com/youdongliangydl-afk/Friend/releases/download/v0.91.0/SHA256SUMS.txt) · [更新说明](https://github.com/youdongliangydl-afk/Friend/releases/tag/v0.91.0)
 
 [快速开始](#快速开始) · [使用指南](docs/using-friend.md) · [产品设计稿](spec/产品设计稿.md) · [技术设计稿](spec/技术设计稿.md)
 
-## Personal Agent
-
-> 核对一下周六设计展的入口和接待安排，帮我写一段来宾指引。开车来的能在门口停车吗？
-
-[![Personal 主对话展示来宾指引、待确认的停车信息和两份核对材料](docs/images/personal-agent.png)](docs/images/personal-agent.png)
-
-*Friend v0.90.0 客户端截图。两个示例均使用演示资料和模拟模型回复。*
-
-在「主对话」附上文件并交办。Friend 可以把复杂工作交给 Work，带回结果和可核对的材料。消息草稿可以直接编辑，也可以口述修改，确认后再发送。
-
-- **为你准备** 汇集助理主动整理的成果。可在「设置 → 主动工作」按百万 Token 设置自然月预算。
-- **我的事项** 查看进度、待确认事项和历史交付。
-- **关于你** 查看和调整记忆、偏好与不再学习的内容。
-
 ## Work Agent
 
-> 帮我改一下读书会的报名页。手机上要能直接看到报名按钮，桌面版保持原样。
+> 帮我调整读书会报名页，手机上能随时看到报名按钮，桌面版保持原样。
 
-选择本地项目，在会话中确认计划。执行期间可以补充要求，在工作台查看项目文件、终端和 Git，在对话中核对检查结果。Git 提供当前工作树的未提交文件和分页提交历史。点选文件或提交可看差异。用静态 HTML 预览核对页面布局。常用流程可以直接在 Work 会话里整理成 Skill。
+[![Work 会话与 Git 面板中的读书会报名页提交历史](docs/images/work-agent.png)](docs/images/work-agent.png)
 
-模型旁的圆环用外圈表示上下文占用，中心数字表示缓存命中率。悬停可查看两项读数，点击可展开用量分布。[读数与统计范围](spec/产品设计稿.md#怎样看懂模型旁的圆环)
+选择本地项目，在会话里交办任务、补充要求或核对测试结果。工作台可以预览页面、查看文件、打开终端。常用流程可以在会话里整理成 Skill。
+
+Git 面板有两个入口。「未提交」列出工作区改动。「提交历史」先显示提交列表，点选一条，在原位置查看该次差异。返回后可以从刚才的位置继续浏览。
+
+模型旁的圆环外圈表示上下文占用，中心数字表示缓存命中率。悬停查看读数，点击展开用量分布。[读数与统计范围](spec/产品设计稿.md#怎样看懂模型旁的圆环)
+
+## Personal Agent
+
+> 帮我协调三人的时间，周六青禾读书会，场地林岚、领读周宁、签到陈禾。
+
+[![Personal 主对话中的多人约时间卡片](docs/images/personal-agent.png)](docs/images/personal-agent.png)
+
+告诉 Friend 参与人和时间，缺少的条件可以在下一句话补上。粘贴各方的回复后，可以只核对这一次，也可以指定跟进期限。消息草稿支持直接编辑或口述修改，确认后发送。
+
+- **为你准备**　查看助理主动整理的成果。可在「设置 → 主动工作」设置每月用量预算。
+- **我的事项**　查看进度、待确认事项和历史交付。
+- **关于你**　调整记忆、偏好与不再学习的内容。
 
 ## Bots
 
-创建成员并写明职责，选择组员和可用资料，发起内部讨论。可以点名询问，在确认方案后让成员依次完成任务，在群文件中查看、修改或对照交付版本。用户、成员和讨论组分别管理记忆。每个成员使用独立的隐藏工作项目。
+> 一起筹备春日读书会。请比较 20 人和 24 人的方案，确认费用，再准备报名页。
+
+[![Bots 讨论组中的分工与交付，包含读书会费用表和报名页](docs/images/bots.png)](docs/images/bots.png)
+
+创建 Bot，写明各自的职责，再把成员加入讨论组。可以点名提问，选定方案后让成员分工执行。前一位交付的费用表可以交给下一位制作报名页，文件和版本留在组内。
+
+每个 Bot 使用独立的 Work 项目。个人偏好、Bot 记忆与讨论组记忆可分别查看、修改和删除。
+
+*以上截图来自 Friend 0.91.0 客户端，使用示例资料和本机模拟回复。*
 
 ## 图稿与视频
 
-Personal、Work 和 Bots 共用同一条回复内的视图。完整答复先显示原文，客户端在本地判断是否提供图稿或视频。首次点击才生成相应内容。在图稿或暂停的视频画面上划线，可以带着选区继续提问，点击引用回到对应位置。
+Personal、Work 和 Bots 都先显示完整原文。客户端在本地判断是否显示「图稿」和「视频」按钮，点击后才生成对应内容。在同一条回复中切换视图，在图稿或暂停的视频上划线，就能带着选区追问。点击视频引用可回到对应帧和标记位置。
 
 ## 快速开始
 
@@ -52,7 +62,7 @@ Personal、Work 和 Bots 共用同一条回复内的视图。完整答复先显�
 从源码运行需要 macOS、Git、Node.js 24 或以上版本、npm 和 Apple 命令行工具。
 
 ```sh
-git clone --branch main https://github.com/youdongliangydl-afk/Friend.git
+git clone --branch v0.91.0 https://github.com/youdongliangydl-afk/Friend.git
 cd Friend
 npm ci
 npm start
