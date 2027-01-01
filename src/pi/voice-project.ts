@@ -15,7 +15,8 @@ const choice = <const T extends string[]>(...values:T) => Type.Unsafe<T[number]>
 const base = {
   names:opt(list), current:yes, localFiles:yes, mode:opt(choice('reply','files')),
   edit:opt(Type.String({minLength:1,maxLength:512,description:'仅明确点名且要原位修改的本地相对文件路径，含扩展名，不填指令或移动、清理对象'})),
-  inputs:opt(list), rootOnly:yes, template:opt(choice('report','research','testing','none')), panel:yes,
+  inputs:opt(Type.Array(literal,{minItems:1,maxItems:8,uniqueItems:true,
+    description:'只列明示的本地输入文件相对路径，须带扩展名。目录、类别或外部资料源不能作路径。'})), rootOnly:yes, template:opt(choice('report','research','testing','none')), panel:yes,
   development:opt(Type.Array(labels.items,{minItems:1,maxItems:12,description:'仅开发与独立验收，分列每个交付项'})),
   tests:opt(Type.Boolean()),
   revision:opt(Type.Enum(['scope','priority','rework'],{type:'string',

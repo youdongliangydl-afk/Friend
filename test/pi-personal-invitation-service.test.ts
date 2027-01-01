@@ -540,7 +540,8 @@ test('037 structured invitation uses bound evidence and an explicit availability
   deepEqual(f.automaticSends, [pending.anchor]);
 });
 
-test('037 spoken discard withdraws only the pending send, preserving the invitation for a later answer', async t => {
+for (const reference of ['none','task','open-report'] as const)
+test('037 spoken discard withdraws only the pending send, preserving the invitation for a later answer / '+reference, async t => {
   const f = fixture();
   t.after(() => f.db.close());
   f.dep.automatic = () => true;
@@ -564,7 +565,8 @@ test('037 spoken discard withdraws only the pending send, preserving the invitat
     },
   }, 5);
   t.after(() => voice.close());
-  await voice.command({ op: 'start', ownerId: owner, token: randomUUID() });
+  const token = randomUUID(), taskId = randomUUID();
+  await voice.command({ op: 'start', ownerId: owner, token, reference: reference === 'task' ? {taskId} : undefined });
   const say = async (text: string) => {
     audio({ type: 'speech' });
     audio({ type: 'final', id: randomUUID(), text, approvalSafe: true });
@@ -574,6 +576,7 @@ test('037 spoken discard withdraws only the pending send, preserving the invitat
   await say(request);
   const pending = f.service.view(owner)[0];
   equal(pending.status, 'needs_input');
+  if (reference === 'open-report') await voice.command({op:'context',ownerId:owner,token,reference:{taskId}});
   await say('上一句就当我没提过吧');
   deepEqual(f.service.get(owner, pending.id), pending);
   await say('那天我有空');

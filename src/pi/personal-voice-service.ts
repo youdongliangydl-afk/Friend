@@ -659,7 +659,9 @@ export class PersonalVoiceService {
     const pending=s.decision, answer=s.answer, item=pending?.snapshot;
     const generation=s.generation, controller=new AbortController();
     const invitation=s.invitation&&!s.invitation.answered?s.invitation.target:undefined;
-    const withdrawInvitation=!pending&&!answer&&!ending&&!s.manual&&!reference.taskId&&!reference.matterId
+    // An open report can accompany an invitation. Only a separate matter
+    // excludes the invitation route in CompanionService.voiceAction.
+    const withdrawInvitation=!pending&&!answer&&!ending&&!s.manual&&!reference.matterId
       ? this.host.captureInvitationWithdrawal?.(s.ownerId,s.callId,invitation) : undefined;
     const played=!!answer?.ready&&pending?.playback==='ready';
     const deadline=Date.now()+30_000;

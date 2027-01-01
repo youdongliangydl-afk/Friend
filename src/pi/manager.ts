@@ -3795,6 +3795,8 @@ export class Manager implements HostExtension {
         ...(project.voice && {speech:{final:true,closing:project.voiceClosing,
           intent:intent?.kind, route:plan?.route,
           ...(plan?.text && a.text.includes(plan.text) && {instruction:plan.text}),
+          ...(apps && (plan?.route==='agent' || intent?.kind==='query') && {
+            discovery:'涉及外部资料源时，先用可用的 tool_search 发现已启用的扩展及参数，再按实际范围办理。不要用本机另存的副本代替外部资料。'}),
           ...(spoken?.revision && {revision:spoken.revision,tool:'先用 task_inspect 核对原交付，再用 personal_revise 按本轮要求修订。'}),
           ...(plan?.route==='fileCopies' && {action:plan.args?.op,tool:'personal_review_copies，instruction 使用含语音转写前缀的完整原文。'}),
           ...(plan?.route==='stopTask' && {title:plan.args?.title}),
