@@ -4,9 +4,15 @@
 
 **开发进度**　Work 功能基本齐备。Personal 正在开发迭代中。
 
-**[下载 Friend v0.92.0 · Apple Silicon](https://github.com/youdongliangydl-afk/Friend/releases/download/v0.92.0/Friend-0.92.0-macOS-arm64.zip)** · [SHA-256 校验文件](https://github.com/youdongliangydl-afk/Friend/releases/download/v0.92.0/SHA256SUMS.txt) · [更新说明](https://github.com/youdongliangydl-afk/Friend/releases/tag/v0.92.0)
+**[下载 Friend v0.93.0 · Apple Silicon](https://github.com/youdongliangydl-afk/Friend/releases/download/v0.93.0/Friend-0.93.0-macOS-arm64.zip)** · [SHA-256 校验文件](https://github.com/youdongliangydl-afk/Friend/releases/download/v0.93.0/SHA256SUMS.txt) · [更新说明](https://github.com/youdongliangydl-afk/Friend/releases/tag/v0.93.0)
 
 [快速开始](#快速开始) · [使用指南](docs/using-friend.md) · [产品设计稿](spec/产品设计稿.md) · [技术设计稿](spec/技术设计稿.md)
+
+## 0.93.0 更新
+
+- **Work**　精简设置、工作台和核对卡。新会话默认在有效授权内自动执行，已有审批偏好继续生效。永久删除等超高危动作仍需本人核对对象和后果后确认。
+- **Personal**　主窗和悬浮小窗可以同时查看、控制同一条主对话和同一通话，两处共用原审批。收起一处时，另一处仍可继续通话。
+- **执行与启动**　继续使用官方 Pi SDK，减少指定场景中的重复工具输出和短末页往返。首次显示主窗时，双杯碰杯后收拢到侧栏图标。
 
 ## Work Agent
 
@@ -52,7 +58,7 @@ Personal 和 Work 都先显示完整原文。客户端在本地判断是否显�
 从源码运行需要 macOS、Git、Node.js 24 或以上版本、npm 和 Apple 命令行工具。
 
 ```sh
-git clone --branch v0.92.0 https://github.com/youdongliangydl-afk/Friend.git
+git clone --branch v0.93.0 https://github.com/youdongliangydl-afk/Friend.git
 cd Friend
 npm ci
 npm start
@@ -79,7 +85,7 @@ npm start
 
 ## 语音和电脑操作
 
-**听写**将语音放入草稿，**语音通话**支持连续交流。在 Personal 中开启所需的电脑权限后，可以说「打开计算器，点击数字 3」，核对窗口和动作，再授权 Friend 通过 Freefall 操作。你可以随时说「停止电脑操作」或接管键鼠。
+**听写**将语音放入草稿，**语音通话**支持连续交流。在 Personal 中开启 Freefall 与所需系统权限后，可以说「打开计算器，点击数字 3」。已获授权且目标明确的普通动作可自动执行，需要确认时界面会显示目标和动作。你可以随时说「停止电脑操作」或接管键鼠。
 
 [配置语音和电脑操作](docs/using-friend.md#语音和电脑操作) · [屏幕感知与授权范围](spec/产品设计稿.md#窗口授权管到哪里)
 
