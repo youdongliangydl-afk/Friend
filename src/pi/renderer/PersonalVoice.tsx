@@ -48,6 +48,7 @@ export function usePersonalVoice(opts:Options) {
   const [reader,setReader]=useState<ReaderEntry>();
   const [state,set]=useState<UIState>();
   const [approval,setApproval]=useState<CallApproval>();
+  const [settled,setSettled]=useState<{ownerId:string;id:string}>();
   const [manual,setManual]=useState('');
   const [error,fail]=useState('');
   const [focus,setFocus]=useState(false);
@@ -75,6 +76,7 @@ export function usePersonalVoice(opts:Options) {
   };
   useLayoutEffect(()=>{
     const owner=opts.owner;
+    setSettled(undefined);
     set(undefined);setApproval(undefined);setManual('');fail('');setFocus(false);setNotice(false);setInvitation(undefined);setReader(undefined);retryText('');omitted.current=undefined;
     if(!owner||!window.friendPi.voiceEvent)return;
     const observe=()=>{
@@ -115,6 +117,7 @@ export function usePersonalVoice(opts:Options) {
           if(e.mode==='ended'||e.mode==='error'){current.current=undefined;invitationCall.current=false;joinedReference.current=undefined;pendingNav.current='';setApproval(undefined);setManual('');setFocus(false);level.current=0}
           break;
         case 'approval':
+          if(e.settledId)setSettled({ownerId:e.ownerId,id:e.settledId});
           setApproval(e.approval);
           if(e.approval){setManual('');pendingNav.current=''}
           break;
@@ -222,7 +225,7 @@ export function usePersonalVoice(opts:Options) {
       void window.friendPi.personalVoice({...keys,op:'navigated',ticket:lookup.ticket,result:'cancelled'}).catch(()=>{});
     },
   } : undefined;
-  return {state,active,manual,focus,error,notice,invitation,retry,level,seconds,call,draft,privateStep:opts.privateStep,approval,
+  return {state,active,manual,focus,error,notice,invitation,retry,level,seconds,call,draft,privateStep:opts.privateStep,approval,...(settled&&{settled}),
     async decideApproval(approvalId:string, decision:'allow'|'deny') {
       const keys=current.current;
       if (!keys || approval?.id !== approvalId || !document.hasFocus()) return;
@@ -333,12 +336,16 @@ function PersonalPrompt({call,prompt}:{call:CallModel;prompt?:Prompt}) {
 // Present the same host decision once. Neither the original session view nor
 // approval authority changes. A different request, question or call stays put.
 export function personalComposerView(view:View,call?:CallModel):View {
-  const state=call?.state;
-  const id=call?.approval?.pendingId;
-  if(!id||!call.active||call.notice||call.privateStep||!state||state.ownerId!==view.session.id||
-      view.session.kind!=='assistant'||!['waiting','listening','speaking','transcribing'].includes(state.mode))
-    return view;
-  const pending=view.pending.filter(request=>!(request.kind==='approval'&&request.critical&&request.id===id));
+  if(view.session.kind!=='assistant'||!call)return view;
+  const state=call.state;
+  const live=call.active&&!call.notice&&!call.privateStep&&state&&state.ownerId===view.session.id&&
+    ['waiting','listening','speaking','transcribing'].includes(state.mode)?call.approval?.pendingId:undefined;
+  // The host can finish before a fresh conversation view arrives. A consumed
+  // id is never a second opportunity to decide, even during that short gap.
+  const done=call.settled?.ownerId===view.session.id?call.settled.id:undefined;
+  if(!live&&!done)return view;
+  const pending=view.pending.filter(request=>!(request.kind==='approval'&&request.critical&&
+    (request.id===live||request.id===done)));
   return pending.length===view.pending.length?view:{...view,pending};
 }
 

@@ -219,8 +219,11 @@ export class PersonalVoiceService {
         !sameDecision(item,bridge.pending(scope))){this.retire(s);return;}
     // The original owner consumes the versioned operation synchronously.
     // Clear the local handle first to make re-entrant UI callbacks harmless.
-    this.retire(s);
+    s.decision=s.answer=undefined;
     const result=bridge.decide(scope,item,allow);
+    const settledId=result==='accepted'||result==='rejected'?item.pendingId:undefined;
+    this.emit(s,{type:'approval',...(settledId&&{settledId})});
+    s.device?.stopSpeaking();
     if(result==='accepted'){
       s.awaiting=item.requestId;
       s.respondAfter=0;
@@ -228,6 +231,9 @@ export class PersonalVoiceService {
       this.changed();
     }else{
       s.awaiting=undefined;
+      // A refused proposal must not be read back as a failed execution.
+      // Other tasks and their reports remain live.
+      if(result==='rejected')s.reportRequests.delete(item.requestId);
       this.state(s,'listening',idle,result==='rejected'?'已取消':'操作已变化');
     }
     return result;

@@ -79,3 +79,20 @@ test('a live Personal call folds only its current Work confirmation, keeping the
   assert.match(html,/查看明细/);assert.equal(html.match(/<li>/gu)?.length,36);
   assert.doesNotMatch(html,/delete_files|ui-token|MCP|等待批准/);
 });
+
+test('036 a consumed voice decision does not flash back while the main conversation is refreshing',()=>{
+  const pending=[
+    {id:'old-files',kind:'approval',critical:true,title:'相同',detail:'36'},
+    {id:'new-files',kind:'approval',critical:true,title:'相同',detail:'12'},
+    {id:'ordinary',kind:'approval',title:'相同',detail:'36'},
+    {id:'question',kind:'question',title:'改期',detail:'时间'},
+  ];
+  const view={session:{id:'personal',kind:'assistant'},pending} as import('../src/pi/shared').View;
+  for(const active of [true,false]){
+    const model=call({active,settled:{ownerId:'personal',id:'old-files'}});
+    assert.deepEqual(personalComposerView(view,model).pending.map(r=>r.id),['new-files','ordinary','question']);
+    assert.equal(personalComposerView(view,call({active,settled:{ownerId:'other',id:'old-files'}})),view);
+    assert.equal(personalComposerView(view,call({active,settled:{ownerId:'personal',id:'question'}})),view);
+  }
+  assert.equal(view.pending.length,4);
+});

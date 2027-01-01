@@ -166,3 +166,13 @@ for (const text of ['不 允许','他说允许','不确定','停一下']) {
     await f.say('允许。');assert.deepEqual(f.actions,[]);assert.equal(f.pending(),undefined);
   });
 }
+
+for(const decision of ['允许。','不允许。'])test('036 consuming '+decision+' marks only the original host pending id as settled',async t=>{
+  const f=await call(t),id=f.pending()!.id;
+  f.complete();
+  await f.say(decision);
+  const retired=f.signals.filter(e=>e.type==='approval').at(-1);
+  assert.equal(retired?.approval,undefined);
+  assert.equal(retired?.settledId,id);
+  assert.equal(f.pending(),undefined);
+});
