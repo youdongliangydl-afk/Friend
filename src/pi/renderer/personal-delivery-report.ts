@@ -3,6 +3,7 @@ import { provesPriority } from '../delivery-journal';
 import { safeReadTargetPath, type Message } from '../shared';
 import { unacceptedSteps } from '../joint-delivery-result';
 import { isHttp403Failure, isHttp413Error, requestRefusedHint } from './error-retry';
+import { cancelledOperationText } from '../personal-failure';
 import type { PersonalDeliveryItem, PersonalDeliveryReport } from '../personal-delivery';
 import type { ReceiptCard, TaskFile } from './assistant-desk';
 
@@ -76,6 +77,8 @@ export function personalReportMessage(message: Message, cards?: readonly Receipt
   }
   for (const step of report.unstarted ?? [])
     gaps.add(step.reason === 'failed' ? '前面的结果未通过核对，后续部分尚未开始。' : '原版本已变化，后续部分已停止。');
+  const cancelled = cancelledOperationText(report);
+  if (cancelled && !cards[0].files.length && !cards[0].presentation) return { ...message, text: cancelled };
   // A single, verified refusal explains why this requested edit has no
   // output. It says nothing about the file's current contents or other work.
   const only = report.items.length === 1 ? report.items[0] : undefined;

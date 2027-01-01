@@ -1,5 +1,14 @@
 import type { Assignment } from './manager';
-import type { PersonalDeliveryItem } from './personal-delivery';
+import type { PersonalDeliveryItem, PersonalDeliveryReport } from './personal-delivery';
+
+/** Keep the underlying verdict for Work. A cancellation can explain only
+ * its own single-action receipt, never a mixed or unverified delivery. */
+export function cancelledOperationText(report: PersonalDeliveryReport) {
+  const only = report.items.length === 1 ? report.items[0] : undefined;
+  if (only?.cancelledOperation === true && only.status === 'failed' && only.failureEvidence === 'review' &&
+      !only.files.length && only.effects?.length === 0 && !only.delivery && !report.verification &&
+      !report.unstarted?.length) return '已取消。';
+}
 
 function failureFact(item: PersonalDeliveryItem) {
   switch (item.failureEvidence) {

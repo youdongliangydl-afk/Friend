@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { DeliverySource } from './delivery';
 import { sameJointVersion, unacceptedSteps } from './joint-delivery-result';
-import { reviewPresentation } from './personal-failure';
+import { cancelledOperationText, reviewPresentation } from './personal-failure';
 import { storedDeliveryBody, type PersonalDeliveryBody } from './personal-delivery-body';
 import { provesPriority, type PriorityDeliveryProof } from './delivery-journal';
 import { safeReadTargetPath, type Message, type QueueItem, type Task } from './shared';
@@ -53,6 +53,8 @@ export interface PersonalDeliveryItem {
   failureEvidence?: 'system' | 'review' | 'conflict' | 'missing' | 'invalid';
   /** A user-declined edit, checked against this run's host and approval records. */
   cancelledOverwrite?: string;
+  /** A sole voice-delegated action refused by the user before dispatch. */
+  cancelledOperation?: true;
   effects?: PersonalDeliveryEffect[];
   /** Only file provenance, never project paths, approvals or input contents. */
   received?: ReceivedDeliveryFile;
@@ -279,6 +281,10 @@ function transferSummary(report: PersonalDeliveryReport) {
 }
 
 export function reportMessage(report: PersonalDeliveryReport): Message {
+  const cancelled = cancelledOperationText(report);
+  if (cancelled) return {
+    id: report.id, at: report.at, role: 'assistant', text: cancelled, finalAnswer: true, personalDelivery: report,
+  };
   const outcome = personalDeliveryOutcome(report);
   const heading = {
     done: '已完成并核对本次交付。',
