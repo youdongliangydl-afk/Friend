@@ -10,6 +10,8 @@ import { CompanionWindow, type CompanionWindowOptions, type CompanionWindowSend 
 import { normalizeCompanionShortcut, overlayBounds, overlayExcerpt, type OverlayDraft, type OverlayOperation } from '../src/pi/companion-window-contract';
 import type { ContinuousAudioEvent } from '../src/pi/continuous-audio';
 import type { FreefallTicketPermission } from '../src/pi/doro-mac-types';
+import type { VoiceApproval } from '../src/pi/execution-approval';
+import type { VoiceSignal } from '../src/pi/personal-voice-contract';
 import type { Message } from '../src/pi/shared';
 
 const entry = '/synthetic/Friend Desktop/index.html';
@@ -26,7 +28,7 @@ function fixture(overrides: Partial<CompanionWindowOptions> = {}) {
   };
   const state = { owner: firstOwner, available: true, voiceBlocked: false, workReadable: true, openedMain: 0 };
   const events: string[] = [];
-  const signals: unknown[] = [];
+  const signals: VoiceSignal[] = [];
   const submissions: CompanionWindowSend[] = [];
   const messages: Message[] = [
     { id: 'message-one', role: 'user', at: 1, text: '之前的对话' },
@@ -35,13 +37,17 @@ function fixture(overrides: Partial<CompanionWindowOptions> = {}) {
   let win: FakeWindow | undefined;
   let audio: ((event: ContinuousAudioEvent) => void) | undefined;
   let closes = 0;
-  const controls = { closes: () => closes, audio: (event: ContinuousAudioEvent) => audio?.(event) };
+  const controls = {
+    closes: () => closes,
+    audio: (event: ContinuousAudioEvent) => audio?.(event),
+    focus: (focused:boolean) => { win!.focused = focused; },
+  };
   class FakeContents extends EventEmitter {
     mainFrame = { url: '' };
     session = { setPermissionCheckHandler() {}, setPermissionRequestHandler() {} };
     isDestroyed() { return false; }
     send(channel: string, signal?: unknown) {
-      if (channel === 'pi:companionWindowVoiceEvent') signals.push(signal);
+      if (channel === 'pi:companionWindowVoiceEvent') signals.push(signal as VoiceSignal);
     }
     setWindowOpenHandler() {}
   }
@@ -274,6 +280,51 @@ test('closing stops the native voice session synchronously and preserves the uns
   await popup.open();
   assert.equal((await view()).draft, '');
   popup.dispose();
+});
+
+test('approval from the overlay resolves the single existing action only for the current focused call', async () => {
+  let pending:VoiceApproval|undefined;
+  const decided:{requestId:string; allow:boolean}[]=[];
+  const { popup, view, sender, controls, signals, submissions } = fixture({
+    voiceApproval:{
+      pending:scope=>pending && scope.owner===firstOwner && scope.requestIds.has(pending.requestId) ? pending : undefined,
+      decide:(scope,snapshot,allow)=>{
+        assert.equal(scope.owner,firstOwner);
+        assert.ok(scope.callId);
+        assert.equal(snapshot.version,'revision-one');
+        decided.push({requestId:snapshot.requestId,allow});
+        pending=undefined;
+        return 'rejected';
+      },
+      revoke:()=>{pending=undefined},
+    },
+  });
+  try {
+    await popup.open();
+    const { generation }=await view();
+    const identity={ownerId:firstOwner,generation,token:randomUUID()};
+    await popup.voiceCommand(sender(),{...identity,op:'start'});
+    controls.audio({type:'final',id:'handoff',text:'整理这周的周报'});
+    await delay(760);
+    assert.equal(submissions.length,1);
+    pending={actionId:'existing-action',requestId:submissions[0].requestId,version:'revision-one',
+      count:12,unit:'份文件',target:'旧版导出',consequence:'永久删除',expiresAt:Date.now()+60_000};
+    popup.changed(firstOwner);
+    for (let attempt=0; attempt<20 && !signals.some(signal=>signal.type==='approval'&&signal.approval); attempt++) await delay(25);
+    const notice=signals.find(signal=>signal.type==='approval'&&signal.approval);
+    assert.ok(notice?.type==='approval'&&notice.approval);
+    assert.match(notice.approval.label,/永久删除 12 份文件/);
+    const request={...identity,op:'approval' as const,approvalId:notice.approval.id,decision:'deny' as const};
+    controls.focus(false);
+    await assert.rejects(popup.voiceCommand(sender(),request));
+    controls.focus(true);
+    await assert.rejects(popup.voiceCommand(sender(),{...request,token:randomUUID()}));
+    await assert.rejects(popup.voiceCommand(sender(),{...request,generation:generation-1}));
+    assert.deepEqual(decided,[]);
+    await popup.voiceCommand(sender(),request);
+    await assert.rejects(popup.voiceCommand(sender(),request));
+    assert.deepEqual(decided,[{requestId:submissions[0].requestId,allow:false}]);
+  } finally { popup.dispose(); }
 });
 
 test('voice without reference consent keeps window context in the text draft until dismissed', async () => {

@@ -51,7 +51,7 @@
   font-size: 14px;
   font-weight: 550;
 }
-.mac-preferences .ff-heading p, .mac-preferences .ff-resume-note, .mac-preferences .mac-voice-option p {
+.mac-preferences .ff-resume-note, .mac-preferences .mac-voice-option p {
   color: var(--pi-secondary);
   margin: 10px 0 0;
   font-size: 13px;
@@ -97,7 +97,6 @@
 }
 .mac-option-body .doro-mac-row { padding: 12px 0; gap: 12px; }
 .mac-option-body .doro-mac-row:first-child { border-top: 0; }
-.mac-preferences .doro-mac-intro { font-size: 13px; margin: 3px 0 14px; }
 .mac-preferences .ff-system-actions-panel, .mac-preferences .mac-voice-option {
   display: flex;
   align-items: center;
@@ -115,10 +114,7 @@
   padding: 3px 9px;
 }
 .mac-preferences .mac-voice-option p { margin-top: 6px; }
-.ff-system-copy { flex: 1 1 285px; line-height: 1.6; }
-.ff-system-copy span { color: var(--pi-warning); font-size: 12px; }
-.ff-system-copy span[data-ready=true] { color: var(--mac-text); }
-.ff-system-copy p { margin-top: 5px; color: var(--pi-secondary); font-size: 12px; }
+.ff-system-copy { flex:1 1 230px; color:var(--pi-warning); font-size:12px; line-height:1.6; }
 .ff-system-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .ff-system .pi-button { font-size: 12px; gap: 6px; background: var(--pi-paper); min-height: 34px; }
 .mac-preferences :is(.mac-option,.mac-voice-option,.doro-mac-row) { scroll-margin-block: 140px 16px; }
@@ -183,7 +179,6 @@
 .mac-task-boundaries { grid-column: 1 / -1; }
 .mac-task-boundaries strong { font-weight: 550; color: var(--pi-ink); }
 .mac-task-boundaries span { overflow-wrap: anywhere; }
-.mac-task-boundaries p { margin-top: 6px; font-size: 12px; }
 .mac-preferences ~ .companion-legacy-settings { margin-top: 12px; }
 @container doro-mac (max-width: 584px) {
   .mac-task-permissions { grid-template-columns: minmax(0, 1fr); gap: 10px; }

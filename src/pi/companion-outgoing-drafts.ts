@@ -221,6 +221,14 @@ export class OutgoingDraftStore {
     if (updated.changes !== 1) throw Error(changed);
   }
 
+  submittedDirect(owner: string, anchor: string, receipt: string, draft: CompanionOutgoingDraft,
+    actor: { sender: string; label: string }, details: OutgoingDraftDetails) {
+    const now = this.now();
+    this.db.prepare(`INSERT INTO pi_companion_outgoing_drafts (owner,anchor,at,updated,version,draft,receipt,submittedBy,details)
+      VALUES (?,?,?,?,1,?,?,?,?)`).run(owner, anchor, now, now, JSON.stringify(draft), receipt,
+      JSON.stringify({ sender: actor.sender, label: actor.label }), JSON.stringify(details));
+  }
+
   clear(owner: string, since: number, until: number) {
     this.db.prepare(`DELETE FROM pi_companion_outgoing_drafts WHERE owner=? AND
       (at BETWEEN ? AND ? OR updated BETWEEN ? AND ?)`).run(owner, since, until, since, until);

@@ -56,7 +56,7 @@ test('P06 highlights the full changed time and keeps exact current content in th
   const html = review();
   assert.match(html, /本轮改动.*<del>13:30<\/del>.*<ins>13:45<\/ins>/);
   assert.match(html, /小林，<mark>13:45<\/mark> 东馆南门见！/);
-  assert.match(html, /找回旧文字.*确认发送这一次/);
+  assert.match(html, /找回旧文字.*确认发送/);
   assert.doesNotMatch(html, /oc_fixture123|ou_fixture123/);
   assert.equal(outgoingBodyChange('甲🙂乙', '甲乙')?.before, '🙂');
   assert.equal(outgoingBodyChange('不变', '不变'), undefined);
@@ -71,16 +71,16 @@ test('P07 shows only trustworthy selectable labels before a recipient has been c
     { id: 'opaque-1', label: '林晓', detail: '同学' }, { id: 'opaque-2', label: '林林', detail: '同事' },
   ] } }, card);
   assert.match(html, /选择小林.*林晓.*同学.*林林.*同事/);
-  assert.doesNotMatch(html, /opaque-|oc_fixture123|确认发送这一次|你说的|是哪一位/);
-  assert.match(html, /disabled=""[^>]*>核对发送内容/);
+  assert.doesNotMatch(html, /opaque-|oc_fixture123|确认发送|你说的|是哪一位/);
+  assert.match(html, /disabled=""[^>]*>核对发送/);
 });
 
 test('P08 review shows the restriction and refuses a blocked version without a confirm control', () => {
-  assert.match(review(), /发送给.*林晓.*发送账号.*许宁.*纯文字.*不含入场码/);
-  assert.doesNotMatch(review(), /不附带文件|仅文字，无附件|仅授权这一次/);
+  assert.match(review(), /发送给.*林晓.*发送账号.*许宁/);
+  assert.doesNotMatch(review(), /不附带文件|纯文字|不含入场码|仅文字，无附件|仅授权这一次/);
   const blocked = review({ privacy: { noEntryCode: true, blocked: true } });
   assert.match(blocked, /入场码待核对.*返回修改/);
-  assert.doesNotMatch(blocked, /待确认|确认发送这一次|不含入场码/);
+  assert.doesNotMatch(blocked, /待确认|>确认发送<|不含入场码/);
 });
 
 test('P09 a receipt identifies the submitted version, recipient and accepted status', () => {
@@ -93,11 +93,11 @@ test('P09 a receipt identifies the submitted version, recipient and accepted sta
 test('P10 after reopening, unresolved receipt is available without opening history and missing cannot retry', () => {
   const item = receipt({ status: 'unknown' });
   const html = render({ receipts: [item] });
-  assert.match(html, /林晓.*第 2 版.*发送待核实.*<summary>提交原文.*允许核对一次.*停止核对/);
+  assert.match(html, /林晓.*第 2 版.*发送待核实.*<summary>提交原文.*核对发送记录.*停止核对/);
   assert.doesNotMatch(html, /重新核对|确认发送|暂时不会再发|仅核对原账号|我自己查看/);
   const missing = render({ receipts: [{ ...item, checkedAt: at, verification: 'missing' }] });
   assert.match(missing, /未找到记录.*提交原文.*停止核对/);
-  assert.doesNotMatch(missing, /允许核对一次|重新核对|确认发送/);
+  assert.doesNotMatch(missing, /核对发送记录|重新核对|确认发送/);
 });
 
 test('P11 retry is a new review for a definite failure only after the provider is available', () => {
@@ -107,8 +107,11 @@ test('P11 retry is a new review for a definite failure only after the provider i
   assert.match(disconnected, /未发出.*未连接.*只存草稿/);
   assert.doesNotMatch(disconnected, /重新核对|确认发送|请检查发送账号、收件人和连接/);
   const connected = render({ receipts: [failed] }, card);
-  assert.match(connected, /重新核对第 2 版/);
-  assert.doesNotMatch(connected, /确认发送这一次/);
+  assert.match(connected, /第 2 版.*重新核对/);
+  assert.doesNotMatch(connected, /确认发送/);
+  const automatic = render({ automatic: true, receipts: [failed] }, card);
+  assert.match(automatic, /重试发送/);
+  assert.doesNotMatch(automatic, /重新核对|确认发送/);
 });
 
 test('P29 the approved original remains available beside a separate unsubmitted correction', () => {
@@ -123,14 +126,14 @@ test('P29 the approved original remains available beside a separate unsubmitted 
   const originalCard = render(outgoing, cards.get(anchor));
   const correctionCard = render(outgoing, cards.get(correction.anchor));
   assert.match(originalCard, /第 2 版.*飞书已接收.*13:45/);
-  assert.match(correctionCard, /给林晓的更正.*草稿已保存.*原消息.*飞书已接收.*13:50.*放弃更正.*核对发送内容/);
+  assert.match(correctionCard, /给林晓的更正.*草稿已保存.*原消息.*飞书已接收.*13:50.*放弃更正.*核对发送/);
   assert.doesNotMatch(correctionCard, /确认发送这一次|已撤回|旧确认已失效，请更新草稿/);
   assert.equal(outgoingItems([], state(outgoing)).some(row => row.summary.includes(destination)), false);
   const confirmation = render({ ...outgoing, preview: {
     id: 'correction-preview', anchor: correction.anchor, draft: correction.draft, addressee: '林晓',
     sender, senderLabel: '许宁', expires: at + 60_000,
   } }, cards.get(correction.anchor));
-  assert.match(confirmation, /更正发给.*林晓.*飞书单聊.*许宁.*<summary>原消息 · 第 2 版 · 飞书已接收.*13:50.*取消.*返回修改.*确认发送更正/);
+  assert.match(confirmation, /更正发给.*林晓.*飞书单聊.*许宁.*<summary>原消息 · 第 2 版 · 飞书已接收.*13:50.*取消.*返回修改.*发送更正/);
   assert.doesNotMatch(confirmation, /发送账号|收件方式|oc_fixture123|ou_fixture123/);
 });
 
@@ -172,7 +175,7 @@ test('P18–21 follow-up keeps recipient, deadline, reply evidence, and availabl
   assert.doesNotMatch(correction, /<details[^>]* open|旧草稿已停用|确认发送这一次/);
 
   const expiry = renderWatch({ state: 'expired', deadline: at - 60_000 });
-  assert.match(expiry, /东馆邀约 · 尚未约好.*截止.*重新核对范围/);
+  assert.match(expiry, /东馆邀约 · 尚未约好.*截止.*继续跟进/);
   assert.doesNotMatch(expiry, /前未收到确认|允许跟进|停止跟进/);
   const paused = renderWatch({ state: 'paused', reason: '本机已锁定，请解锁后恢复。' });
   assert.match(paused, /已暂停跟进.*本机已锁定.*恢复跟进.*停止跟进/);

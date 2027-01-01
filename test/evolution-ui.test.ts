@@ -90,7 +90,7 @@ test('read-only rail navigates to Personal and hides restricted summaries, advic
   const view=rail();
   assert.match(view,/回主对话查看建议/);
   assert.match(view,/场馆收集时间有差异/);
-  assert.match(view,/回主对话核对授权/);
+  assert.match(view,/处理跟进/);
   assert.match(view,/不受影响/);
   assert.doesNotMatch(view,/data-operation|only-owner|draft-ticket|private-job|后台|私有执行|授权跟进一次|按门票去重/);
   assert.doesNotMatch(rail(['center']),/回主对话查看建议|下期对照|看板.html|场外临时|选择统计范围|按门票|场馆收集时间/);
@@ -156,8 +156,8 @@ test('one-off follow-up approval travels only as a fresh owner / plan / token tu
       assert.equal(followupAction('self',{...plan,status},op),undefined);
   const draw=(p:PersonalContinuityView)=>render(createElement(PersonalFollowups,
     {ownerId:'self',plans:[p],selected:p.id,show:forbidden,submit:forbidden}));
-  assert.match(draw(plan),/城市书展.*核对一次.*截止.*按门票去重.*基准 上周.csv.*本期 本周.csv.*授权时读取基准.*只读所列文件.*不外发.*执行前可撤销.*查看一次授权详情/);
-  assert.doesNotMatch(draw(plan),/data-operation="confirm"|授权跟进一次|only-owner/);
+  assert.match(draw(plan),/城市书展.*核对一次.*截止.*按门票去重.*基准 上周.csv.*本期 本周.csv.*读取所列资料.*data-operation="confirm".*授权跟进一次/);
+  assert.doesNotMatch(draw(plan),/查看一次授权详情|only-owner/);
   const scheduled=draw({...plan,status:'scheduled'});
   assert.match(scheduled,/已安排.*data-operation="revoke".*撤销跟进/);
   assert.doesNotMatch(scheduled,/授权跟进一次|only-owner/);

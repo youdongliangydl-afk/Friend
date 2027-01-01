@@ -332,11 +332,16 @@ test('an expired capability cannot authorize the same request or survive a cance
 
 
 test('Personal consent identifies the local window and expiry. Work receives no control capability', () => {
-  const activity = { token: 'opaque-test-token', app: '计算器', bundle: bundleId, title: '隔离窗口', phase: 'confirm' as const };
+  const activity = { token: 'opaque-test-token', app: '计算器', bundle: bundleId, title: '隔离窗口',
+    action: '点击数字 3', expiresAt: Date.now() + 120_000, phase: 'confirm' as const };
   const html = renderToStaticMarkup(createElement(FreefallControls, { ownerId: 'p', activity }));
   assert.match(html, /仅允许本次/);
   assert.match(html, /隔离窗口/);
-  assert.match(html, /两分钟/);
+  assert.match(html, /点击数字 3/);
+  const expired = renderToStaticMarkup(createElement(FreefallControls,
+    { ownerId: 'p', activity: { ...activity, expiresAt: Date.now() - 1000 } }));
+  assert.match(expired, /请求已到期/);
+  assert.match(expired, /disabled/);
   assert.doesNotMatch(html, /opaque-test-token/);
   const active = renderToStaticMarkup(createElement(FreefallControls, { ownerId: 'p', activity: { ...activity, phase: 'active' } }));
   assert.match(active, /停止操作/);

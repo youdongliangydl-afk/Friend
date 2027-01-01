@@ -181,7 +181,7 @@ export type CompanionCommand =
  | {op:'watchProposal';text:string;anchor?:string}
  | {op:'contactChoices';objects?:string[]}
  | WatchCommand
- | {op:'view'} | {op:'update'; patch:Partial<Omit<CompanionPrefs,'grants'|'modelGrants'|'preferenceOrigins'>>}
+ | {op:'view'} | {op:'update'; reuseProactiveGrant?:true; patch:Partial<Omit<CompanionPrefs,'grants'|'modelGrants'|'preferenceOrigins'>>}
  | {op:'watchObjects';kind:SourceKind;scope:string;objects:string[]}
  | {op:'larkWatch';target:LarkSource;paused:boolean}
  | {op:'source';kind:SourceKind;enabled:boolean;scope:string;watch?:boolean;workFiles?:boolean}

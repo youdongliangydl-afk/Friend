@@ -14,6 +14,7 @@ type Step = {
   count?: number;
   point?: number[];
   field?: true;
+  save?: true;
 };
 export type DesktopPlan = {
   steps: Step[];
@@ -25,6 +26,19 @@ export type ActionPreview = { action: string; input?: string };
 
 const ambiguous = () => new Error('请明确这次要操作的应用、窗口和具体动作。没有读取窗口内容或开始操作。');
 const normalize = (s: string) => s.normalize('NFKC').trim().toLowerCase();
+
+// A save request must name an open plain-text document and quote the exact
+// suffix. The host still binds the app, window and native file receipt.
+export function desktopSavedAppend(input: string) {
+  const request = input.replace(/^【语音转写】/u, '').trim();
+  if (request.length > 8000) return;
+  const target = /^(?:(?:请|帮我)\s*)?在\s*(?:文本编辑|TextEdit|com\.apple\.TextEdit)\s*的\s*([^\/\\「」“”『"\r\n]{1,100}\.(?:txt|md|csv|tsv))(?:文稿|窗口)?(?:中|里|内)\s*追加\s*(.+)$/iu.exec(request);
+  if (!target) return;
+  const quoted = /^(「[^」]+」|“[^”]+”|『[^』]+』|"[^"]+")[，,]\s*(?:然后|再|并)保存[。！!]?$/u.exec(target[2]);
+  const spoken = /^一句(?:话)?[:：]?\s*([^，,。！？]+?)[，,]?\s*(?:然后|再|并)保存[。！!]?$/u.exec(target[2]);
+  const body = quoted ?? spoken;
+  if (body) return { title: target[1].trim(), text: literal(body[1]) };
+}
 
 function literal(raw: string) {
   const value = raw.trim().replace(/^(?:[:：]\s*)/u, '');
@@ -114,9 +128,14 @@ export function desktopNotePlan(note: NoteTarget & {text: string}): DesktopPlan 
   return { launch: false, note: target, steps: [{ kind: append ? 'append' : 'read', action: action + ' · ' + path, input: text }] };
 }
 
-export function desktopPlan(text: string, app: string, title?: string, expectedDisplay?: string): DesktopPlan {
+export function desktopPlan(text: string, app: string, title?: string, expectedDisplay?: string, diskAppend = false): DesktopPlan {
   const request = text.replace(/^【语音转写】/u, '').trim().replace(/[。！!]\s*$/u, '');
   if (!request || request.length > 8000 || /[\r\n]/u.test(request)) throw ambiguous();
+  const saved = diskAppend ? desktopSavedAppend(text) : undefined;
+  if (saved) {
+    if (!title || normalize(title) !== normalize(saved.title)) throw ambiguous();
+    return { launch: false, steps: [{ kind: 'append', action: '追加并保存', input: saved.text, save: true }] };
+  }
   const form = desktopFields(request);
   if (form) {
     if (!normalize(form.app).includes(normalize(app))) throw ambiguous();
@@ -177,7 +196,8 @@ export function matchesDesktopStep(plan: DesktopPlan, index: number, name: strin
     name === 'mac_screenshot' ? 'capture' : args.action;
   if (kind === 'bringToFront') return step.kind !== 'read' && step.kind !== 'capture';
   if (kind !== step.kind) return false;
-  if (kind === 'type' || kind === 'append') return args.text === step.input && !args.save;
+  if (kind === 'type' || kind === 'append')
+    return args.text === step.input && (args.save === true) === (step.save === true);
   if (kind === 'scroll') {
     const delta = args.dy;
     return typeof delta === 'number' && Number.isSafeInteger(delta) && Math.sign(delta) === step.direction &&

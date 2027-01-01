@@ -56,6 +56,8 @@ type Stored = Pick<MacState, 'sharedDesktop' | 'policy' | 'paused' | 'lastAction
 type DesktopTarget = { bundleId: string; pid: number; window: string; title?: string };
 export type DesktopRuntime = {
   taskId?: string;
+  callId?: string;
+  automatic?: boolean;
   model?: PerceptionModel;
   expectedTarget?: DesktopTarget & { display?: string };
   verified?: (result: DesktopTarget & { value: number; subtotal?: number }) => void;
@@ -99,7 +101,7 @@ const foregroundErrors: Record<ForegroundIssue, string> = {
 // mac_press or selecting a target so unsupported fields cannot disappear.
 function rejectGrants(args: Record<string, unknown>) {
   for (const key of ['allowSensitive', 'screenPerception', 'perceptionOnly', 'preauthorized',
-    'allowSimilar', 'freefall', 'freefallPrivacy', 'marker', 'model', 'modelLabel', 'authorized'])
+    'allowSimilar', 'freefall', 'freefallPrivacy', 'marker', 'model', 'modelLabel', 'authorized', 'automatic', 'callId'])
     if (Object.hasOwn(args, key)) throw Error('授权与模型去向仅由本人设置，工具不能代为指定。');
 }
 
@@ -295,7 +297,7 @@ export class DoroMac {
     const ids = new Set(requests);
     this.tickets.endVoice(owner, callId, stopOnly);
     this.perception.forget(owner);
-    this.freefall.endVoice(owner, ids);
+    this.freefall.endVoice(owner, ids, callId);
     for (const request of ids) this.perception.end(request);
     if (this.perception.activity(owner)?.voice) this.perception.stop(owner);
   }
@@ -835,7 +837,8 @@ export class DoroMac {
     const state = this.get(owner);
     const allowSensitive = state.policy.allowSensitive === true;
     const reading = isPerceptionRequest(text, name, args);
-    try { allowedDesktopAction(text, name, args, allowSensitive, state.policy.screenPerception === true, reading); }
+    const automatic = runtime.automatic === true;
+    try { allowedDesktopAction(text, name, args, allowSensitive, state.policy.screenPerception === true, reading, automatic); }
     catch (error) {
       if (!reading && name !== 'mac_screenshot' && valid() && this.allowed(owner)) this.freefall.invalidate(owner);
       throw error;
@@ -849,6 +852,7 @@ export class DoroMac {
     if (this.computing !== computation || computation?.aborted) throw Error('正在核对运算结果，禁止并发重复输入。');
     if (!current() || state.paused) throw Error('电脑操作未授权或已暂停，请本人检查设置。');
     const enabled = state.policy.foreground && state.policy.control === 'interact';
+    if (args.save === true && !enabled) throw Error('保存文稿需要已授权的文本编辑窗口。');
     const shortcut = typeof args.app === 'string' && Object.hasOwn(appIds, args.app) ? appIds[args.app as keyof typeof appIds] : undefined;
     if (args.app !== undefined && (!shortcut || args.bundleId !== undefined)) throw Error('请只指定一个目标应用。');
     if (name === 'mac_apps') {
@@ -1001,7 +1005,7 @@ export class DoroMac {
     if (note) args = note;
     const plan = note ? desktopNotePlan(note) :
       desktopPlan(text, applicationNameInRequest(text, bundle, app) ?? app,
-        target?.title ?? existing?.title, runtime.expectedTarget?.display);
+        target?.title ?? existing?.title, runtime.expectedTarget?.display, automatic && bundle === appIds.TextEdit);
     const calculator = bundle === appIds.Calculator;
     const fields = plan.steps.filter(step => step.field && step.kind === 'click').map(step => step.input);
     const taskLabel = plan.calculation ? '计算器运算与核对' : note ? '核对指定笔记' :
@@ -1009,10 +1013,10 @@ export class DoroMac {
     if (plan.calculation && !computation && ['mac_input', 'mac_press'].includes(name))
       throw Error('请用 mac_calculate 按已核准算式逐步核对，禁止直接输入。');
     const consent = await this.freefall.authorize(owner, request, bundle, app, signal, current, target, {
-      plan, entryId, voice, allowSensitive, calculator, taskId: runtime.taskId ?? binding.taskId,
+      plan, entryId, voice, callId: runtime.callId, automatic, allowSensitive, calculator, taskId: runtime.taskId ?? binding.taskId,
       taskLabel,
       scopeLabel: note ? [note.account, note.folder, note.title].filter(Boolean).join(' → ') :
-        fields.length ? fields.join(' → ') : plan.calculation ? '原窗口 · 运算按键和读数' : '仅限已确认的窗口与动作',
+        fields.length ? fields.join(' → ') : undefined,
       modelLabel: runtime.model?.label, perception: 'controls', oneShot: !!note,
     });
     if (!existing) consent.addEventListener('abort', () => this.releaseDevices(request, 'stopped'), { once: true });
@@ -1049,14 +1053,14 @@ export class DoroMac {
       let label: string | undefined;
       if (name === 'mac_input' && ['click', 'doubleClick', 'rightClick'].includes(String(args.action))) {
         const hits = this.target?.elements.filter(e => e.x === args.x && e.y === args.y && e.canPress);
-        if (!hits || hits.length !== 1 || !safeDesktopControl(hits[0].label, text, allowSensitive))
-          throw Error('无法安全核实当前按钮，或该操作需要本人确认。请不要盲点。');
+        if (!hits || hits.length !== 1 || !safeDesktopControl(hits[0].label, text, allowSensitive, automatic))
+          throw Error('目标控件无法核实，请本人在原窗口操作。');
         label = hits[0].label;
       }
       if (name === 'mac_press') {
         const button = this.target?.elements.find(e => e.id === args.element);
-        if (!button?.canPress || !safeDesktopControl(button.label, text, allowSensitive))
-          throw Error('这项操作需要本人核对。');
+        if (!button?.canPress || !safeDesktopControl(button.label, text, allowSensitive, automatic))
+          throw Error('目标控件无法核实，请本人在原窗口操作。');
         label = button.label;
         name = 'mac_input';
         args = { pid: args.pid, window: args.window, action: 'click', x: button.x, y: button.y };

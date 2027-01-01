@@ -56,9 +56,9 @@ test('a discarded draft keeps its original but offers no one-click copy alongsid
   const pin = verify(review,true).evidence[1];
   const draw = (decided: boolean) => render(h(MaterialRow,{decided, preview:fail,
     body:{text:file,version:'answer'},sources:[{...pin,disposition:'superseded'}]}));
-  assert.match(draw(true),/原草案 · 未采用.*说明.txt · 第 2–3 行.*一组已核实。.*查看原文/s);
+  assert.match(draw(true),/<b>草案 · 未采用<\/b>.*说明.txt · 第 2–3 行.*一组已核实。.*查看原文/s);
   assert.doesNotMatch(draw(true),/复制|第 1 项/);
-  assert.doesNotMatch(draw(false),/未采用|本次采纳/);
+  assert.doesNotMatch(draw(false),/未采用|已采纳/);
   assert.match(draw(false),/路线/);
 });
 
@@ -67,7 +67,7 @@ test('body preview shows only complete short text sources with real line numbers
   const draw = (change: Partial<import('../src/pi/delivery-view-contract').DeliveryDocument>) =>
     render(h(BodyPage,{body:{version:'v',text:file},documents:[{...doc,...change}],select:fail,
       entry:{reportId:'a',runId:'run',taskId:'job'}}));
-  assert.match(draw({}),/复制正文.*一组已核实。.*说明.txt.*来源快照 · 只读.*>3<.*原始引文/s);
+  assert.match(draw({}),/复制正文.*一组已核实。.*说明.txt.*<small>只读<\/small>.*>3<.*原始引文/s);
   for(const update of [{earlier:true},{complete:false},{role:'result' as const},{rows:[{row:1,cells:['原始引文','数量']}]}])
     assert.doesNotMatch(draw(update),/原始引文/);
 });

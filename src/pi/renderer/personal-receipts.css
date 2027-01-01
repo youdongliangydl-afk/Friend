@@ -88,7 +88,6 @@
 }
 .pa-followups .pa-reply__heading svg { vertical-align:middle; }
 .pa-followups .pa-answer-options { padding-top:10px; border-top:1px solid var(--pa-edge); }
-.pi-app .pa-followups .pa-answer-options .pa-plan-details { margin-left:auto; }
 .pi-app .pa-followups .pa-answer-options[data-preview-only] button[data-operation=dismiss] {
   background:var(--pa-send); border-color:transparent; color:var(--pi-onAction,#fff); padding-inline:20px;
 }
@@ -107,11 +106,10 @@
 .pa-decision-list .pa-missing { overflow-wrap:anywhere; }
 .pa-missing-header,.pa-missing-pick,.pa-missing-recheck { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
 .pa-missing-header strong { flex:1 1 140px; min-width:0; color:var(--pi-warning); }
-.pa-missing-pick > div,.pa-missing-recheck > div { flex:1 1 180px; min-width:0; }
+.pa-missing-pick > div { flex:1 1 180px; min-width:0; }
 .pa-missing-pick { margin-block:10px; }
 .pa-missing-pick b { display:block; font-size:var(--appearance-size,14px); line-height:1.6; }
 .pa-missing small { display:block; font-size:12px; color:var(--pi-secondary); line-height:1.55; }
-.pa-missing-recheck { border-top:1px solid var(--pa-edge); padding-top:10px; }
 .pi-app .pa-missing button {
   padding:6px 8px; border-radius:8px; font-size:13px; cursor:pointer; color:var(--pi-secondary);
   display:inline-flex; gap:4px; align-items:center; background:transparent; border:1px solid transparent;

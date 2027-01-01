@@ -276,16 +276,16 @@ test('the primary chat distinguishes approval scope and removes a read one-time 
   const render = (item:PersonalContinuityView, selected?:string) =>
     renderToStaticMarkup(createElement(PersonalFollowups, {ownerId,plans:[item],selected,submit:never,show:never}));
   const preview = render(plan,plan.id);
-  assert.match(preview,/每分钟核对一次.*截止时间.*超过 1.*满足时提醒一次并结束.*修改条件.*查看条件授权详情/s);
-  assert.doesNotMatch(preview,/data-operation="confirm"|授权跟进一次/);
+  assert.match(preview,/每分钟.*截止时间.*超过 1.*提醒一次.*sample.csv.*data-operation="confirm".*授权跟进.*修改条件/s);
+  assert.doesNotMatch(preview,/授权跟进一次|查看条件授权详情/);
   const repeat = f.propose(periodic,'cycle');
-  assert.match(render(repeat,repeat.id),/查看周期授权详情/);
+  assert.match(render(repeat,repeat.id),/资料位置.*截止时间.*读取所列资料.*授权跟进/s);
   assert.deepEqual(f.readPaths(),[]);
   f.confirm(plan);
   writeFileSync(f.path, 'name\nA\nB\n');
   f.tick(at);
   const hit = f.view(plan.id);
-  assert.match(render(hit),/条件已满足.*人数为 2/);
+  assert.match(render(hit),/人数为 2/);
   assert.match(render(hit,plan.id),/标为已读/);
   f.engine.act({...target(hit),op:'ack'});
   assert.equal(render(f.view(plan.id)),'');

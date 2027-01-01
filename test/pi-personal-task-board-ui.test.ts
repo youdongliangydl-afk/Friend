@@ -842,7 +842,7 @@ test('uncertain local simulation offers readback or ending the wait, never anoth
   const html = render(card);
   assert.match(html, /核对结果/);
   assert.match(html, /结束等待/);
-  assert.match(html, /不会重发/);
+  assert.match(html, /提交结果待核实/);
   assert.doesNotMatch(html, /提交决定|拒绝|private-token/);
   assert.doesNotMatch(render({ ...card, canStopChecking: false }), /结束等待/);
 });

@@ -54,7 +54,7 @@ test('watch cards keep previews inert, submit exact versions, and separate one-o
         const updated = structuredClone(window.current);
         const subject = updated.watches[0];
         if(command.op==='watchCreate') updated.watches=[{...watch,...command}];
-        if(command.op==='matterPause' && command.action==='preview') updated.matterPauses=[{
+        if(command.op==='matterPause' && command.action==='continue') updated.matterPauses=[{
           target: command.target, related:[], title:'报名资料', phase:'paused',
           steps:[{id:'watch-step',label:'报名资料',state:'ready'}],review:{ticket:'pending-resume',expires:deadline},
         }];
@@ -233,23 +233,23 @@ test('watch cards keep previews inert, submit exact versions, and separate one-o
   await draw('active');
   await button('暂停整个事项').click();
   await draw('paused');
-  await button('核对后继续').waitFor();
+  await button('继续').waitFor();
   await shot('paused');
-  await button('核对后继续').click();
+  await button('继续').click();
   await button('继续报名资料').click();
   await button('结束跟进').click();
   assert.deepEqual(await events(), [
     {op:'matterPause',target:{kind:'watch',id:'follow'},action:'pause'},
-    {op:'matterPause',target:{kind:'watch',id:'follow'},action:'preview'},
+    {op:'matterPause',target:{kind:'watch',id:'follow'},action:'continue'},
     {op:'matterPause',target:{kind:'watch',id:'follow'},action:'resume',ticket:'pending-resume',steps:['watch-step']},
     {op:'watchUpdate',id:'follow',version:4,action:'stop'},
   ]);
   await draw('once');
-  await button('查看一次授权详情').click();
+  await page.getByText('读取所列资料', { exact: true }).waitFor();
   assert.deepEqual(await events(), []);
   const card = await page.locator('main').innerText();
-  assert.match(card, /待你授权.*核对一次.*截止.*只读所列文件.*不外发.*执行前可撤销/s);
-  assert.doesNotMatch(card, /本条消息选择|本期 |核对一次授权|读取基准/);
+  assert.match(card, /待你授权.*核对一次.*截止.*读取所列资料/s);
+  assert.doesNotMatch(card, /本条消息选择|本期 |核对一次授权|读取基准|查看一次授权详情|不外发|执行前可撤销/);
   await checkScope('跟进范围');
   await shot('one-off');
   await button('授权跟进一次').click();

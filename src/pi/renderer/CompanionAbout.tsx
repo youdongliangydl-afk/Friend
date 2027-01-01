@@ -25,7 +25,7 @@ function ProfileSettings({ prefs, run }: { prefs: CompanionProps['view']['prefs'
     setNotice(undefined);
     try {
       await run({ op: 'update', patch: { name: name.trim(), role: role.trim(), recentGoal: recentGoal.trim() } });
-      setNotice({ text: '个人资料已保存' });
+      setNotice({ text: '已保存' });
     } catch (error) {
       setNotice({ text: error instanceof Error ? error.message : '保存失败，请重试', error: true });
     } finally {
@@ -35,7 +35,6 @@ function ProfileSettings({ prefs, run }: { prefs: CompanionProps['view']['prefs'
 
   return (
     <section className="memory-group">
-      <h3>基本信息</h3>
       <details className="memory-profile-settings">
         <summary>
           <span className="memory-profile-icon"><Icon name="single" size={20} /></span>
@@ -54,7 +53,7 @@ function ProfileSettings({ prefs, run }: { prefs: CompanionProps['view']['prefs'
           <div className="memory-buttons memory-align-end">
             {notice && <span className={notice.error ? 'memory-danger' : 'memory-hint'}
               role={notice.error ? 'alert' : 'status'}>{notice.text}</span>}
-            <button type="submit" className="pi-button" disabled={busy || !dirty}>保存个人资料</button>
+            <button type="submit" className="pi-button" disabled={busy || !dirty}>保存</button>
           </div>
         </form>
       </details>

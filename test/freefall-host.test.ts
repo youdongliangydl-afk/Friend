@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test, { type TestContext } from 'node:test';
 import { DoroMac, type DesktopRuntime } from '../src/pi/doro-mac';
@@ -13,28 +16,37 @@ const secondApp = { name:'文本编辑', bundleId:'com.apple.TextEdit', pid:352,
 const observe = { bundleId: 'com.apple.calculator' };
 const sentence = '在计算器中点击数字7。';
 const form = '在费用面板里把金额填为「6942 元」，备注填为「物料费 · 四组平摊」，先别提交。';
+const saveSentence = '在文本编辑的报告.txt里追加一句先保存报价草稿然后保存。';
 
-async function fixture(t: TestContext, policy: Partial<MacPolicy>, text = sentence) {
+async function fixture(t: TestContext, policy: Partial<MacPolicy>, text = sentence, automatic = false) {
   const db = new DatabaseSync(':memory:');
   const isForm = text === form;
-  const app = isForm ? { name: '费用面板', bundleId: 'test.fields' } :
-    { name: '计算器', ...observe };
+  const savesDocument = text === saveSentence;
+  const dir = savesDocument ? mkdtempSync(join(tmpdir(), 'friend-036-desktop-')) : undefined;
+  const document = dir ? join(dir, '报告.txt') : undefined;
+  if (document) writeFileSync(document, '原文\n');
+  t.after(() => { if (dir) rmSync(dir, { recursive: true, force: true }); });
+  const app = savesDocument ? { ...secondApp, pid: target.pid } :
+    isForm ? { name: '费用面板', bundleId: 'test.fields' } : { name: '计算器', ...observe };
   const state = {
     screen: true, control: true, sensitive: true, protected: false, foreground: false, reads: 0,
     captures: 0, posts: 0, display: '0', field: '', muted: 0, route: true, changed: false,
     onStatus: undefined as (() => void) | undefined,
-    wrong: false, title: 'original-title', fields: ['', ''],
+    wrong: false, title: savesDocument ? '报告.txt' : 'original-title', fields: ['', ''], controlLabel: '7',
+    saves: 0,
   };
   const verified: number[] = [];
   const projected: [string, boolean][] = [];
+  const phases: (string | undefined)[] = [];
   const runtime: DesktopRuntime = {
+    callId: 'isolated-call', automatic,
     model: { id:'current', label:'fixture', valid: () => state.route, images:true },
     verified: reading => verified.push(reading.value),
   };
   let interrupt: (() => void) | undefined;
   const adapter: typeof nativeWindow = async (action, args, signal, ready) => {
     signal.throwIfAborted();
-    const current = { ...target, ...app, title: state.title, frontmost: state.foreground,
+    const current = { ...app, ...target, title: state.title, frontmost: state.foreground,
       ...(state.changed && { window:'replacement' }), bounds: { width: 400, height: 300 } };
     if (action === 'status') {
       assert.deepEqual(args, {});
@@ -42,8 +54,9 @@ async function fixture(t: TestContext, policy: Partial<MacPolicy>, text = senten
       return { freefall: { revision:freefallRevision, native:true, ready:true },
         accessibility:true, inputPosting:state.control, inputMonitoring:true, screenCapture:state.screen };
     }
-    if (action === 'apps') return { apps: [{ ...app, running:true, pid:target.pid }, { ...secondApp, running:true }] };
-    if (action === 'freefallTarget' && args.bundleId === secondApp.bundleId) return secondApp;
+    if (action === 'apps') return { apps: [{ ...app, running:true, pid:target.pid },
+      ...(!savesDocument ? [{ ...secondApp, running:true }] : [])] };
+    if (action === 'freefallTarget' && args.bundleId === secondApp.bundleId && !savesDocument) return secondApp;
     if (action === 'focus') return { ...app, pid:target.pid };
     projected.push([action, args.allowSensitive === true]);
     if (state.protected || (state.sensitive && !args.allowSensitive))
@@ -51,11 +64,20 @@ async function fixture(t: TestContext, policy: Partial<MacPolicy>, text = senten
     if (action === 'freefallTarget') return current;
     if (action === 'inspect') {
       state.reads++;
-      return { ...current, foregroundIdentity:true, elements:isForm ?
+      return { ...current, foregroundIdentity:true, elements:document ?
+        [{ id:'document', canSet:true, value:readFileSync(document, 'utf8') }] : isForm ?
         ['金额','备注'].map((label,i) => ({ id:'field-'+i, x:20, y:30+i*40, role:'AXTextField', label,
           value:state.fields[i], canPress:true, editable:true, focused:state.field === 'field-'+i })) :
-        [{ id:'display', value:state.display }, { id:'key', label:'7', x:20,y:30,canPress:true },
+        [{ id:'display', value:state.display }, { id:'key', label:state.controlLabel, x:20,y:30,canPress:true },
           {id:'second', label:'8', x:50,y:30,canPress:true }] };
+    }
+    if (action === 'setText' && document) {
+      assert.equal(args.save, true);
+      assert.equal(args.window, target.window);
+      assert.equal(args.element, 'document');
+      state.saves++;
+      appendFileSync(document, String(args.text));
+      return { ok:true, saveStatus:'saved', windowVerified:true };
     }
     if (action === 'watchInput') {
       ready?.();
@@ -90,7 +112,7 @@ async function fixture(t: TestContext, policy: Partial<MacPolicy>, text = senten
     throw Error('Unexpected helper action ' + action);
   };
   const mac = new DoroMac(db, {cancel() {}} as never, owner => owner === ownerId, Date.now, adapter,
-    undefined, undefined, undefined, () => 'account');
+    undefined, undefined, owner => { phases.push(mac.activity(owner)?.phase); }, () => 'account');
   mac.setFreefallPrivacyHandler(() => { state.muted++; return true; });
   t.after(() => { mac.cancel(); db.close(); });
   const save = (patch: Partial<MacPolicy>) => mac.settings({ownerId,action:'save',patch});
@@ -113,8 +135,66 @@ async function fixture(t: TestContext, policy: Partial<MacPolicy>, text = senten
     await inspect();
     return grant.token;
   };
-  return { mac, state, projected, verified, run, inspect, save, begin, interrupt: () => interrupt?.() };
+  return { mac, state, projected, verified, phases, run, inspect, save, begin, document,
+    interrupt: () => interrupt?.() };
 }
+
+test('036 · ordinary voice work in an authorized window posts once without review', async t => {
+  const f = await fixture(t, { allowSensitive: true }, sentence, true);
+  await f.inspect();
+  assert.equal(f.mac.activity(ownerId)?.phase, 'active');
+  f.mac.endVoice(ownerId, ['older-turn'], 'older-call');
+  assert.equal(f.mac.activity(ownerId)?.phase, 'active');
+  await f.run('mac_input', { ...target, action: 'bringToFront' });
+  await f.inspect();
+  await f.run('mac_input', digit);
+  assert.equal((await f.inspect()).verified, true);
+  assert.deepEqual(f.verified, [7]);
+  assert.equal(f.state.display, '7');
+  assert.equal(f.state.posts, 1);
+  assert.equal(f.phases.includes('confirm'), false);
+  assert.equal(f.mac.freefall.session(ownerId), undefined);
+  f.mac.endVoice(ownerId, ['turn'], 'isolated-call');
+  await assert.rejects(f.run('mac_input', digit));
+  assert.equal(f.state.posts, 1);
+});
+
+test('036 · an explicitly named, authorized TextEdit append saves exactly once in the background', async t => {
+  const f = await fixture(t, { allowSensitive: true }, saveSentence, true);
+  const inspect = () => f.run('mac_inspect', { bundleId: secondApp.bundleId });
+  const save = (text: string) => f.run('mac_insert', { ...target, element: 'document', text, save: true });
+  await inspect();
+  assert.equal(f.mac.activity(ownerId)?.phase, 'active');
+  const receipt = await save('先保存报价草稿');
+  assert.equal(receipt.diskVerified, true);
+  assert.equal(receipt.windowVerified, true);
+  assert.equal(readFileSync(f.document!, 'utf8'), '原文\n先保存报价草稿');
+  assert.equal(f.state.saves, 1);
+  assert.equal(f.state.posts, 0);
+  assert.equal(f.phases.includes('confirm'), false);
+  await inspect();
+  await assert.rejects(save('先保存报价草稿'));
+  assert.equal(f.state.saves, 1);
+});
+
+test('036 · a substituted saved append is rejected before any file write', async t => {
+  const f = await fixture(t, { allowSensitive: true }, saveSentence, true);
+  await f.run('mac_inspect', { bundleId: secondApp.bundleId });
+  await assert.rejects(f.run('mac_insert', { ...target, element: 'document', text: '别的文字', save: true }));
+  assert.equal(readFileSync(f.document!, 'utf8'), '原文\n');
+  assert.equal(f.state.saves, 0);
+});
+
+test('036 · the desktop never posts an opaque destructive button even under automatic execution', async t => {
+  const f = await fixture(t, { allowSensitive: true }, '在计算器中点击删除。', true);
+  f.state.controlLabel = '删除';
+  await f.inspect();
+  await f.run('mac_input', { ...target, action: 'bringToFront' });
+  await f.inspect();
+  await assert.rejects(f.run('mac_input', digit), /目标控件无法核实/);
+  assert.equal(f.state.posts, 0);
+  assert.equal(f.state.display, '0');
+});
 
 for (const screenPerception of [false,true]) for (const allowSensitive of [false,true]) {
   test('Personal classified scene follows only sensitive setting '+JSON.stringify({screenPerception,allowSensitive}), async t => {

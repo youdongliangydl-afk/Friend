@@ -24,8 +24,8 @@ const conflict = '{"field":"wrongField","userEdit":true}';
 const inputBody = '{"field":null,"note":"字段尚未签发"}';
 const failedSummary = '原始资料未签发接口字段，无法生成可验收的契约。';
 const pageBody = '# 价格接口\n\n采用 listPrice，币种 CNY，引用审批 internal-review-47。\n';
-const cardTitle = '前置版本需要核对，后续分工尚未开始';
-const cardCheck = '重新核对原版本，匹配后继续';
+const cardTitle = '交接文件已变化';
+const cardCheck = '核对原版并继续';
 const sha = (value) => createHash('sha256').update(value).digest('hex');
 const fileProof = (path) => {
   const { dev, ino, ctimeNs, mtimeNs, size } = lstatSync(path, { bigint: true });

@@ -239,4 +239,5 @@
   border: 0;
   padding-inline: 0;
 }
+.companion-data-consequences > span { display: block; }
 .companion-data-detail[role="alertdialog"] { border: 1px solid var(--pi-danger); }

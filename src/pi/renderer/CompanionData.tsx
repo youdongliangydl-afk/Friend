@@ -8,11 +8,14 @@ import './companion-data.css';
 type Panel = 'export'|'migrate'|'delete'|'profile'|'clear'|'restore';
 type Scope = Pick<DataCommand, 'kinds'|'since'|'until'|'includeProfile'>;
 const labels: Record<DataKind, string> = {memories:'助理记忆', conversation:'主对话记录', matters:'事项、成果与长期目标'};
+const deletionLabels: Record<DataKind, string> = {
+  memories:'助理记忆（含历史版本）', conversation:'主对话（含附件）及汇报', matters:labels.matters,
+};
 const fullScope = (): Scope => ({kinds: [...dataKinds]});
 const personalScope = (): Scope => ({kinds:['memories'], includeProfile:true});
 const headings: Record<Panel, string> = {
   export:'导出可阅读副本', migrate:'备份或恢复', delete:'定向删除',
-  profile:'核对清除范围', clear:'核对全部助理数据', restore:'核对恢复差异',
+  profile:'清除个人数据', clear:'清空助理数据', restore:'恢复差异',
 };
 const dateLabel = new Intl.DateTimeFormat('zh-CN', {dateStyle:'medium'});
 
@@ -38,17 +41,7 @@ function DataRow({icon, title, hint, children}: {
   </div>;
 }
 
-function unaffected(scope: Scope, clear: boolean) {
-  const kept = ['项目原文件', '普通 Work 会话', '已导出的副本', '禁记规则'];
-  if (!scope.kinds.includes('conversation')) kept.push('主对话历史');
-  if (!scope.kinds.includes('matters')) kept.push('事项和成果');
-  if (!scope.kinds.includes('memories')) kept.push('助理记忆正文');
-  if (!scope.includeProfile && !clear) kept.push('个人资料与关注规则');
-  if (!clear) kept.push('来源授权');
-  return kept.join('、') + '不受影响。';
-}
-
-export function CompanionData({view, run, erasePage}: CompanionProps & {erasePage?: boolean}) {
+export function CompanionData({view, run, erasePage, embedded}: CompanionProps & {erasePage?: boolean; embedded?: boolean}) {
   const [panel, setPanel] = useState<Panel>();
   const [selection, setSelection] = useState<DataKind[]>([...dataKinds]);
   const [includeProfile, setIncludeProfile] = useState(true);
@@ -85,6 +78,10 @@ export function CompanionData({view, run, erasePage}: CompanionProps & {erasePag
   const previewTotal = preview && Object.values(preview.counts).reduce((total, count) => total + count, 0)
     + (preview.profileCounts?.fields ?? 0) + (preview.profileCounts?.rules ?? 0);
   const danger = panel === 'profile' || panel === 'delete' || panel === 'clear';
+  const clearAll = preview?.action === 'clear';
+  const showConsequences = danger && (clearAll || !!previewTotal);
+  const removesExclusions = view.prefs.exclude.length > 0 && (clearAll || !!preview?.profileCounts?.rules);
+  const pageHeading = embedded && erasePage && panel === 'profile' && !final;
 
   function resetPreview() {
     setFinal(false);
@@ -156,26 +153,23 @@ export function CompanionData({view, run, erasePage}: CompanionProps & {erasePag
         <div className="companion-data-tiles">
           <button type="button" onClick={() => open('export')}>
             <Icon name="file" size={22}/><strong>导出可阅读副本</strong>
-            <span>选择范围 ›</span>
           </button>
           <button type="button" onClick={() => open('migrate')}>
             <Icon name="workbench" size={22}/><strong>备份或恢复</strong>
-            <span>核对范围 ›</span>
           </button>
         </div>
-        <p className="companion-data-notice">项目原件和附件需另存。</p>
       </section>}
       {erasePage !== false && <section>
         {erasePage === undefined && <h2>清除个人数据</h2>}
         <div className="companion-data-group">
-          <DataRow icon="single" title="助理记忆与关注规则" hint="保留主对话、事项与项目文件">
+          <DataRow icon="single" title="记忆、个人资料与关注规则">
             <button type="button" onClick={() => previewRemoval('profile')}>核对清除范围</button>
           </DataRow>
           <DataRow icon="settings" title="定向删除">
             <button type="button" onClick={() => open('delete', true)}>按时间</button>
             <button type="button" onClick={() => open('delete')}>按类别</button>
           </DataRow>
-          <DataRow icon="archive" title="清空助理数据" hint="同时清除主对话、事项、目标并重置助理设置">
+          <DataRow icon="archive" title="清空助理数据" hint="主对话、事项、目标与助理设置">
             <button type="button" className="companion-data-danger" onClick={() => previewRemoval('clear')}>核对全部…</button>
           </DataRow>
         </div>
@@ -184,18 +178,18 @@ export function CompanionData({view, run, erasePage}: CompanionProps & {erasePag
 
     {panel && <section key={final ? 'final' : 'review'} ref={detail}
       className={'companion-data-detail' + (danger ? ' companion-data-destructive' : '')}
-      role={final ? 'alertdialog' : 'dialog'} aria-labelledby="companion-data-panel-heading" tabIndex={-1}
+      role={final ? 'alertdialog' : 'dialog'}
+      aria-labelledby={pageHeading ? undefined : 'companion-data-panel-heading'}
+      aria-label={pageHeading ? '清除范围' : undefined} tabIndex={-1}
       onKeyDown={event => {
         if (event.key === 'Escape' && !pending) { event.stopPropagation(); if (final) setFinal(false); else open(); }
       }}>
-      <h2 id="companion-data-panel-heading">{final
+      {!pageHeading && <h2 id="companion-data-panel-heading">{final
         ? panel === 'clear' ? '确认清空全部助理数据？' : panel === 'profile' ? '确认清除个人数据？' : '确认永久删除所选记录？'
-        : headings[panel]}</h2>
-      {panel === 'clear' && <p>将永久删除此电脑上的 Friend 助理数据。</p>}
+        : headings[panel]}</h2>}
       {panel === 'migrate' && <>
-        <p>仅备份文件可用于恢复。</p>
-        <DataRow icon="chat" title="主对话文字、记忆和事项历史" hint="每份正文最多 1 MiB">
-          <span>可迁移</span>
+        <DataRow icon="chat" title="主对话文字、记忆与事项历史" hint="单份正文上限 1 MiB">
+          <span>备份范围</span>
         </DataRow>
         <DataRow icon="folder" title="Work 项目原件、PDF 和附件">
           <span>需另存</span>
@@ -206,7 +200,7 @@ export function CompanionData({view, run, erasePage}: CompanionProps & {erasePag
       </>}
       {panel === 'restore' && pending && !preview && <p role="status">正在读取备份…</p>}
       {(panel === 'export' || panel === 'delete') && !preview && <>
-        {panel === 'export' && <p>副本可能含个人信息，不含原件、二进制附件和账号凭据。</p>}
+        {panel === 'export' && <p>副本可能含个人信息 · 文件与附件需另存</p>}
         <div className="companion-data-scope">
           <fieldset>
             <legend>数据类别</legend>
@@ -220,7 +214,7 @@ export function CompanionData({view, run, erasePage}: CompanionProps & {erasePag
             </label>)}
             {panel === 'export' && selection.includes('memories') && !dated &&
               <label><input type="checkbox" disabled={pending} checked={includeProfile}
-                onChange={event => setIncludeProfile(event.target.checked)}/>同时导出个人资料与关注规则</label>}
+                onChange={event => setIncludeProfile(event.target.checked)}/>个人资料与关注规则</label>}
           </fieldset>
           {panel === 'export' && <label>副本格式
             <select disabled={pending} value={readable ? 'text' : 'json'}
@@ -234,30 +228,33 @@ export function CompanionData({view, run, erasePage}: CompanionProps & {erasePag
             <label>起始日期<input type="date" value={start} disabled={pending} onChange={event => setStart(event.target.value)}/></label>
             <label>结束日期<input type="date" value={end} disabled={pending} onChange={event => setEnd(event.target.value)}/></label>
           </div>}
-          {dated && selection.includes('matters') && <small>事项与目标按创建时间筛选。</small>}
-          {dated && panel === 'export' && <small>限定日期时不包含个人资料与关注规则。</small>}
+          {dated && selection.includes('matters') && <small>事项与目标 · 创建日期</small>}
+          {dated && panel === 'export' && <small>此日期范围不含个人资料与关注规则</small>}
           {badRange && <p className="companion-data-error" role="alert">结束日期须在起始日期当天或之后。</p>}
         </div>
       </>}
       {preview && previewScope && <>
-        {preview.action === 'delete' && <p>{rangeLabel(previewScope)}</p>}
-        {preview.action === 'restore' && <p>备份中预计可新增的内容</p>}
+        {panel === 'delete' && <p>{rangeLabel(previewScope)}</p>}
         <dl className="companion-data-counts">
           {dataKinds.filter(kind => previewScope.kinds.includes(kind)).map(kind => (
-            <div key={kind}><dt>{labels[kind]}</dt><dd>{preview.counts[kind]} 条</dd></div>
+            <div key={kind}><dt>{(danger ? deletionLabels : labels)[kind]}</dt><dd>{preview.counts[kind]} 条</dd></div>
           ))}
           {preview.profileCounts && <>
             <div><dt>个人资料</dt><dd>{preview.profileCounts.fields} 项</dd></div>
             <div><dt>关注与不推荐规则</dt><dd>{preview.profileCounts.rules} 条</dd></div>
           </>}
         </dl>
-        <ul className="companion-data-effects">
+        {preview.action === 'restore' && !!preview.details.length && <ul className="companion-data-effects">
           {preview.details.map(text => <li key={text}>{text}</li>)}
-        </ul>
-        {danger && <p className="companion-data-consequences"><strong>清除后不可撤销。</strong>
-          {unaffected(previewScope, preview.action === 'clear')}</p>}
+        </ul>}
+        {showConsequences && <p className="companion-data-consequences">
+          <strong>永久删除</strong>
+          {clearAll && <span>重置助理设置与来源授权，保留 Work 和禁记规则</span>}
+          {panel === 'profile' && <span>保留主对话、事项及禁记规则</span>}
+          {removesExclusions && <span>清除不推荐规则后，相关内容可能再次出现</span>}
+        </p>}
         {preview.blocked && <p className="companion-data-error" role="status">{preview.blocked}</p>}
-        {preview.action === 'delete' && !previewTotal && <p role="status">没有符合条件的记录。</p>}
+        {preview.action === 'delete' && !previewTotal && <p role="status">没有匹配记录</p>}
       </>}
       {notice && <p className={notice.error ? 'companion-data-error' : 'companion-data-notice'} role={notice.error ? 'alert' : 'status'}>
         {notice.text}
@@ -268,7 +265,7 @@ export function CompanionData({view, run, erasePage}: CompanionProps & {erasePag
         {preview && previewScope && (danger && !final ?
           <button type="button" className="companion-data-danger"
             disabled={pending || !!preview.blocked || preview.action === 'delete' && !previewTotal}
-            onClick={() => setFinal(true)}>继续核对…</button> :
+            onClick={() => setFinal(true)}>复核删除范围</button> :
           <button type="button" className={danger ? 'companion-data-primary-danger' : 'companion-data-primary'}
             disabled={pending || !!preview.blocked || preview.action === 'delete' && !previewTotal}
             onClick={() => void request({op:'data', action:preview.action, ticket:preview.ticket, ...previewScope})}>
@@ -291,7 +288,7 @@ export function CompanionData({view, run, erasePage}: CompanionProps & {erasePag
           onClick={() => void request({op:'data', action:'restore', ...fullScope()})}>选择备份</button>}
       </div>
       {panel === 'profile' && !final && <div className="companion-data-alternate">
-        <button type="button" disabled={pending} onClick={() => open()}>其他清除方式 · 按时间、按类别或清空全部</button>
+        <button type="button" disabled={pending} onClick={() => open()}>其他删除方式</button>
       </div>}
     </section>}
   </div>;

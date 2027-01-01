@@ -19,6 +19,7 @@ export type InvitationPauseState = {
 type Options = {
   changed: () => void;
   current?: (owner: string) => boolean;
+  automaticResume?: (owner: string) => boolean;
   manager: {
     personalMatterPauseState(owner: string, id: string): LegacyMatterPauseState | undefined;
     controlMatter(owner: string, id: string, op: 'pause' | 'resume', expected: number): unknown;
@@ -46,7 +47,7 @@ const watchStates: Record<MatterWatch['state'], PersonalMatterStepState> = {
 
 export function createPersonalMatterPause(db: DatabaseSync, options: Options) {
   const { manager, watches, scheduler, outgoing } = options;
-  return new PersonalMatterPause(db, { changed: options.changed, scope(owner, input) {
+  return new PersonalMatterPause(db, { changed: options.changed, automaticResume: options.automaticResume, scope(owner, input) {
     if (options.current && !options.current(owner)) return;
     const linked = options.resolve?.(owner, input);
     const target = linked?.target ?? input;

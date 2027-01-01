@@ -34,12 +34,12 @@ test('Q103 the call row has just one navigation action, never approval', () => {
 
 test('Q105 a takeover fragment keeps stop available without a grant banner or a premature receipt', () => {
   const partial = render({phase:'active',reused:true},call('transcribing','我来接手。'));
-  assert.match(partial,/听到「我来接手」片段，尚未停止.*立即停止.*通话中.*清单.txt/s);
+  assert.match(partial,/清单.txt.*正在操作.*立即停止/s);
   assert.doesNotMatch(partial,/本会话已允许|键鼠已交还|已按本会话授权|操作已停止<\/strong>/);
-  assert.doesNotMatch(render({phase:'active'},call('transcribing','我来接手吗？')),/听到「我来接手/);
+  assert.doesNotMatch(render({phase:'active'},call('transcribing','我来接手吗？')),/立即停止/);
   assert.doesNotMatch(render({phase:'stopping'}),/已交还|通话继续/);
   const stopped = render({phase:'stopped'},call('listening'));
-  assert.match(stopped,/操作已停止.*清单.txt.*知道了/s);
+  assert.match(stopped,/操作已停止.*清单.txt.*关闭/s);
   assert.doesNotMatch(stopped,/键鼠已交还|通话继续|避免重复操作/);
   const permission=renderToStaticMarkup(createElement(FreefallPermission,{ownerId:'owner',compact:true,
     grant:{token:'unused-key',app:'文稿',title:'清单.txt',actions:['输入文字']}}));
@@ -50,11 +50,11 @@ test('Q105 a takeover fragment keeps stop available without a grant banner or a 
 test('Q106 a recheck binds the window and current action, with a separate microphone decision', () => {
   const next = { rechecked:true, input:undefined, action:'向上滚动一页', similarAction:'滚动' };
   const html = render(next,call('muted'));
-  assert.match(html,/重新确认.*清单.txt.*向上滚动一页.*控件与文字.*请先关闭私密内容/s);
-  assert.match(html,/到此为止.*仅允许本次.*允许后续操作.*麦克风和播报仍关闭.*单独恢复通话/s);
+  assert.match(html,/重新确认.*清单.txt.*向上滚动一页.*请先关闭私密内容/s);
+  assert.match(html,/到此为止.*仅允许本次.*允许后续操作.*恢复通话/s);
   assert.equal(html.match(/向上滚动一页/g)?.length,1);
-  assert.doesNotMatch(render(next,call('listening')),/单独恢复通话|仍关闭/);
-  assert.doesNotMatch(render({phase:'private',uncertain:true}),/仅允许本次|允许后续操作|单独恢复通话/);
+  assert.doesNotMatch(render(next,call('listening')),/恢复通话|仍关闭/);
+  assert.doesNotMatch(render({phase:'private',uncertain:true}),/仅允许本次|允许后续操作|恢复通话/);
 });
 
 test('Q107 a single short decision row replaces the checkbox and extra confirmation', () => {
@@ -62,8 +62,8 @@ test('Q107 a single short decision row replaces the checkbox and extra confirmat
   const html = render({input,voice:false});
   assert.equal(Array.from(input).length,800);
   assert.ok(html.includes(input));
-  assert.match(html,/本会话.*同一窗口同类操作.*后续仅限你再次要求的「输入文字」.*取消.*仅允许本次.*允许后续操作/s);
-  assert.doesNotMatch(html,/checkbox|确认允许|允许后续类似操作|需本人点按|后续需你明确提出|internal-ticket/);
+  assert.match(html,/本次会话.*输入文字.*取消.*仅允许本次.*允许后续操作/s);
+  assert.doesNotMatch(html,/checkbox|确认允许|同一窗口同类操作|后续仅限你再次要求|需本人点按|internal-ticket|example.writer/);
   assert.equal((html.match(/pa-freefall-allow/g)??[]).length,1);
   const once = render({similarAction:undefined});
   assert.match(once,/仅允许本次/);

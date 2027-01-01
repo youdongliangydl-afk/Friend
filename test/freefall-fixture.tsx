@@ -38,7 +38,7 @@ export function FreefallFixture({ scene, onEvent }: { scene: Scene; onEvent: Log
   const mode = ended ? 'ended' : muted ? 'muted' : partial ? 'transcribing' : 'waiting';
   const call = {
     active:spoken && !ended, focus, seconds:3, level:{current:.28},
-    state:spoken ? {mode, label:ended ? '通话已结束' : muted ? '已静音' : partial ? '正在听你说' : '已听到你的请求',
+    state:spoken ? {mode, label:ended ? '通话已结束' : muted ? '已静音' : partial ? '正在听你说' : '已提交',
       subtitle:partial ? '我来接手。' : ''} : undefined,
     call:async (op:string) => {
       if (op === 'mute' || op === 'resume') mute(op === 'mute');

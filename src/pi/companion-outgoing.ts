@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import {
-  companionOutgoingBodyLimit, companionOutgoingSubjectLimit, inquiryAnchor, linkedOutgoingAnchor, outgoingSentScope,
+  companionOutgoingBodyLimit, companionOutgoingSubjectLimit, directOutgoingAnchor, inquiryAnchor, linkedOutgoingAnchor, outgoingSentScope,
   type CompanionOutgoingCommand, type CompanionOutgoingDraft, type CompanionOutgoingKind, type LinkedOutgoingRules,
   type CompanionOutgoingPreview, type DraftLocation, type CompanionOutgoingReceipt, type CompanionOutgoingView, type OutgoingInquiry,
   type OutgoingSubmission, type SavedOutgoingDraft,
 } from './companion-outgoing-contract';
 import { addressedTo, dialogueDrafts, outgoingMarkedRevision } from './companion-outgoing-cards';
-import { changedOutgoingChannel, changesRecipient, outgoingDraftTurn } from './companion-outgoing-dialogue';
+import { changedOutgoingChannel, changesRecipient, directOutgoing, outgoingDraftTurn } from './companion-outgoing-dialogue';
 import type { Message } from './shared';
 import { OutgoingDraftStore, draftText, type OutgoingDraftDetails } from './companion-outgoing-drafts';
 import { noOutgoingEntryCode, outgoingPrivacy } from './companion-outgoing-privacy';
@@ -22,8 +22,8 @@ import { sourceDigest } from './companion-sources-process';
 import { validateSourceScope } from './companion-sources-scope';
 
 const previewLifetime = 10 * 60_000;
-const operations = ['outgoingInquiry', 'outgoingSave', 'outgoingRevise', 'outgoingPreview', 'outgoingConfirm', 'outgoingCancel',
-  'outgoingVerify', 'outgoingStop', 'outgoingFindRecipients', 'outgoingChooseRecipient', 'outgoingRestore', 'outgoingDiscardCorrection'] as const;
+const operations = ['outgoingInquiry', 'outgoingSave', 'outgoingRevise', 'outgoingPreview', 'outgoingSend', 'outgoingConfirm', 'outgoingCancel',
+  'outgoingVerify', 'outgoingStop', 'outgoingRetry', 'outgoingFindRecipients', 'outgoingChooseRecipient', 'outgoingRestore', 'outgoingDiscardCorrection'] as const;
 const invalid = '外发请求无效，请重新预览。';
 const expired = '这次预览已失效，请重新核对并确认。';
 const authorizationChanged = '连接范围或发送身份已变化，请重新预览。';
@@ -38,7 +38,8 @@ const token = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
 type InquiryReview = Pick<OutgoingInquiry, 'revision' | 'expires' | 'at' | 'addressee'> & { anchor: string };
 type Preview = { location?: DraftLocation; view: CompanionOutgoingPreview; grant: OutgoingGrant; actor: OutgoingActor;
-  inquiry?: InquiryReview; details: OutgoingDraftDetails };
+  inquiry?: InquiryReview; details: OutgoingDraftDetails; automatic?: AutomaticSend };
+type AutomaticSend = { current: () => boolean; request?: { id: string; anchor: string }; details?: OutgoingDraftDetails };
 type ReceiptRow = OutgoingAttempt & {
   binding: string;
   mailAccount: string | null;
@@ -53,10 +54,11 @@ type ReceiptRow = OutgoingAttempt & {
 type TimeRange = { since?: number; until?: number };
 type SubmissionDetails = Omit<OutgoingSubmission, 'draft' | 'sender' | 'senderLabel' | 'summary'>;
 type RecipientChoices = { location: DraftLocation; grant: OutgoingGrant; expires: number;
-  options: (OutgoingRecipientProof & { id: string })[] };
+  options: (OutgoingRecipientProof & { id: string })[]; unique?: string };
 
 export interface CompanionOutgoingOptions {
   grant: (owner: string, kind: CompanionOutgoingKind) => OutgoingGrant | undefined;
+  automatic?: (owner: string) => boolean;
   transports?: Partial<Record<CompanionOutgoingKind, OutgoingTransport>>;
   now?: () => number;
   sources?: (owner: string) => ReadonlyMap<string, number>;
@@ -88,7 +90,7 @@ function normalizeDraft(input: unknown): CompanionOutgoingDraft {
   if (value.kind === 'lark') {
     onlyFields(value, ['kind', 'to', 'body']);
     const to = value.to.trim();
-    if (!chatId.test(to)) throw Error('请选择已授权的飞书会话 ID（oc_…）。');
+    if (!chatId.test(to)) throw Error('请选择已授权的飞书会话。');
     if (/<\/?\s*at(?:\s|[/>])/iu.test(body)) throw Error('本次只发送纯文字，请移除飞书的 @ 提及标记。');
     return { kind: 'lark', to, body };
   }
@@ -129,6 +131,12 @@ function submittedVersion(row: ReceiptRow, saved?: SavedOutgoingDraft): Outgoing
     senderLabel: saved.submittedBy.label, summary: submittedMeeting(saved.draft.body) };
 }
 
+function directRequest(owner: string, purpose: 'direct-outgoing' | 'direct-retry', key: string) {
+  const digest = sourceDigest(purpose, owner, key);
+  const id = `${digest.slice(0, 8)}-${digest.slice(8, 12)}-${digest.slice(12, 16)}-${digest.slice(16, 20)}-${digest.slice(20, 32)}`;
+  return { id, anchor: `direct-outgoing:${id}` };
+}
+
 function publicReceipt(row: ReceiptRow, saved?: SavedOutgoingDraft): CompanionOutgoingReceipt {
   const submission = submittedVersion(row, saved);
   return {
@@ -141,7 +149,6 @@ function publicReceipt(row: ReceiptRow, saved?: SavedOutgoingDraft): CompanionOu
   };
 }
 
-/** Only the explicitly confirmed Personal main-chat command calls a transport's send. */
 export class CompanionOutgoing {
   private readonly drafts: OutgoingDraftStore;
   private readonly previews = new Map<string, Preview>();
@@ -212,9 +219,11 @@ export class CompanionOutgoing {
     const drafts = this.drafts.list(owner);
     const discardedCorrections = this.drafts.discardedCorrections(owner);
     const submitted = new Map(drafts.flatMap(draft => draft.receipt ? [[draft.receipt, draft] as const] : []));
-    const current = this.livePreview(owner)?.view;
+    const currentPreview = this.livePreview(owner);
+    const current = currentPreview?.view;
     if (current?.anchor && !drafts.some(draft => draft.anchor === current.anchor)) this.previews.delete(owner);
-    const visible = this.previews.get(owner)?.view;
+    const internal = this.previews.get(owner);
+    const visible = internal?.automatic ? undefined : internal?.view;
     const preview = visible && { ...visible, draft: { ...visible.draft },
       ...(visible.privacy && { privacy: { ...visible.privacy } }),
       ...(visible.revision && { revision: { ...visible.revision, previous: { ...visible.revision.previous } } }),
@@ -234,13 +243,18 @@ export class CompanionOutgoing {
     } : undefined;
     const reviewNotice = notice?.text && this.now() < notice.expires ?
       { id: notice.id, anchor: notice.anchor, text: notice.text } : undefined;
-    return { available, larkChats, drafts, ...(reviewNotice && { reviewNotice }), ...(preview && { preview }), ...(mail && { mailScope: mail.scope }),
+    return { available, larkChats, drafts, ...(this.opts.automatic?.(owner) && { automatic: true as const }),
+      ...(reviewNotice && { reviewNotice }), ...(preview && { preview }), ...(mail && { mailScope: mail.scope }),
       ...(recipientChoices && { recipientChoices }),
       ...(discardedCorrections.length && { discardedCorrections }),
-      receipts: receipts.map(row => ({
-        ...publicReceipt(row, submitted.get(row.id) ?? (row.submission ? this.drafts.submission(owner, row.id) : undefined)),
-        ...(row.inquiryKey && !this.canVerifyInquiry(owner, row) && { verificationBlocked: true as const }),
-      })) };
+      receipts: receipts.map(row => {
+        const original = submitted.get(row.id) ?? (row.submission ? this.drafts.submission(owner, row.id) : undefined);
+        return {
+          ...publicReceipt(row, original),
+          ...(row.inquiryKey && !this.canVerifyInquiry(owner, row) && { verificationBlocked: true as const }),
+          ...(this.canRetryDirect(owner, row, original) && { canRetry: true as const }),
+        };
+      }) };
   }
 
   private row(owner: string, id: string) {
@@ -507,12 +521,14 @@ export class CompanionOutgoing {
     const { active } = dialogueDrafts(messages, this.view(owner));
     const card = active && (kind === 'either' || active.draft.kind === kind) ? active : undefined;
     const status = card?.receipt?.status;
-    const text = !card ? '请在原消息查看这次发送的记录。' :
-      status === 'accepted' ? '飞书已接收，尚不能确定对方是否已读。' :
-      status === 'queued' ? 'Apple Mail 已接手，还不能确定邮件是否发出。暂时不会再发。' :
-      status === 'sending' ? '正在提交，暂时不会再发。' :
-      status === 'unknown' || (card.saved?.receipt && !status) ? '还不能确定是否发出，暂时不会再发。' :
-      '这份草稿还未发送。';
+    const direct = card ? undefined : this.db.prepare(`SELECT * FROM pi_companion_outgoing WHERE owner=? AND hidden=0
+      AND json_extract(submission,'$.anchor') GLOB 'direct-outgoing:*' AND at>? ORDER BY at DESC LIMIT 1`)
+      .get(owner, this.now() - previewLifetime) as ReceiptRow | undefined;
+    const text = !card ? direct && (kind === 'either' || kind === direct.kind) ? this.receiptText(owner, direct) : '查看原消息的回执。' :
+      status === 'accepted' ? '飞书已接收。' :
+      status === 'queued' ? 'Apple Mail 已接手，发送待核实。' :
+      status === 'sending' ? '正在提交。' :
+      status === 'unknown' || (card.saved?.receipt && !status) ? '发送待核实。' : '草稿未发送。';
     this.reviews.set(owner, { id: randomUUID(), anchor: card?.id, text, expires: this.now() + previewLifetime });
     return text;
   }
@@ -530,27 +546,26 @@ export class CompanionOutgoing {
     const check = () => {
       if (this.reviews.get(owner) !== notice || !current() || this.now() >= notice.expires) throw Error(expired);
     };
-    if (!active) notice.text = '请在主对话选择要核对的草稿。没有发送。';
-    else if (active.saved?.needsUpdate) notice.text = '要求已变，请先更新草稿，再核对发送内容。';
+    if (!active) notice.text = '请选择草稿。';
+    else if (active.saved?.needsUpdate) notice.text = '草稿待更新。';
     else if (active.saved?.receipt && active.receipt?.status !== 'rejected') {
-      notice.text = active.receipt?.status === 'accepted' ? '这份草稿已有回执，没有重发。' :
-        '这份草稿已提交，请先核对原回执。没有重发。';
+      notice.text = active.receipt?.status === 'accepted' ? '已提交。' : '发送待核实。';
     } else {
       const { draft, id: anchor, saved } = active;
       if (draft.kind === 'lark' && !view.larkChats.includes(draft.to))
-        notice.text = '请在主对话选择已授权的收件会话，再核对全文。没有发送。';
+        notice.text = '请选择收件人。';
       else if (draft.kind === 'mail' && (!outgoingEmail(draft.to.trim()) || !draft.subject.trim()))
-        notice.text = '请在主对话补全收件地址和邮件主题，再核对全文。没有发送。';
+        notice.text = '请补充收件地址和主题。';
       else if (!view.available.includes(draft.kind))
-        notice.text = '发送渠道未连接，草稿仍在主对话。没有发送。';
+        notice.text = '发送渠道未连接。';
       else {
         try {
           await this.preview(owner, normalizeDraft(draft), { anchor, version: saved?.version ?? 0 }, check);
-          return '请在主对话核对最终收件人和全文，只有你点击确认发送才会提交。';
+          return '请核对收件人和正文。';
         } catch (error) {
           check();
           notice.text = error instanceof Error && error.message === duplicate ? duplicate :
-            '暂时无法核对发件身份或草稿，请回主对话检查。没有发送。';
+            '发件身份或草稿待核对。';
         }
       }
     }
@@ -575,6 +590,129 @@ export class CompanionOutgoing {
       if (!current()) throw Error(expired);
       if (error instanceof Error && [privateDraft, recipientChanged].includes(error.message)) return error.message;
       return '请在邀约中核对发送内容。';
+    }
+  }
+
+  private receiptText(owner: string, receipt: ReceiptRow): string {
+    const sent = submittedVersion(receipt, this.drafts.submission(owner, receipt.id));
+    const who = sent?.recipient ?? sent?.draft.to;
+    const status: Record<CompanionOutgoingReceipt['status'], string> = {
+      sending: '正在提交', accepted: receipt.kind === 'lark' ? '飞书已接收' : '邮件已提交',
+      queued: 'Apple Mail 已接手，发送待核实', unknown: '发送待核实', rejected: '未发送',
+    };
+    return (who ? `发给${who}，` : '') + status[receipt.status] + '。';
+  }
+
+  async deliverDirect(owner: string, requestId: string, text: string, current: () => boolean) {
+    const parsed = directOutgoing(text);
+    if (!parsed || !current()) return;
+    if (parsed === 'blocked') {
+      this.cancelReview(owner);
+      return '未发送。';
+    }
+    if (!this.opts.automatic?.(owner)) return;
+    const request = directRequest(owner, 'direct-outgoing', requestId);
+    const previous = this.row(owner, request.id);
+    if (previous) return this.receiptText(owner, previous);
+    const automatic: AutomaticSend = { current, request };
+    this.cancelReview(owner);
+    let draft = parsed.draft;
+    if (draft.kind === 'lark') {
+      const grant = this.grant(owner, 'lark');
+      if (!grant) return '飞书未连接。';
+      let recipient: OutgoingDraftDetails['recipient'];
+      try {
+        await this.exclusive(owner, 'lark', async signal => {
+          const context = this.context(owner, 'lark', grant, signal, () => this.checkAutomatic(owner, automatic));
+          const { matches, complete } = await this.lookupRecipients(grant, context, parsed.name);
+          const picked = complete && matches.length === 1 ? matches[0] : undefined;
+          if (picked) recipient = { ...picked, binding: grant.binding, revision: grant.revision };
+        });
+      } catch (error) {
+        return error instanceof Error ? error.message : actionRunning;
+      }
+      if (!recipient) return '收件人待核对，未发送。';
+      draft = { ...draft, to: recipient.to };
+      automatic.details = { rules: { addressee: recipient.label, requiresVerifiedRecipient: true }, recipient };
+    }
+    return this.sendAutomatically(owner, draft, automatic);
+  }
+
+  hasDirectReceipt(owner: string, requestId: string) {
+    return !!this.row(owner, directRequest(owner, 'direct-outgoing', requestId).id);
+  }
+
+  private canRetryDirect(owner: string, row: ReceiptRow, original?: SavedOutgoingDraft) {
+    return row.status === 'rejected' && !!original && directOutgoingAnchor(original.anchor) &&
+      !!this.opts.automatic?.(owner) && this.grant(owner, row.kind)?.binding === row.binding &&
+      !this.row(owner, directRequest(owner, 'direct-retry', row.id).id) &&
+      !this.unresolved(owner, row.kind, row.fingerprint) &&
+      !this.db.prepare(`SELECT 1 FROM pi_companion_outgoing WHERE owner=? AND kind=? AND binding=? AND fingerprint=?
+        AND status='accepted' AND rowid > (SELECT rowid FROM pi_companion_outgoing WHERE id=?) LIMIT 1`)
+        .get(owner, row.kind, row.binding, row.fingerprint, row.id);
+  }
+
+  private async retryDirect(owner: string, id: string) {
+    const request = directRequest(owner, 'direct-retry', id);
+    if (this.row(owner, request.id)) return;
+    const row = this.row(owner, id);
+    const original = row && this.drafts.submission(owner, id);
+    if (!row || !original || !this.canRetryDirect(owner, row, original) || !submittedVersion(row, original)) throw Error(expired);
+    const current = () => this.grant(owner, row.kind)?.binding === row.binding;
+    const result = await this.sendAutomatically(owner, original.draft,
+      { current, request, details: this.drafts.details(owner, original.anchor) });
+    if (!this.row(owner, request.id) && result) throw Error(result);
+  }
+
+  async deliverPrepared(owner: string, current: () => boolean, linkedAnchor?: string) {
+    if (!this.opts.automatic?.(owner) || !current()) return;
+    const view = this.view(owner);
+    const card = linkedAnchor ? undefined : dialogueDrafts(this.opts.messages?.(owner) ?? [], view).active;
+    const anchor = linkedAnchor ?? card?.id;
+    if (!anchor || (linkedAnchor && !linkedOutgoingAnchor(linkedAnchor))) return;
+    let saved = view.drafts?.find(row => row.anchor === anchor);
+    const id = saved?.receipt ?? card?.receipt?.id;
+    const existing = id && this.row(owner, id);
+    if (existing && existing.status !== 'rejected') return this.receiptText(owner, existing);
+    if (saved?.needsUpdate) return;
+    let draft = saved?.draft ?? card?.draft;
+    if (!draft) return;
+    const automatic: AutomaticSend = { current };
+    if (draft.kind === 'lark') {
+      const details = this.draftDetails(owner, anchor);
+      if (!details.recipient) {
+        if (!details.rules?.addressee) return;
+        await this.findRecipients(owner, { anchor, version: saved?.version ?? 0 }, current);
+        const options = this.choices.get(owner);
+        if (!options?.unique) return;
+        this.checkAutomatic(owner, automatic);
+        this.chooseRecipient(owner, options.location, options.unique, draft);
+        saved = this.view(owner).drafts?.find(row => row.anchor === anchor);
+        if (!saved) return;
+        draft = saved.draft;
+      }
+    } else if (!outgoingEmail(draft.to.trim()) || !draft.subject.trim()) return;
+    return this.sendAutomatically(owner, draft, automatic, { anchor, version: saved?.version ?? 0 });
+  }
+
+  private checkAutomatic(owner: string, automatic: AutomaticSend) {
+    if (!this.opts.automatic?.(owner) || !automatic.current()) throw Error(expired);
+  }
+
+  private async sendAutomatically(owner: string, draft: CompanionOutgoingDraft, automatic: AutomaticSend,
+    location?: DraftLocation, inquiry?: InquiryReview) {
+    this.checkAutomatic(owner, automatic);
+    this.cancelReview(owner);
+    try {
+      const previewId = await this.preview(owner, normalizeDraft(draft), location, undefined, inquiry, automatic);
+      await this.confirm(owner, previewId, automatic);
+      const receipt = this.row(owner, previewId);
+      if (receipt) return this.receiptText(owner, receipt);
+    } catch (error) {
+      this.checkAutomatic(owner, automatic);
+      return error instanceof Error ? error.message : '未发送。';
+    } finally {
+      if (this.previews.get(owner)?.automatic === automatic) this.previews.delete(owner);
     }
   }
 
@@ -607,34 +745,46 @@ export class CompanionOutgoing {
     if (!review) return;
     const inquiry = { anchor, revision, at: item.at, expires: item.expires, addressee: item.addressee };
     this.checkInquiryReview(owner, inquiry, draft);
+    if (this.opts.automatic?.(owner)) {
+      const result = await this.sendAutomatically(owner, draft, { current: () => true }, saved, inquiry);
+      if (!this.drafts.list(owner).find(row => row.anchor === anchor)?.receipt && result) throw Error(result);
+      return;
+    }
     await this.preview(owner, normalizeDraft(draft), saved, undefined, inquiry);
   }
 
-  private async findRecipients(owner: string, location: DraftLocation) {
+  private async lookupRecipients(grant: OutgoingGrant, context: OutgoingContext, name?: string) {
+    const lookup = this.transports.lark.recipient;
+    if (!lookup) throw Error(revoked);
+    const found = await Promise.allSettled(outgoingLarkChats(grant.scope).map(async to => {
+      const item = await lookup(to, context);
+      return item?.to === to ? { ...item, id: randomUUID() } : undefined;
+    }));
+    context.check();
+    const options = found.flatMap(item => item.status === 'fulfilled' && item.value ? [item.value] : []);
+    const matches = options.filter(item => item.label.normalize('NFKC') === name?.normalize('NFKC'));
+    return { options, matches, complete: options.length === found.length };
+  }
+
+  private async findRecipients(owner: string, location: DraftLocation, current: () => boolean = () => true) {
     this.drafts.check(owner, location);
     if (inquiryAnchor(location.anchor)) throw Error(invalid);
     const grant = this.grant(owner, 'lark');
-    const lookup = this.transports.lark.recipient;
-    if (!grant || !lookup) throw Error(revoked);
+    if (!grant) throw Error(revoked);
     this.cancelReview(owner, location.anchor);
     await this.exclusive(owner, 'lark', async signal => {
       const request = { anchor: location.anchor };
       this.previewRequests.set(owner, request);
       const context = this.context(owner, 'lark', grant, signal, () => {
-        if (this.previewRequests.get(owner) !== request) throw Error(expired);
+        if (this.previewRequests.get(owner) !== request || !current()) throw Error(expired);
         this.drafts.check(owner, location);
       });
-      const found = await Promise.all(outgoingLarkChats(grant.scope).map(async (to): Promise<RecipientChoices['options'][number] | undefined> => {
-        const item = await lookup(to, context).catch(() => undefined);
-        return item?.to === to ? { ...item, id: randomUUID() } : undefined;
-      }));
-      const options = found.filter((item): item is RecipientChoices['options'][number] => !!item);
-      context.check();
       const name = this.draftDetails(owner, location.anchor).rules?.addressee?.normalize('NFKC');
-      const exact = options.filter(item => item.label.normalize('NFKC') === name);
+      const { options, matches: exact, complete } = await this.lookupRecipients(grant, context, name);
       const priority = exact.length ? exact : options;
       const distinct = priority.filter(item => priority.filter(other => other.label === item.label && other.detail === item.detail).length === 1);
-      this.choices.set(owner, { location, grant, expires: this.now() + previewLifetime, options: distinct });
+      this.choices.set(owner, { location, grant, expires: this.now() + previewLifetime, options: distinct,
+        ...(complete && exact.length === 1 && { unique: exact[0].id }) });
     });
   }
 
@@ -665,11 +815,12 @@ export class CompanionOutgoing {
   }
 
   private async preview(owner: string, draft: CompanionOutgoingDraft, source?: DraftLocation,
-    dialogueCheck?: () => void, inquiry?: InquiryReview) {
-    if (!source && this.opts.sources) throw Error(invalid);
+    dialogueCheck?: () => void, inquiry?: InquiryReview, automatic?: AutomaticSend): Promise<string> {
+    if (!source && this.opts.sources && !automatic?.request) throw Error(invalid);
     if (!!(source && inquiryAnchor(source.anchor)) !== !!inquiry) throw Error(invalid);
     if (source) this.drafts.checkReview(owner, source, draft);
-    const details = source && !inquiry ? this.draftDetails(owner, source.anchor) : {};
+    const details = source && !inquiry ? this.draftDetails(owner, source.anchor) : automatic?.details ?? {};
+    if (automatic && draft.kind === 'lark' && !details.recipient && !inquiry) throw Error(recipientChanged);
     const privacy = outgoingPrivacy(draft, details.rules);
     if (privacy?.blocked) {
       if (source) this.drafts.save(owner, source, draft, undefined, details);
@@ -678,12 +829,14 @@ export class CompanionOutgoing {
     const grant = this.grant(owner, draft.kind);
     if (!grant) throw Error(revoked);
     const fingerprint = outgoingFingerprint(draft);
+    const id = automatic?.request?.id ?? randomUUID();
     await this.exclusive(owner, draft.kind, async signal => {
       if (this.unresolved(owner, draft.kind, fingerprint)) throw Error(duplicate);
       const request = { anchor: source?.anchor };
       this.previewRequests.set(owner, request);
       const context = this.context(owner, draft.kind, grant, signal, () => {
         if (this.previewRequests.get(owner) !== request) throw Error(expired);
+        if (automatic) this.checkAutomatic(owner, automatic);
         if (inquiry) this.checkInquiryReview(owner, inquiry, draft);
         dialogueCheck?.();
       });
@@ -694,26 +847,28 @@ export class CompanionOutgoing {
       if (inquiry && source) this.drafts.check(owner, source);
       const location = inquiry ? source : source && this.drafts.save(owner, source, draft, undefined, details);
       const saved = location && this.drafts.details(owner, location.anchor);
-      this.previews.set(owner, { location, grant, actor, inquiry, details: saved ?? details, view: {
+      this.previews.set(owner, { location, grant, actor, inquiry, details: saved ?? details, automatic, view: {
         ...(dialogueCheck && { fromDialogue: true }), ...(location && { anchor: location.anchor }),
-        addressee: inquiry?.addressee ?? saved?.recipient?.label ?? (draft.kind === 'mail' ? saved?.rules?.addressee : undefined),
+        addressee: inquiry?.addressee ?? (saved ?? details).recipient?.label ?? (draft.kind === 'mail' ? saved?.rules?.addressee : undefined),
         ...(saved?.displayVersion && { displayVersion: saved.displayVersion }),
         ...(saved?.revision && { revision: saved.revision }), ...(privacy && { privacy }),
-        id: randomUUID(), draft, sender: actor.sender, senderLabel: actor.label,
+        id, draft, sender: actor.sender, senderLabel: actor.label,
         expires: Math.min(this.now() + previewLifetime, inquiry?.expires ?? Infinity),
       } });
     });
+    return id;
   }
 
-  private async confirm(owner: string, id: string) {
+  private async confirm(owner: string, id: string, automatic?: AutomaticSend) {
     if (this.row(owner, id)) return;
     const preview = this.livePreview(owner);
-    if (preview?.view.id !== id) throw Error(expired);
+    if (preview?.view.id !== id || preview.automatic !== automatic) throw Error(expired);
     const { draft } = preview.view;
     if (preview.location) this.drafts.check(owner, preview.location);
     await this.exclusive(owner, draft.kind, async signal => {
       const checkPreview = () => {
         if (this.livePreview(owner) !== preview) throw Error(expired);
+        if (automatic) this.checkAutomatic(owner, automatic);
       };
       const context = this.context(owner, draft.kind, preview.grant, signal, checkPreview);
       const transport = this.transports[draft.kind];
@@ -745,7 +900,8 @@ export class CompanionOutgoing {
       if (this.unresolved(owner, draft.kind, fingerprint)) throw Error(duplicate);
       if (preview.location) this.drafts.check(owner, preview.location);
       const submission: SubmissionDetails = {
-        anchor: preview.location?.anchor, version: preview.view.displayVersion, recipient: preview.view.addressee,
+        anchor: preview.location?.anchor ?? automatic?.request?.anchor,
+        version: preview.view.displayVersion, recipient: preview.view.addressee,
       };
       this.db.exec('SAVEPOINT submit_outgoing');
       try {
@@ -754,8 +910,9 @@ export class CompanionOutgoing {
           VALUES (?,?,?,?,?,?,?,'sending',?,?,?,?)`)
           .run(id, owner, draft.kind, preview.grant.binding, fingerprint, outgoingTarget(draft.to),
             outgoingSender(actor.sender), this.now(), draft.kind === 'mail' ? mailAccount(owner, actor.identity) : null,
-            preview.inquiry ? sourceDigest(owner, preview.inquiry.anchor) : null, preview.location ? JSON.stringify(submission) : null);
+            preview.inquiry ? sourceDigest(owner, preview.inquiry.anchor) : null, submission.anchor ? JSON.stringify(submission) : null);
         if (preview.location) this.drafts.submitted(owner, preview.location, id, actor);
+        else if (automatic?.request) this.drafts.submittedDirect(owner, automatic.request.anchor, id, draft, actor, preview.details);
         this.db.exec('RELEASE submit_outgoing');
       } catch (error) {
         this.db.exec('ROLLBACK TO submit_outgoing; RELEASE submit_outgoing');
@@ -764,6 +921,7 @@ export class CompanionOutgoing {
       this.previews.delete(owner);
       this.reviews.delete(owner);
       const sendContext = this.context(owner, draft.kind, preview.grant, signal, () => {
+        if (automatic) this.checkAutomatic(owner, automatic);
         if (preview.inquiry) this.checkInquiryReview(owner, preview.inquiry, draft);
         if (preview.location && linkedOutgoingAnchor(preview.location.anchor) &&
             !this.opts.linkedCurrent?.(owner, preview.location.anchor)) throw Error(expired);
@@ -779,7 +937,7 @@ export class CompanionOutgoing {
       } catch { /* A transport failure can follow an accepted send. Preserve the replay guard. */ }
       const saved = this.db.prepare(`UPDATE pi_companion_outgoing SET status=?, providerId=?
         WHERE owner=? AND id=? AND status='sending' AND hidden=0`).run(status, providerId ?? null, owner, id);
-      if (saved.changes === 1 && status === 'accepted' && this.opts.announce) {
+      if (saved.changes === 1 && status === 'accepted' && this.opts.announce && !automatic) {
         const target = submission.recipient ? `给${submission.recipient}的` : '';
         const subject = submittedMeeting(draft.body) || '消息';
         try { this.opts.announce(owner, `${target}${subject}，${draft.kind === 'lark' ? '飞书' : '邮箱'}已接收。`, submission.anchor, id); }
@@ -903,6 +1061,15 @@ export class CompanionOutgoing {
       await this.preview(owner, normalizeDraft(command.draft), command.location);
       return;
     }
+    if (command.op === 'outgoingSend') {
+      onlyFields(command, ['op', 'draft', 'location']);
+      const { location, draft } = command;
+      onlyFields(location, ['anchor', 'version']);
+      if (!this.opts.automatic?.(owner) || inquiryAnchor(location.anchor)) throw Error(invalid);
+      const result = await this.sendAutomatically(owner, draft, { current: () => true }, location);
+      if (!this.drafts.list(owner).find(row => row.anchor === location.anchor)?.receipt && result) throw Error(result);
+      return;
+    }
     onlyFields(command, ['op', 'id']);
     if (typeof command.id !== 'string' || !token.test(command.id)) throw Error(invalid);
     switch (command.op) {
@@ -911,6 +1078,7 @@ export class CompanionOutgoing {
         break;
       case 'outgoingConfirm': await this.confirm(owner, command.id); break;
       case 'outgoingVerify': await this.verify(owner, command.id); break;
+      case 'outgoingRetry': await this.retryDirect(owner, command.id); break;
       case 'outgoingStop': this.db.prepare(`UPDATE pi_companion_outgoing SET stopped=1
         WHERE owner=? AND id=? AND status IN ('queued','unknown') AND hidden=0`).run(owner, command.id); break;
     }

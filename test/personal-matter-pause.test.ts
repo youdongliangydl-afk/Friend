@@ -23,7 +23,7 @@ function store(t: Pick<import('node:test').TestContext, 'after'>) {
   return db;
 }
 
-function setup(t: Pick<import('node:test').TestContext, 'after'>) {
+function setup(t: Pick<import('node:test').TestContext, 'after'>, automatic = false, unknown = true) {
   const db = store(t);
   const legacy: LegacyMatterPauseState = {
     title: '周六看展', phase: 'active', version: 0, work: 'running', canResume: false, foreground: 'active',
@@ -36,7 +36,7 @@ function setup(t: Pick<import('node:test').TestContext, 'after'>) {
   const previews = new Set(['weekend-outgoing', 'other-preview']);
   const outgoing: CompanionOutgoingView = { available: [], larkChats: [], receipts: [
     { id: 'sent', kind: 'mail', at: 1, status: 'accepted' },
-    { id: 'unconfirmed', kind: 'lark', at: 2, status: 'unknown' },
+    ...(unknown ? [{ id: 'unconfirmed', kind: 'lark', at: 2, status: 'unknown' } as const] : []),
     { id: 'unrelated', kind: 'mail', at: 3, status: 'accepted' },
   ], drafts: [
     { receipt: 'sent', anchor: 'weekend-outgoing', draft: { kind: 'mail', to: 'test@example.test', subject: '测试', body: '内容' }, version: 1, updated: 1 },
@@ -47,6 +47,7 @@ function setup(t: Pick<import('node:test').TestContext, 'after'>) {
   let expired = false;
   const options: Parameters<typeof createPersonalMatterPause>[1] = {
     changed() {},
+    automaticResume: () => automatic,
     manager: {
       personalMatterPauseState(user, id) { return user === owner && id === matter.id ? legacy : undefined; },
       controlMatter(user, id, op, expected) {
@@ -165,6 +166,32 @@ test('resume requires reviewed current steps and can continue local work after f
   await assert.rejects(afterRestart.command(owner, { ...request, action: 'resume', ticket, steps: ['matter:weekend'] }), /事项已变化/u);
 });
 
+test('explicitly continuing an authorized matter resumes its linked tasks once without opening a review', async t => {
+  const { service, list, legacy, changes } = setup(t, true, false);
+  await service.controlTurn(owner, '暂停当前事项', matter);
+  const resumed = await service.controlTurn(owner, '【语音转写】继续这件事', matter, () => true);
+  assert.ok(resumed && typeof resumed === 'object');
+  assert.equal(resumed.phase, 'resumed');
+  assert.equal(resumed.review, undefined);
+  assert.equal(legacy.phase, 'active');
+  assert.equal(list.get(watch.id)?.state, 'active');
+  assert.equal(list.get(unrelated.id)?.version, 1);
+  assert.deepEqual(changes.filter(change => change.includes(':resume')), ['legacy:resume', 'watch:replies:resume']);
+  await assert.rejects(service.controlTurn(owner, '继续这件事', matter) as Promise<unknown>, /事项已变化/u);
+});
+
+test('continuing with strict preference, changed authorization or an unknown receipt still shows the current review', async t => {
+  for (const scenario of ['strict', 'authorization', 'unknown'] as const) {
+    const { service, changes, revoke } = setup(t, scenario !== 'strict', scenario === 'unknown');
+    await service.controlTurn(owner, '暂停当前事项', matter);
+    if (scenario === 'authorization') revoke();
+    const response = await service.controlTurn(owner, '继续这件事', matter);
+    assert.ok(response && typeof response === 'object' && response.review, scenario);
+    assert.ok(!changes.some(change => change.includes(':resume')), scenario);
+    assert.throws(() => service.controlTurn(owner, '继续这件事', matter, () => false), /事项已变化/u);
+  }
+});
+
 test('keep paused and a fresh preview never reopen a watch already paused on its own', async t => {
   const { service, list } = setup(t);
   list.get(watch.id)!.state = 'paused';
@@ -258,7 +285,7 @@ test('the review card presents the actionable steps without showing internal ide
     run: async () => { throw Error('unexpected during render'); },
     settings() {},
   }));
-  assert.match(text, /周六看展.*待确认继续/u);
+  assert.match(text, /周六看展.*待继续/u);
   assert.match(text, /只继续整理/u);
   assert.match(text, /核对权限/u);
   assert.match(text, /保持暂停/u);

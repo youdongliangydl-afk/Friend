@@ -64,7 +64,7 @@ test('barge-in stops playback at voice onset, before recognition. It never signa
   mic.stderr.write('friend:speaking:1\n');
   decoder.event({type:'speech'});
   assert.equal(mic.commands[1],'silence\n');
-  assert.deepEqual(f.events,[{type:'speaking',active:true},{type:'speaking',active:false},{type:'speech'}]);
+  assert.deepEqual(f.events,[{type:'speaking',active:true},{type:'speaking',active:false,completed:false},{type:'speech'}]);
   decoder.event({type:'partial',text:'下一页'});
   assert.equal(f.finals().length,0);
   decoder.event({type:'final',id:'user',text:'下一页'});
@@ -147,7 +147,7 @@ test('no acoustic echo reference means captions only, never open-loop TTS',async
   const f=fixture(), {mic}=await f.start(false,true);
   f.result.speak('不会播出');
   assert.equal(mic.commands.length,0);
-  assert.deepEqual(f.events,[{type:'speaking',active:false}]);
+  assert.deepEqual(f.events,[{type:'speaking',active:false,completed:false}]);
   f.result.close();
 });
 
@@ -205,5 +205,64 @@ test('late playback callbacks never stop a replacement, and speech while prepari
   assert.deepEqual(mic.commands.map(c=>c.split(/[ \n]/u)[0]),['speak','silence','speak','silence']);
   mic.stderr.write('friend:speaking:2\n');
   assert.equal(f.events.at(-1)?.type,'speech');
+  f.result.close();
+});
+
+test('only started playback reports natural completion and only the decision readout arms approval',async()=>{
+  const f=fixture(),{mic,decoder}=await f.start();
+  const marker=(kind:string,id:number)=>mic.stderr.write(`friend:${kind}:${id}\n`);
+  const speak=(approval:boolean)=>f.result.speak('永久删除上月的十二条记录。',approval);
+  function utterance(id:string,playbackId?:number,endMs=Date.now(),text='允许') {
+    decoder.event({type:'speech'});
+    decoder.event({type:'final',id,text,capture:playbackId ? {playbackId,endMs} : undefined});
+  }
+  speak(true);
+  assert.match(mic.commands[0],/^speak 1 [^ ]+ approval\n$/u);
+  marker('spoken',1);
+  assert.deepEqual(f.events.at(-1),{type:'speaking',active:false,completed:false});
+  utterance('no-audio',1);
+  speak(false);
+  marker('speaking',2);
+  marker('spoken',2);
+  assert.deepEqual(f.events.at(-1),{type:'speaking',active:false,completed:true});
+  utterance('ordinary-readback',2);
+  speak(true);
+  marker('speaking',3);
+  marker('playback-failed',3);
+  assert.deepEqual(f.events.at(-1),{type:'speaking',active:false,completed:false});
+  utterance('playback-error',3);
+  speak(true);
+  marker('speaking',4);
+  marker('spoken',4);
+  assert.deepEqual(f.events.at(-1),{type:'speaking',active:false,completed:true});
+  // The original audio path still filters the 650 ms TTS decay. Wait out
+  // that local echo guard, in addition to the native per-packet guard.
+  await new Promise(resolve=>setTimeout(resolve,670));
+  utterance('previous-generation',3);
+  utterance('stale',4,Date.now()-10_000);
+  utterance('future',4,Date.now()+10_000);
+  utterance('unverified-input');
+  utterance('delayed-echo',4,Date.now(),'永久删除');
+  utterance('fresh',4);
+  utterance('consent-with-action',4,Date.now(),'允许，删吧');
+  f.result.stopSpeaking();
+  utterance('after-interruption',4);
+  assert.deepEqual(f.finals().filter(event=>event.approvalSafe).map(event=>event.id),['fresh','consent-with-action']);
+  f.result.close();
+});
+
+test('readout watchdog never reports completion even if the playback callback arrives later',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const f=fixture(),{mic,decoder}=await f.start();
+  f.result.speak('甲',true);
+  mic.stderr.write('friend:speaking:1\n');
+  t.mock.timers.tick(7_000);
+  decoder.event({type:'level',level:0});
+  t.mock.timers.tick(3_601);
+  mic.stderr.write('friend:spoken:1\n');
+  assert.deepEqual(f.events.filter(e=>e.type==='speaking'),[
+    {type:'speaking',active:true},{type:'speaking',active:false,completed:false},
+  ]);
+  assert.equal(mic.commands.at(-1),'silence\n');
   f.result.close();
 });

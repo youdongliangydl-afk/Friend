@@ -45,6 +45,7 @@ export interface OutgoingInquiry {
 
 export const inquiryAnchor = (anchor: string) => anchor.startsWith('meeting:');
 export const linkedOutgoingAnchor = (anchor: string) => anchor.startsWith('invitation:');
+export const directOutgoingAnchor = (anchor: string) => anchor.startsWith('direct-outgoing:');
 
 export type OutgoingRevision = { previous: CompanionOutgoingDraft; canRestore: boolean };
 export type OutgoingPrivacy = { noEntryCode: true; blocked: boolean };
@@ -88,7 +89,8 @@ export type CompanionOutgoingCommand =
   | { op: 'outgoingFindRecipients'; location: DraftLocation }
   | { op: 'outgoingChooseRecipient'; location: DraftLocation; id: string; draft: CompanionOutgoingDraft }
   | { op: 'outgoingPreview'; location?: DraftLocation; draft: CompanionOutgoingDraft }
-  | { op: 'outgoingConfirm' | 'outgoingCancel' | 'outgoingVerify' | 'outgoingStop'; id: string };
+  | { op: 'outgoingSend'; location: DraftLocation; draft: CompanionOutgoingDraft }
+  | { op: 'outgoingConfirm' | 'outgoingCancel' | 'outgoingVerify' | 'outgoingStop' | 'outgoingRetry'; id: string };
 
 export interface CompanionOutgoingPreview {
   /** Opened by a local command, not by the editor. Local edits must take precedence. */
@@ -123,6 +125,7 @@ export interface CompanionOutgoingReceipt {
   providerId?: string;
   stopped?: boolean;
   verificationBlocked?: true;
+  canRetry?: true;
   checkedAt?: number;
   verification?: 'matching' | 'missing' | 'unavailable';
   submission?: OutgoingSubmission;
@@ -133,6 +136,7 @@ export interface CompanionOutgoingView {
   /** Returned only to the initiating editor, never included in a refresh. */
   revisionText?: string;
   available: CompanionOutgoingKind[];
+  automatic?: true;
   larkChats: string[];
   recipientChoices?: { anchor: string; options: { id: string; label: string; detail?: string }[] };
   discardedCorrections?: string[];

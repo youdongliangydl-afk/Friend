@@ -9,7 +9,6 @@ type Props = {
   save: (tokens?: number) => void;
 };
 
-const tenThousands = new Intl.NumberFormat('zh-CN', {maximumFractionDigits: 4});
 const day = (at: Date) => at.getMonth() + 1 + ' 月 ' + at.getDate() + ' 日';
 
 export function CompanionBudget({ view, disabled, save }: Props) {
@@ -45,7 +44,6 @@ export function CompanionBudget({ view, disabled, save }: Props) {
               }
             }} />
           <strong>百万 Token / 月</strong>
-          {amount !== undefined && <span>即 {tenThousands.format(amount / 10_000)} 万 Token</span>}
           {dirty ? <>
             <button className="cmp-button cmp-primary" type="submit" disabled={disabled || invalid}>保存</button>
             <button className="cmp-button cmp-quiet" type="button" disabled={disabled} onClick={() => setDraft(initial)}>取消</button>
@@ -53,9 +51,8 @@ export function CompanionBudget({ view, disabled, save }: Props) {
             <button type="button" className="cmp-button cmp-quiet" disabled={disabled} onClick={() => setRemove(true)}>取消上限</button>}
         </form>
         {invalid && <p role="alert">请输入非负数，最多保留 6 位小数。</p>}
-        {dirty && !invalid && <p className="cmp-note">当前{saved === undefined ? '未设置上限' : '预算为 ' + millions(saved) + ' 百万 Token'}。</p>}
         {remove && <div className="cmp-inline-form">
-          <span>取消后，主动工作不受月预算限制，可能产生额外费用。</span>
+          <span>取消上限可能产生额外费用</span>
           <button className="cmp-button" type="button" disabled={disabled} onClick={() => setRemove(false)}>保留</button>
           <button className="cmp-button" type="button" disabled={disabled} onClick={() => save()}>确认取消上限</button>
         </div>}
@@ -65,14 +62,13 @@ export function CompanionBudget({ view, disabled, save }: Props) {
         <div className="cmp-budget-stats" aria-live="polite">
           <span>已用 <b>{millions(used)}</b>{total === undefined && ' 百万 Token'}</span>
           {reserved > 0 && <span>预留 <b>{millions(reserved)}</b></span>}
-          <span>剩余 <b>{total === undefined ? '不限' : millions(left)}</b>{total !== undefined && ' 百万 Token'}</span>
+          <span>{dirty && !invalid ? '剩余预览' : '剩余'} <b>{total === undefined ? '不限' : millions(left)}</b>{total !== undefined && ' 百万 Token'}</span>
           <span>{day(reset)}重置</span>
         </div>
-        {reserved > 0 && <p className="cmp-note">待结算的用量已预留</p>}
         {left === 0 && <p className="cmp-budget-warning" role="status">
-          {total === 0 ? '预算为 0，主动工作暂停。调高预算后可继续。'
-            : used >= (total ?? Infinity) ? '本月预算已用完，主动工作暂停至下月或调高预算后。'
-            : '剩余额度已预留，暂不开始新的主动工作。'}
+          {total === 0 ? '主动工作已暂停 · 预算为 0'
+            : used >= (total ?? Infinity) ? '本月预算已用完'
+            : '剩余额度已全部预留'}
         </p>}
       </div>
     </section>

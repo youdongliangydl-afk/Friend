@@ -28,6 +28,7 @@ async function fixture(t: TestContext) {
   let accepted = true;
   let correction: ReplySubmission | undefined;
   let remembered = true;
+  let automatic = false;
   let mode = 'p2p';
   const invalidated: string[] = [];
   const retired: string[] = [];
@@ -52,6 +53,7 @@ async function fixture(t: TestContext) {
   };
   const replies = new CompanionReplyWatches(db, {
     watches, prefs: o => policy.get(o), binding: () => binding,
+    automatic: () => automatic,
     submission: (o, id) => accepted && o === owner && id === 'receipt' ? submission : undefined,
     submissionAt: (o, anchor) => o === owner && anchor === correction?.anchor ? correction : undefined,
     contact: (_o, _kind, to) => remembered && to === chat ? { name: '小林', display: '林晓（小林）', sender: contact } : undefined,
@@ -95,6 +97,7 @@ async function fixture(t: TestContext) {
     return replies.scan(owner, watch, [{ target: watch.targets[0], samples }], policy.get(owner));
   }
   return { replies, offer, view, act, watches, policy, scans, invalidated, retired, push, scan, submission, outgoing,
+    auto: () => { automatic = true; },
     externalSends: () => externalSends,
     acceptedCorrection: (anchor: string, body: string, providerId: string) => {
       correction = { ...submission, anchor, body, providerId, at: now };
@@ -103,6 +106,24 @@ async function fixture(t: TestContext) {
     setMode: (next: string) => mode = next, clearSource: () => rows = [],
   };
 }
+
+test('036 an authorized follow-up with an explicit deadline starts once; a missing deadline stays open', async t => {
+  const ready = await fixture(t);
+  ready.auto();
+  assert.equal(ready.offer(), true);
+  assert.equal(ready.view().state, 'waiting');
+  assert.equal(ready.view().deadline, end);
+  assert.equal(ready.replies.delegationStarted(owner, [], emptyOutgoing, 'receipt'), true);
+  assert.equal(ready.offer(), false);
+  assert.deepEqual(ready.scans, [true]);
+  assert.equal(ready.externalSends(), 0);
+
+  const missing = await fixture(t);
+  missing.auto();
+  assert.equal(missing.offer('帮我盯着小林的回复。'), true);
+  assert.equal(missing.view().state, 'offer');
+  assert.deepEqual(missing.scans, []);
+});
 
 test('P18 requires an explicit scoped delegation and a known anchored submission, then separate approval', async t => {
   const f = await fixture(t);

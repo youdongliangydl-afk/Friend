@@ -12,7 +12,7 @@ export function ChoiceReminder({ question, fill, later, busy, selected }: {
     <div className="pa-answer-options">
       {question.choices.map(choice => <button type="button" key={choice.id} disabled={busy}
         aria-pressed={selected === undefined ? undefined : selected === choice.label}
-        title={choice.detail || '填入草稿'} onClick={() => fill(choice.label)}>{choice.label}</button>)}
+        title={choice.detail} onClick={() => fill(choice.label)}>{choice.label}</button>)}
       <button type="button" className="pa-defer" onClick={later}>稍后决定</button>
     </div>
   </section>;
@@ -44,7 +44,7 @@ export function PersonalReplyPrompt({ reply, question, unavailable, hasDraft, fi
         {!!question.choices.length && <div className="pa-answer-options">
           {question.choices.map(c => (
             <button type="button" key={c.id} onClick={() => fill(c.label)}
-              title={c.detail || '填入输入框'} aria-pressed={reply.text === c.label}>
+              title={c.detail} aria-pressed={reply.text === c.label}>
               {c.label}{recommended === c && <small>建议</small>}
             </button>
           ))}

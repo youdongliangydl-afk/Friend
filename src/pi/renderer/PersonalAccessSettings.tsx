@@ -64,7 +64,7 @@ function AccessControls({ ownerId }: { ownerId: string }) {
         if (request !== generation.current) return;
         setTargets(undefined);
         setChange(undefined);
-        setNote('暂时无法查看可见范围。');
+        setNote('读取权限失败');
       }
     };
     void read();
@@ -96,11 +96,11 @@ function AccessControls({ ownerId }: { ownerId: string }) {
       if (!after || (op === 'project' ? after.projectAllowed === target.projectAllowed : after.excluded === target.excluded))
         throw Error();
       setTargets(next);
-      setNote('可见范围已更新。');
+      setNote('已更新');
     } catch {
       if (request !== generation.current) return;
       setTargets(undefined);
-      setNote('无法确认更改，请重新读取可见范围。');
+      setNote('无法核对权限状态');
     } finally {
       busy.current = false;
       if (request === generation.current) {
@@ -122,12 +122,11 @@ function AccessControls({ ownerId }: { ownerId: string }) {
   };
   const selected = change?.target;
   return <div className="pa-scope-body">
-    <p>按项目允许助理只读查看状态。可单独排除某条对话。</p>
     {change && selected ? <>
       <strong>{selected.workspace}</strong>
-      <p>{change.op === 'project' ? selected.projectAllowed ? '停止只读观察这个项目。' : '允许只读查看这个项目的状态。'
-        : selected.excluded ? '将「' + selected.title + '」移出排除名单，沿用现有权限。'
-          : '排除「' + selected.title + '」，助理将无法继续观察这条对话。'}</p>
+      <p>{change.op === 'project' ? selected.projectAllowed ? '停止观察项目' : '只读查看项目状态'
+        : selected.excluded ? '恢复观察「' + selected.title + '」'
+          : '停止观察「' + selected.title + '」'}</p>
       <div className="pi-board-input-actions">
         <button className="pi-button" type="button" disabled={saving} onClick={() => setChange(undefined)}>取消</button>
         <button className="pi-button pi-primary" type="button" disabled={saving}
@@ -136,13 +135,13 @@ function AccessControls({ ownerId }: { ownerId: string }) {
     </> : [...projects].map(([path, rows]) => <section key={path}>
       <strong>{path}</strong>
       <label><input type="checkbox" role="switch" checked={rows[0].projectAllowed}
-        aria-label={'只读观察 ' + path} onChange={() => toggle(rows[0], 'project')} />允许助理只读查看本项目状态</label>
+        aria-label={'只读项目状态 ' + path} onChange={() => toggle(rows[0], 'project')} />只读项目状态</label>
       {rows.map(t => <label key={t.sessionId}><input type="checkbox" role="switch" checked={t.excluded}
         onChange={() => toggle(t, 'exclude')} />排除「{t.title}」</label>)}
     </section>)}
-    {!targets && !note && <p>正在读取可见范围…</p>}
-    {targets?.length === 0 && <p>没有可管理的普通项目。</p>}
-    {note && <p role="status">{note}</p>}
+    {!targets && !note && <p>正在读取权限…</p>}
+    {targets?.length === 0 && <p>暂无可管理项目</p>}
+    {note && <p role={targets ? 'status' : 'alert'}>{note}</p>}
     {!targets && note && <button className="pi-button" type="button"
       onClick={() => { setNote(''); reload(n => n + 1); }}>重新读取</button>}
   </div>;

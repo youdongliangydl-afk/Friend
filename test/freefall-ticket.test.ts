@@ -117,6 +117,31 @@ test('P24 · with an approved provider, the small window submits one scoped appr
   assert.equal(f.counts().nativeClickCount, 1);
 });
 
+test('036 · authorized signed ticket lookup opens once and returns the entrance without a review', async t => {
+  const f = await fixture(t);
+  const reply = await f.voice('周六看展，我从哪个门进？', { automatic: true });
+  assert.equal(reply?.text, '周六 14:00 入场，从东馆南门进。');
+  assert.deepEqual(f.events, ['status', 'ticketProbe', 'watchInput', 'ticketProbe', 'ticketOpen', 'ticketProbe']);
+  assert.deepEqual(f.counts(), { nativeClickCount: 1, opened: first.key });
+  assert.equal(f.activity()?.ticket?.stage, 'complete');
+  assert.equal(f.permission(), undefined);
+});
+
+test('036 · automatic ticket lookup still waits for the applicable session when two match', async t => {
+  const f = await fixture(t);
+  f.setRows([first, second]);
+  const pending = f.voice('周六看展，我从哪个门进？', { automatic: true });
+  await settle();
+  const ambiguity = f.activity()!;
+  assert.equal(ambiguity.ticket?.stage, 'ambiguous');
+  assert.equal(ambiguity.allowOnce, undefined);
+  assert.equal(f.counts().nativeClickCount, 0);
+  await f.mac.settings({ ownerId, action: 'freefallTicketChoose', token: ambiguity.token, choiceId: ambiguity.ticket?.choices?.[1].id });
+  assert.equal((await pending)?.text, '周六 16:00 入场，从东馆南门进。');
+  assert.deepEqual(f.counts(), { nativeClickCount: 1, opened: second.key });
+  assert.equal(f.permission(), undefined);
+});
+
 test('P25/P27 · opt-in permits the same signed window and ticket in one live call', async t => {
   const f = await fixture(t);
   const initial = f.voice();

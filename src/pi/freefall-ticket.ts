@@ -19,6 +19,7 @@ export interface TicketVoiceTurn {
   requestId: string;
   text: string;
   local: boolean;
+  automatic?: boolean;
   signal: AbortSignal;
   valid: () => boolean;
   recheckValid?: () => boolean;
@@ -426,7 +427,7 @@ export class FreefallTicket {
         this.forget(grant, 'windowChanged');
         grant = undefined;
       }
-      const remember = grant ? false : await this.wait<boolean>(scope, accept => {
+      const remember = grant || turn.automatic ? false : await this.wait<boolean>(scope, accept => {
         scope.approve = accept;
         this.publish(scope, 'review');
       });

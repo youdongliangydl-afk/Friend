@@ -37,11 +37,9 @@ export function Personalization({ settings, act }: { settings: Settings; act: ty
   return (
     <>
       <form className="personalization" onSubmit={save}>
-        <p className="personalization-intro">
-          将随所有会话发送给当前模型，请勿填写敏感信息。
-        </p>
         <label className="personalization-field" data-pref-anchor="自定义指令">
           <span>自定义指令</span>
+          <small>所有会话均发送给所用模型</small>
           <textarea
             value={instructions}
             maxLength={4000}
@@ -63,7 +61,7 @@ export function Personalization({ settings, act }: { settings: Settings; act: ty
             {busy ? '保存中…' : '保存'}
           </button>
           {notice && (
-            <span role="status" className={notice.error ? 'personalization-error' : ''}>
+            <span role={notice.error ? 'alert' : 'status'} className={notice.error ? 'personalization-error' : ''}>
               {notice.text}
             </span>
           )}
@@ -74,7 +72,7 @@ export function Personalization({ settings, act }: { settings: Settings; act: ty
           <h2>记忆</h2>
         </div>
         <button type="button" className="pi-button"
-          onClick={() => window.dispatchEvent(new Event('friend:about'))}>打开关于你</button>
+          onClick={() => window.dispatchEvent(new Event('friend:about'))}>关于你</button>
       </section>
     </>
   );

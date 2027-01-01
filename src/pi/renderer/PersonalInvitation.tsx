@@ -45,12 +45,12 @@ type CardProps = {
 type Action = InvitationCommand['op'];
 
 const failures: Record<Action, string> = {
-  invitationReply: '草稿未更新，请重试',
-  invitationHold: '草稿未暂缓，请重试',
-  invitationResume: '未能恢复草稿，请重试',
-  invitationCalendar: '暂时无法核对日历',
-  invitationEvidence: '暂时无法打开原文',
-  invitationRestore: '未能找回原稿，请重试',
+  invitationReply: '草稿未更新',
+  invitationHold: '暂停失败',
+  invitationResume: '恢复失败',
+  invitationCalendar: '日历读取失败',
+  invitationEvidence: '原文读取失败',
+  invitationRestore: '恢复原稿失败',
 };
 
 type SourceButtonProps = {

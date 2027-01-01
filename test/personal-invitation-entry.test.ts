@@ -188,7 +188,7 @@ test('a declined calendar read keeps the draft and whole-matter pause needs a se
   assert.match(await f.turn('继续核对', true) ?? '', /先核对/u);
   assert.match(await f.turn('等等，改成一点四十五', false) ?? '', /先核对/u);
   assert.equal(onlyInvitation(await f.view()).version, draft.version);
-  assert.match(await f.turn('继续这件事', true) ?? '', /核对可继续/u);
+  assert.match(await f.turn('继续这件事', true) ?? '', /步骤待核对/u);
   const review = await f.view();
   const pause = review.matterPauses?.find(item => item.target.id === draft.id);
   assert.ok(pause?.review);

@@ -1028,6 +1028,7 @@ private func handleSetText(_ req: Request) throws -> [String: Any] {
     guard let elementId = req.element, !elementId.isEmpty else { throw fail("缺少控件标识") }
     guard let text = req.text else { throw fail("缺少文本") }
     guard !text.isEmpty else { throw fail("文本不能为空") }
+    guard !DesktopPrivacy.containsSecret(text) else { throw ProtectedDesktopStep.privateInput }
 
     guard let pid = req.pid else { throw fail("缺少进程标识") }
     let front = try targetApp(expectedPid: pid)
@@ -1047,6 +1048,7 @@ private func handleSetText(_ req: Request) throws -> [String: Any] {
             try requireBackground(pid)
             guard front.bundleId == "com.apple.TextEdit",
                   NSRunningApplication(processIdentifier: pid)?.bundleURL?.resolvingSymlinksInPath().path == "/System/Applications/TextEdit.app",
+                  let named = try? exactWindow(pid: pid, title: win.title), CFEqual(named.element, win.element),
                   let url = documentURL(win.element), axBool(win.element, "AXEdited") != true else {
                 return ["ok":false,"rejected":true,"reason":"仅可保存已打开、无未保存编辑的本地 TextEdit 纯文稿。请确认格式与文件路径。"]
             }
@@ -1155,6 +1157,9 @@ private func drive(_ req: Request, _ front: TargetApp, _ win: WindowInfo, _ fram
                    _ foreground: ForegroundInput, validate: @escaping () throws -> Void) throws -> Int {
     guard req.input["freefall"] as? String == FreefallDrive.revision, FreefallDrive.ready,
           let action = req.input["inputAction"] as? String else { throw ForegroundError.invalid }
+    if action == "type", let text = req.text, DesktopPrivacy.containsSecret(text) {
+        throw ProtectedDesktopStep.privateInput
+    }
     let app = AXUIElementCreateApplication(front.pid)
     let keyboard = ["key", "shortcut", "type"].contains(action)
     func focus() throws -> AXUIElement {

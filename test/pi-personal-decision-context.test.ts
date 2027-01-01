@@ -55,7 +55,7 @@ test('current and retained text are escaped, paired at the changed line, with fu
   assert.match(html, /src\/footer.ts.*修改范围重叠/);
   assert.match(html, /当前文件.*第 2 行 · CRLF.*&lt;script&gt;原件&lt;\/script&gt;/);
   assert.match(html, /我保留的版本.*第 2 行 · LF.*候选内容/);
-  assert.match(html, /查看两份完整内容/);
+  assert.match(html, /对比全文/);
   assert.doesNotMatch(html, /<script>|const tax|checked=/);
   assert.match(html, /不把候选写入项目/);
   assert.match(html, /将候选另存为新文件.*另存至 src\/footer-copy.ts/);
@@ -89,7 +89,8 @@ test('two different questions show paths and action effects, without guessing st
   assert.match(html, /\/a\/订单.*仅在所选项目继续.*\/b\/订单/);
   assert.match(html, /拒绝.*结束本次选择.*补充要求.*仅补充本轮要求/);
   assert.match(html, /缺少的资料.*资料\/订单.csv/);
-  assert.match(html, /在访达中显示文件夹.*仅打开目录.*已补齐，继续.*核对目录后再恢复.*停止等待.*结束待补件的处理/);
+  assert.match(html, /显示文件夹.*已补齐，继续.*停止等待/);
+  assert.doesNotMatch(html, /仅打开目录|核对目录后再恢复|结束待补件的处理/);
   assert.match(html, /fieldset disabled/);
   assert.doesNotMatch(html, /hidden-|独立工作|已完成|查看关联事项/);
 });
@@ -107,11 +108,11 @@ test('decision receipts do not imply file writes, job completion, replay or a ve
   const action = { kind: 'choice', choiceId: 'copy' } as const;
   const message = '已另存候选，原件未改动。';
   assert.equal(decisionFeedback({ status: 'resolved', message }, action), message);
-  assert.equal(decisionFeedback({ status: 'resolved' }, action), '已收到你的决定。');
+  assert.equal(decisionFeedback({ status: 'resolved' }, action), '已记录决定');
   assert.match(decisionFeedback({ status: 'resolved' }, 'stopChecking'), /仍未知/);
-  assert.match(decisionFeedback({ status: 'uncertain' }, action), /待核实.*不重复操作/);
-  assert.match(decisionFeedback({ status: 'pending' }, 'revealProject'), /仍在等待/);
-  assert.match(decisionFeedback({ status: 'pending' }), /仍待处理/);
+  assert.equal(decisionFeedback({ status: 'uncertain' }, action), '提交结果待核实');
+  assert.equal(decisionFeedback({ status: 'pending' }, 'revealProject'), '待补资料');
+  assert.equal(decisionFeedback({ status: 'pending' }), '待处理');
 });
 
 test('a long common prefix never hides a changed suffix, and a large edit falls back to full-text inspection', () => {
@@ -126,8 +127,8 @@ test('a long common prefix never hides a changed suffix, and a large edit falls 
   assert.match(changed, /原件结尾.*候选结尾/);
   assert.doesNotMatch(changed, /x{300}/);
   const large = withText('A\n'.repeat(600), 'B\n'.repeat(600));
-  assert.match(large, /行差异过多.*查看两份完整内容/);
-  assert.doesNotMatch(large, /未发现可显示的行差异/);
+  assert.match(large, /对比全文/);
+  assert.doesNotMatch(large, /没有行差异/);
 });
 
 test('a manual resolution prompts confirmation of the actual current file without inventing a second conflict', () => {
@@ -135,7 +136,7 @@ test('a manual resolution prompts confirmation of the actual current file withou
   const same = render([{ ...conflict, detail: '请确认当前版本。', updated: true,
     compare: { ...file, reason: 'changed', current: file.candidate },
   }]);
-  assert.match(same, /共用文件确认.*原件已改变.*未发现可显示的行差异/);
+  assert.match(same, /原件已变化.*没有行差异/);
   assert.doesNotMatch(same, /原选择已失效/);
   assert.doesNotMatch(same, /同名新文件内容不同|修改范围重叠|共用文件冲突|checked=/);
 });

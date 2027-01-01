@@ -4,7 +4,7 @@ import { outgoingRecipient, outgoingVersion, receiptPending, type OutgoingCardDa
 import { Icon } from '../../renderer/Icons';
 import type { CompanionRun, CompanionView } from '../companion-contract';
 import {
-  companionOutgoingBodyLimit, companionOutgoingSubjectLimit, inquiryAnchor, outgoingEmail, outgoingSentScope, type CompanionOutgoingCommand, type CompanionOutgoingDraft,
+  companionOutgoingBodyLimit, companionOutgoingSubjectLimit, directOutgoingAnchor, inquiryAnchor, outgoingEmail, outgoingSentScope, type CompanionOutgoingCommand, type CompanionOutgoingDraft,
   type CompanionOutgoingKind, type CompanionOutgoingReceipt,
 } from '../companion-outgoing-contract';
 import { errorText } from './personal-bridge';
@@ -45,18 +45,17 @@ function Receipt({ item, mailScope, busy, run, fallback, inquiry }: {
   const firstLine = Array.from(draft?.body.split(/\r?\n/u).find(line => line.trim())?.trim() ?? '');
   const summary = record?.summary || firstLine.slice(0, 120).join('') + (firstLine.length > 120 ? '…' : '');
   const status = item.stopped ? '已停止跟进' : item.verification === 'missing' ? '未找到记录 · 发送未知' :
-    item.verification === 'matching' ? '已找到发送记录 · 送达未知' : label[item.status];
+    item.verification === 'matching' ? '已找到发送记录 · 送达未知' : item.status === 'accepted' && mail ? '邮件已提交' : label[item.status];
   return <article className="companion-outgoing-receipt">
     <header>
       <h3>{draft ? <><bdi>{!mail && record?.recipient ? record.recipient : subject}</bdi>
         {version && <> · {version}</>}</> : channel[item.kind]}</h3>
       <span className="companion-outgoing-state" role="status">{status}</span>
     </header>
-    {to && mail && !inquiry && <p className="companion-outgoing-recipient">发给 <bdi>{to}</bdi>{draft?.kind === 'lark' && record?.recipient && ' · 飞书单聊'}</p>}
+    {to && mail && !inquiry && <p className="companion-outgoing-recipient">发给 <bdi>{to}</bdi></p>}
     {summary && <p className="companion-outgoing-summary">{summary}</p>}
     <div className="companion-outgoing-receipt-meta">
       {record?.senderLabel && <Sender kind={item.kind} sender={record.sender} label={record.senderLabel} />}
-      {inquiry && !mail && record?.sender && record.sender !== record.senderLabel && <bdi>{record.sender}</bdi>}
       {draft && <details className="companion-outgoing-origin companion-outgoing-submission">
         <summary>{waiting ? '提交原文' : '发送原文'}</summary>
         <time dateTime={new Date(item.at).toISOString()}>{timestamp.format(item.at)}</time>
@@ -64,23 +63,24 @@ function Receipt({ item, mailScope, busy, run, fallback, inquiry }: {
       </details>}
       {!draft && <time dateTime={new Date(item.at).toISOString()}>{timestamp.format(item.at)}</time>}
     </div>
-    {inquiry && to && draft && <p className="companion-outgoing-recipient">发给 <bdi>{to}</bdi>
-      {!mail && draft.to !== to && <> · <bdi>{draft.to}</bdi></>}</p>}
+    {inquiry && to && draft && (mail || record?.recipient) &&
+      <p className="companion-outgoing-recipient">发给 <bdi>{to}</bdi></p>}
     {item.checkedAt !== undefined && <p>上次核对 <time dateTime={new Date(item.checkedAt).toISOString()}>{timestamp.format(item.checkedAt)}</time></p>}
     {waiting && !item.stopped && item.verificationBlocked && <p>核对权限已变更</p>}
-    {waiting && !item.stopped && canVerify && <p>{mail
-      ? <>核对范围 <bdi>{mailScope}</bdi></>
-      : '核对范围 原会话 · 提交后 2 分钟'}</p>}
     {waiting && !item.stopped && !item.verificationBlocked && mail && !outgoingSentScope(mailScope) &&
       !verified &&
-      <p>在「应用与服务」选已发送邮箱</p>}
+      <p>未授权已发送邮箱</p>}
     {waiting && item.verification === 'unavailable' && <p>核对失败</p>}
     {waiting && !item.stopped && <div className="companion-outgoing-actions">
-      {(!verified || (inquiry && item.verificationBlocked)) && <button type="button" className="companion-button is-primary" disabled={busy || !canVerify}
-        onClick={() => run({ op: 'outgoingVerify', id: item.id })}>允许核对一次</button>
+      {canVerify && <button type="button" className="companion-button is-primary" disabled={busy}
+        onClick={() => run({ op: 'outgoingVerify', id: item.id })}>核对发送记录</button>
       }
       <button type="button" className="companion-button is-plain" disabled={busy}
         onClick={() => run({ op: 'outgoingStop', id: item.id })}>停止核对</button>
+    </div>}
+    {item.canRetry && <div className="companion-outgoing-actions">
+      <button className="companion-button is-primary" type="button" disabled={busy}
+        onClick={() => run({ op: 'outgoingRetry', id: item.id })}>重试发送</button>
     </div>}
   </article>;
 }
@@ -229,7 +229,7 @@ export function CompanionOutgoing({ view, run, card, onEdit, onCancel, reviewDet
     const reviewState = expired ? '预览已过期' : privacy?.blocked ? version : [version, '待确认'].filter(Boolean).join(' · ');
     const previous = revision?.previous;
     const legacyTarget = !verified && preview.draft.kind === 'lark' ?
-      (view.contactChoices?.find(choice => choice.target.object === preview.draft.to)?.label || preview.draft.to) : undefined;
+      (view.contactChoices?.find(choice => choice.target.object === preview.draft.to)?.label || '飞书会话') : undefined;
     const recipient = outgoingRecipient(preview.draft, preview.addressee || legacyTarget);
     const change = previous && !privacy?.blocked ? outgoingBodyChange(previous.body, preview.draft.body) : undefined;
     const location = card && { anchor: card.id, version: cardVersion };
@@ -253,9 +253,7 @@ export function CompanionOutgoing({ view, run, card, onEdit, onCancel, reviewDet
         currentName={preview.addressee} body={change} />))}
       <OutgoingBody text={preview.draft.body} change={change} />
       <footer>
-        <span>{privacy?.blocked ? <strong className="companion-outgoing-error" role="status">入场码待核对</strong> :
-          (privacy ? '纯文字 · 不含入场码' : correctionOf ? '不附带文件' : '纯文字')}{!expired && <> · <time dateTime={new Date(preview.expires).toISOString()}>
-          {timestamp.format(preview.expires)} 截止</time></>}</span>
+        {privacy?.blocked && <strong className="companion-outgoing-error" role="status">入场码待核对</strong>}
         <div className="companion-outgoing-actions">
           {card && <button className="companion-button is-plain" type="button" disabled={busy} onClick={() =>
             execute({ op: 'outgoingCancel', id: preview.id }, undefined, onCancel)}>取消</button>}
@@ -267,7 +265,7 @@ export function CompanionOutgoing({ view, run, card, onEdit, onCancel, reviewDet
             }, onEdit)}>{card ? '返回修改' : '取消'}</button>
           {!privacy?.blocked && <button className="companion-button is-primary" type="button" disabled={busy || expired} onClick={() =>
             execute({ op: 'outgoingConfirm', id: preview.id }, () => { setEdits(undefined); })}>
-            {pending === 'outgoingConfirm' ? '处理中…' : correctionOf ? '确认发送更正' : '确认发送这一次'}
+            {pending === 'outgoingConfirm' ? '正在发送…' : correctionOf ? '发送更正' : '确认发送'}
           </button>}
         </div>
       </footer>
@@ -313,6 +311,7 @@ export function CompanionOutgoing({ view, run, card, onEdit, onCancel, reviewDet
     (draft.kind === 'mail' && draft.subject) || (draft.kind === 'mail' ? '邮件草稿' : '飞书消息草稿');
   const version = outgoingVersion(saved?.displayVersion);
   const blockedPrivacy = saved?.privacy?.blocked;
+  const sendDirect = outgoing.automatic && (draft.kind === 'mail' || !!selectedName);
   const rejected = receipt?.status === 'rejected';
   const canRestore = !!saved?.revision?.canRestore && saved.revision.previous.body !== draft.body;
   const blocked = busy || !!concurrentEdit || !draft.body.trim();
@@ -323,7 +322,7 @@ export function CompanionOutgoing({ view, run, card, onEdit, onCancel, reviewDet
   const tracking = receipt && <Receipt item={receipt} fallback={previousSubmission(outgoing, receipt.id)}
     mailScope={outgoing.mailScope} busy={busy} run={execute} inquiry={!!saved?.inquiryRevision} />;
   if (saved?.inquiryRevision && rejected) return tracking;
-  if (receipt && !rejected) return <section ref={surface} className="companion-outgoing" aria-label="本次发送回执" aria-busy={busy}>
+  if (receipt && (!rejected || directOutgoingAnchor(card.id))) return <section ref={surface} className="companion-outgoing" aria-label="本次发送回执" aria-busy={busy}>
     {tracking}{issue}
     {!saved?.inquiryRevision && receiptExtra?.(receipt.id)}
   </section>;
@@ -374,7 +373,7 @@ export function CompanionOutgoing({ view, run, card, onEdit, onCancel, reviewDet
     <div className="companion-outgoing-contact">
       {!showAddress && <span>{channel[draft.kind]}
         {draft.kind === 'mail' && draft.from && <> · <bdi>{draft.from}</bdi></>}
-        {validTo && <> · <bdi>{outgoingRecipient(draft, recipientName || (legacyLark ? draft.to : undefined))}</bdi></>}</span>}
+        {validTo && <> · <bdi>{outgoingRecipient(draft, recipientName || (legacyLark ? '飞书会话' : undefined))}</bdi></>}</span>}
       <button className="companion-button is-link" type="button" disabled={busy}
         onClick={() => setShowAddress(!showAddress)}>{showAddress ? '收起' : validTo && draft.kind === 'lark' ? '换人' : '修改收件方式'}</button>
     </div>
@@ -448,9 +447,10 @@ export function CompanionOutgoing({ view, run, card, onEdit, onCancel, reviewDet
           onClick={save}>{missing || rejected ? '只存草稿' : '保存'}</button>
         {(!rejected || available) && <button className="companion-button is-primary" type="button"
           disabled={blocked || !available || missing || badFrom || instruction !== undefined || ((!!saved?.needsUpdate || blockedPrivacy) && !edits && !card.revisionId)}
-          onClick={() => execute({ op: 'outgoingPreview', location, draft }, () => {
+          onClick={() => execute({ op: sendDirect ? 'outgoingSend' : 'outgoingPreview', location, draft }, () => {
             setPanel(undefined); setEdits(undefined); setUndo(undefined);
-          })}>{pending === 'outgoingPreview' ? '正在打开…' : rejected && !edits ? `重新核对${version}` : '核对发送内容'}</button>}
+          })}>{pending === 'outgoingSend' ? '正在发送…' : sendDirect ? rejected ? '重试发送' : '发送' :
+            pending === 'outgoingPreview' ? '核对中…' : rejected && !edits ? '重新核对' : '核对发送'}</button>}
       </div>
     </footer>
     {issue}

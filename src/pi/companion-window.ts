@@ -11,7 +11,7 @@ import {
 } from './companion-window-contract';
 import type { ContinuousAudioEvent } from './continuous-audio';
 import type { VoiceActionRequest, VoiceReference, VoiceSignal } from './personal-voice-contract';
-import { PersonalVoiceService, type VoiceActionTurn, type VoiceDevice, type VoiceOutgoing } from './personal-voice-service';
+import { PersonalVoiceService, type VoiceActionTurn, type VoiceApprovalHost, type VoiceDevice, type VoiceOutgoing } from './personal-voice-service';
 import type { Message } from './shared';
 import { overlayBounds, type OverlayDraft, type OverlayOperation } from './companion-window-contract';
 import type { FreefallSession, FreefallTicketPermission, VoiceAction } from './doro-mac-types';
@@ -50,6 +50,7 @@ export type CompanionWindowOptions = {
   endVoiceDesktop?: (owner: string, requests: ReadonlySet<string>, callId: string) => void;
   voiceActionTurn?: VoiceActionTurn;
   voiceOutgoing?: VoiceOutgoing;
+  voiceApproval?: VoiceApprovalHost;
   voiceBlocked: () => boolean;
   openMain: (draft?: OverlayDraft) => void;
   operation?: (owner: string) => OverlayOperation | undefined;
@@ -180,6 +181,7 @@ export class CompanionWindow {
       endVoiceDesktop: options.endVoiceDesktop,
       actionTurn: options.voiceActionTurn,
       outgoing: options.voiceOutgoing,
+      approval: options.voiceApproval,
       send: turn => {
         const scope = this.scope;
         if (!scope || scope.owner !== turn.ownerId || this.visibleOwner() !== turn.ownerId) throw expired();
@@ -195,6 +197,7 @@ export class CompanionWindow {
   }
 
   get isVoiceActive() { return this.voice.active || !!this.dictation; }
+  desktopStopped(owner:string,request?:string){ this.voice.desktopStopped(owner,request); }
   currentCall(owner: string, requestId: string) { return this.voice.currentCall(owner, requestId); }
   announce(owner: string, callId: string, receiptId: string, text: string) {
     return this.voice.announce(owner, callId, receiptId, text);
@@ -835,6 +838,12 @@ export class CompanionWindow {
       case 'resume':
         if (!win.isFocused() || this.options.voiceBlocked() || this.restricted(scope.owner)) throw Error('请先结束已有语音输入。');
         input = { ...keys, op: 'resume' };
+        break;
+      case 'approval':
+        if (!win.isFocused() || this.restricted(scope.owner) || !raw.approvalId ||
+            typeof raw.approvalId !== 'string' || raw.approvalId.length > 200 ||
+            (raw.decision !== 'allow' && raw.decision !== 'deny')) throw expired();
+        input = { ...keys, op:'approval', approvalId: raw.approvalId, decision: raw.decision };
         break;
       case 'finish':
       case 'close': input = { ...keys, op: 'close' }; break;

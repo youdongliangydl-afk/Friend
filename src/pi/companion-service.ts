@@ -9,8 +9,8 @@ import { createPersonalMatterPause } from './personal-matter-pause-adapter';
 import { personalMatterPauseSpeech } from './personal-matter-pause';
 import { personalMatterPauseIntent, type PersonalMatterPauseTarget } from './personal-matter-pause-contract';
 import { PersonalInvitationService } from './companion-invitations';
-import { watchRequest, watchSupplement, type WatchRequest } from './renderer/personal-watch';
-import { meetingDraft, meetingSupplement } from './renderer/personal-meeting-draft';
+import { watchOptions, watchRequest, watchSupplement, type WatchRequest } from './renderer/personal-watch';
+import { delegatedMeetingScope, meetingDraft, meetingSupplement } from './renderer/personal-meeting-draft';
 import type { PiHost } from './host';
 import { wakeConflict } from './shortcut-conflicts';
 import type { Manager } from './manager';
@@ -31,7 +31,7 @@ import { companionModelRoute } from './companion-model';
 import { CompanionDataService } from './companion-data';
 import { Preparations } from './companion-preparations';
 import { CompanionOutgoing } from './companion-outgoing';
-import { outgoingDraftTurn, outgoingReviewIntent, outgoingStatusIntent } from './companion-outgoing-dialogue';
+import { outgoingDraftTurn, outgoingReviewIntent, outgoingSendIntent, outgoingStatusIntent } from './companion-outgoing-dialogue';
 import { outgoingReplyEligible } from './companion-outgoing-contract';
 import { reviseOutgoingBody } from './companion-outgoing-revision';
 import { CompanionScheduler, rankByCurrentActivity } from './companion-scheduler';
@@ -135,6 +135,7 @@ export class CompanionService {
       work:input=>runPrivateWork({host,...input}),
     });
     this.outgoing=new CompanionOutgoing(db,{
+      automatic:owner=>this.automatic(owner),
       messages:owner=>this.host.view(owner).messages,
       linkedCurrent:(owner,anchor)=>this.invitations.linkedCurrent(owner,anchor),
       onDiscardLinkedCorrection:(owner,anchor,original)=>this.invitations.discardCorrection(owner,anchor,original),
@@ -194,6 +195,7 @@ export class CompanionService {
       },
     });
     this.invitations=new PersonalInvitationService(db,{
+      automatic:owner=>this.automatic(owner),
       held:(owner,id)=>this.matterPauses.held(owner,{kind:'invitation',id}),
       live:owner=>this.interactive(owner),
       stamp:owner=>{
@@ -213,6 +215,7 @@ export class CompanionService {
       changed:dep.changed,
     },this.outgoing);
     this.replyWatches=new CompanionReplyWatches(db,{
+      automatic:owner=>this.automatic(owner),
       watches:this.watches,prefs:owner=>this.policy.get(owner),binding:(owner,kind)=>this.events.binding(owner,kind),
       submissionAt:(owner,anchor)=>this.outgoing.replySubmissionAt(owner,anchor),
       submission:(owner,id)=>this.outgoing.replySubmission(owner,id),
@@ -226,6 +229,7 @@ export class CompanionService {
       invalidateAlternatives:(owner,anchor)=>this.outgoing.invalidateUnsentCorrections(owner,anchor),
     });
     this.matterPauses=createPersonalMatterPause(db,{
+      automaticResume:owner=>this.automatic(owner),
       manager,watches:this.watches,scheduler:this.scheduler,outgoing:this.outgoing,changed:dep.changed,
       current:owner=>this.interactive(owner),
       watchResumeAuthorized:(owner,id)=>this.replyWatches.resumeAuthorized(owner,id),
@@ -396,14 +400,28 @@ export class CompanionService {
     return {text:JSON.stringify({...goal,results:goal.results.slice(-3)}),categories:['chat'],
       current:()=>this.goals.get(owner,goal.id)?.version===goal.version};
   }
-  async reviewOutgoing(owner:string,current:()=>boolean=()=>true) {
+  automatic(owner:string) {
+    return this.interactive(owner)&&this.host.catalog.get(owner).permission==='allPermissions';
+  }
+  async reviewOutgoing(owner:string,current:()=>boolean=()=>true,send=false) {
     const live=()=>current()&&this.current(owner)&&!this.deleting&&!this.dep.locked()&&!this.dep.privateDesktop?.();
     if(!live())throw changed();
     try{
       const recent=this.currentMatter;
       if(recent?.owner===owner&&recent.target.kind==='invitation'&&Date.now()-recent.at<10*60_000){
         const item=this.invitations.get(owner,recent.target.id);
-        if(item)return await this.outgoing.reviewLinked(owner,item.outgoingAnchor??item.anchor,live);
+        if(item){
+          const anchor=item.outgoingAnchor??item.anchor;
+          if(send){
+            const sent=await this.outgoing.deliverPrepared(owner,live,anchor);
+            if(sent!==undefined)return sent;
+          }
+          return await this.outgoing.reviewLinked(owner,anchor,live);
+        }
+      }
+      if(send){
+        const sent=await this.outgoing.deliverPrepared(owner,live);
+        if(sent!==undefined)return sent;
       }
       return await this.outgoing.review(owner,this.host.view(owner).messages,live);
     }
@@ -411,8 +429,28 @@ export class CompanionService {
   }
   cancelOutgoingReview(owner:string) {
     this.check(owner);
+    this.invitations.cancelAutomaticSend(owner);
     this.outgoing.cancelReview(owner);
     this.dep.changed();
+  }
+  private async proposeWatch(owner:string, ask: WatchRequest, current:()=>boolean) {
+    this.pendingWatch=ask;
+    this.currentMatter=undefined;
+    if(ask.meeting && current() && this.automatic(owner)){
+      const revision=this.policy.revision(owner);
+      const scope=delegatedMeetingScope(ask,this.contacts.choices(this.contactAccess(owner)),watchOptions(this.view(owner)));
+      if(scope && current()){
+        try{
+          await this.command({owner,revision,command:{op:'watchCreate',anchor:ask.anchor,...scope}});
+        }catch{
+          if(!current())throw changed();
+        }
+        if(this.watches.list(owner).some(item=>item.anchor===ask.anchor&&item.state==='active'))
+          return '已开始跟进'+scope.title+'。';
+      }
+    }
+    this.dep.changed();
+    return this.pendingSpeech(ask);
   }
   private pendingSpeech(ask: WatchRequest) {
     if (ask.meeting) {
@@ -461,13 +499,21 @@ export class CompanionService {
     this.voiceTurn=callId?{owner,callId,requestId}:undefined;
     if(personalMatterPauseIntent(text)){
       const target= matterId ? {kind:'matter' as const,id:matterId} : recent;
-      const result=await this.matterPauses.controlTurn(owner,text,target);
+      const result=await this.matterPauses.controlTurn(owner,text,target,current);
       if(!result)return;
       if(!current())throw changed();
       if((result==='select'||result==='empty')&&!voice)throw Error(personalMatterPauseSpeech(result));
       return personalMatterPauseSpeech(result);
     }
     if(matterId){this.invitations.forgetCurrent(owner);return;}
+    const sent=await this.outgoing.deliverDirect(owner,requestId,text,current);
+    if(sent!==undefined){
+      this.invitations.cancelAutomaticSend(owner);
+      this.dep.changed();
+      if(!voice&&!this.outgoing.hasDirectReceipt(owner,requestId))throw Error(sent);
+      return sent;
+    }
+    if(!current())throw changed();
     const list=this.rosterOnce.turn(owner,requestId,text,{current});
     if(list){
       this.invitations.forgetCurrent(owner);
@@ -489,7 +535,7 @@ export class CompanionService {
       if(this.replyWatches.offer(owner,text,this.host.view(owner).messages,outgoing,receipt?.id)){
         this.dep.changed();
         this.invitations.forgetCurrent(owner);
-        return '请核对回复范围和截止时间。';
+        return this.replyWatches.delegationStarted(owner,this.host.view(owner).messages,outgoing,receipt?.id)?'已开始跟进回复。':'请核对回复范围和截止时间。';
       }
       if(invite){
         if(voice)return '请核对收件人和回复来源。';
@@ -502,7 +548,7 @@ export class CompanionService {
       const updated=answer?{...pending,supplemented:[...pending.supplemented??[],answer]}:watchSupplement(pending,text);
       if(updated){
         this.invitations.forgetCurrent(owner);
-        this.pendingWatch=updated;this.dep.changed();return this.pendingSpeech(updated);
+        return this.proposeWatch(owner,updated,current);
       }
     }
     const proposal=watchRequest(owner,text);
@@ -512,10 +558,7 @@ export class CompanionService {
         throw Error('请先核对上一条跟进安排。');
       }
       this.invitations.forgetCurrent(owner);
-      this.pendingWatch=proposal;
-      this.currentMatter=undefined;
-      this.dep.changed();
-      return this.pendingSpeech(proposal);
+      return this.proposeWatch(owner,proposal,current);
     }
     const item=await this.invitations.actionTurn(owner,requestId,text,current);
     if(!current())throw changed();
@@ -562,7 +605,7 @@ export class CompanionService {
     }
     const review=options.allowPreference&&!chip&&outgoingReviewIntent(text);
     if(review==='review'){
-      void this.reviewOutgoing(owner).catch(()=>{ /* Superseded, locked or already processing. */ });
+      void this.reviewOutgoing(owner,undefined,outgoingSendIntent(text)).catch(()=>{ /* Superseded, locked or already processing. */ });
       return;
     }
     if(review==='cancel'){this.cancelOutgoingReview(owner);return;}
@@ -596,7 +639,7 @@ export class CompanionService {
       return;
     }
     const chatOnce=this.host.modelTurn?.pending(session,requestId);
-    if(!chatOnce&&!this.allows(session,session.profileId,['chat']))throw Error(modelHelp);
+    if(!chatOnce&&!this.allows(session,session.profileId,['chat']))throw Object.assign(Error(modelHelp),{code:'modelScope'});
     if(chip){
       if(!chip.current()||!this.allowsReference(session,chip.categories,chatOnce))throw Error('当前模型未获准使用这份引用，请在「外部模型」中检查。');
       if(this.contexts.has(requestId))throw changed();
@@ -781,7 +824,10 @@ export class CompanionService {
     switch(c.op){
       case 'view': return this.view(owner);
       case 'update':
-        check();this.settings(owner,c.patch);
+        check();
+        if(c.reuseProactiveGrant && (c.patch.proactive!==true||c.patch.proactiveConsent!==undefined||
+           this.policy.get(owner).proactiveConsent!=='granted'))throw Error('主动工作授权已变更');
+        this.settings(owner,c.patch);
         if(c.patch.proactive===true)this.scheduler.tick(owner,true);
         break;
       case 'contactChoices':{
@@ -811,8 +857,7 @@ export class CompanionService {
           {...ask,supplemented:[...ask.supplemented??[],answer]} : watchSupplement(ask,c.text);
         if(!next)throw Error('请先核对当前跟进安排。');
         this.invitations.forgetCurrent(owner);
-        this.pendingWatch=next;
-        this.currentMatter=undefined;
+        await this.proposeWatch(owner,next,()=>this.interactive(owner)&&this.policy.revision(owner)===revision);
         break;
       }
       case 'dismissWatchProposal':
@@ -843,7 +888,7 @@ export class CompanionService {
       case 'matterPause':
         check();
         if(!this.interactive(owner))throw changed();
-        await this.matterPauses.command(owner,c);
+        await this.matterPauses.command(owner,c,()=>this.interactive(owner)&&this.policy.revision(owner)===revision);
         this.currentMatter={owner,target:c.target,at:Date.now()};
         break;
       case 'watchCreate':
@@ -1075,7 +1120,7 @@ export class CompanionService {
         return {...view,outgoing:{...view.outgoing!,revisionText}};
       }
       case 'outgoingFindRecipients':case 'outgoingChooseRecipient':case 'outgoingRestore':case 'outgoingDiscardCorrection':
-      case 'outgoingInquiry':case 'outgoingSave':case 'outgoingPreview':case 'outgoingConfirm':
+      case 'outgoingInquiry':case 'outgoingSave':case 'outgoingPreview':case 'outgoingSend':case 'outgoingRetry':case 'outgoingConfirm':
       case 'outgoingCancel':case 'outgoingVerify':case 'outgoingStop':
         check();
         try { await this.outgoing.command(owner,c); }

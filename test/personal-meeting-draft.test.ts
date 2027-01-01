@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { meetingDraft, meetingSupplement, parseMeetingRequest } from '../src/pi/renderer/personal-meeting-draft';
+import { delegatedMeetingScope, meetingDraft, meetingSupplement, parseMeetingRequest } from '../src/pi/renderer/personal-meeting-draft';
 
 const now = +new Date(2026, 11, 30, 10);
 const people = [
@@ -20,6 +20,23 @@ test('speaking or typing a group request fills only the explicit agenda, people 
   assert.equal(draft.duration, undefined);
   assert.equal(draft.deadline, undefined);
   assert.equal(draft.day, '2027-01-02');
+});
+
+test('036 a complete F06 delegation starts with exact existing sources and leaves missing or ambiguous scope open', () => {
+  const request = { created: now, title: '帮我协调一下周六青禾读书会三个人的时间，场地林岚、领读周宁、签到陈禾，一个半小时，跟进到周五下午六点。' };
+  const contacts = people.map(({ name }, index) => ({ name, label: name, sender: `ou_person${index}`, direct: true,
+    target: { kind: 'lark' as const, object: `oc_room${index}` } }));
+  const eligible = contacts.map(item => item.target);
+  const result = delegatedMeetingScope(request, contacts, eligible, now);
+  assert.equal(result?.meeting.day, '2027-01-02');
+  assert.equal(result?.meeting.duration, 90);
+  assert.equal(result?.deadline, +new Date(2027, 0, 1, 18));
+  assert.deepEqual(result?.meeting.parties.map(item => [item.name, item.role, item.sender]),
+    people.map(({ name, role }, index) => [name, role, `ou_person${index}`]));
+  assert.deepEqual(result?.targets, eligible.map(target => ({ ...target, filter: '青禾读书会' })));
+  assert.equal(delegatedMeetingScope(request, contacts, eligible.slice(1), now), undefined);
+  assert.equal(delegatedMeetingScope(request, [...contacts, { ...contacts[0], sender: 'ou_other' }], eligible, now), undefined);
+  assert.equal(delegatedMeetingScope({ ...request, title: request.title.replace('，跟进到周五下午六点', '') }, contacts, eligible, now), undefined);
 });
 
 test('competing dates and durations or an unspecified morning/evening leave decisions open', () => {

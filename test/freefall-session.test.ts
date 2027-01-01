@@ -266,8 +266,7 @@ test('the pause hint is limited to explicit desktop drafts and settings distingu
     screenCapture:false, inputMonitoring:true, policy:{ control:'off' as const, visual:false, mail:'off' as const } };
   const empty = computerCapabilities(state);
   assert.equal(empty.off,true);
-  assert.equal(empty.ability,'窗口读取和控制不可用。');
-  assert.match(empty.preferences,/均关闭/);
+  assert.equal(empty.missing,'键鼠控制未授权');
   const enabled = computerCapabilities({...state, policy:{ ...state.policy, control:'interact', foreground:true, visual:true }});
   assert.equal(enabled.off,false);
   assert.equal(enabled.missing,'键鼠控制未授权 · 录屏未授权');
@@ -275,13 +274,10 @@ test('the pause hint is limited to explicit desktop drafts and settings distingu
   const missing = computerCapabilities({...state, accessibility:false, inputMonitoring:false,
     freefallReady:false, policy:{...state.policy,control:'interact',foreground:true,visual:true}});
   assert.equal(missing.missing,'辅助功能未授权 · 电脑控制组件未就绪 · 键鼠控制未授权 · 输入监控未授权 · 录屏未授权');
-  assert.equal(missing.ability,empty.ability);
   const permitted = computerCapabilities({...state,inputPosting:true,screenCapture:true,
     screenModel:{label:'本机样例',destination:'local',vision:true,granted:true,readable:true},
     policy:{...state.policy,control:'interact',foreground:true,visual:true,screenPerception:true}});
   assert.equal(permitted.missing,'');
   assert.equal(permitted.screenReady,true);
-  assert.match(permitted.ability,/前台操作需在主对话确认范围.*明确要求后可共享目标窗口截图/);
-  assert.match(enabled.ability,/不能代你使用前台键鼠/);
-  assert.doesNotMatch(enabled.ability,/可共享/);
+  assert.match(permitted.model,/本机样例.*本机.*视觉资料已授权/);
 });

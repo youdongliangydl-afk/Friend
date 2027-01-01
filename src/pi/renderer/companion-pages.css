@@ -116,7 +116,7 @@
 .companion-preview-footer { margin-block: 13px 0; }
 .companion-preview-footer p { margin: 0; color: var(--pi-secondary); }
 .companion-prepared__empty {
-  min-height: clamp(258px, 54vh, 402px);
+  min-height: clamp(112px, 24vh, 186px);
   display: grid;
   align-content: center;
   justify-items: center;
@@ -124,10 +124,8 @@
   text-align: center;
   color: var(--pi-secondary);
 }
-.companion-prepared__empty > svg { width: 32px; height: 32px; margin-bottom: 10px; }
 .companion-prepared__empty h2 { margin: 0 0 4px; font-weight: 600; font-size: 16px; color: var(--pi-ink); }
-.companion-prepared__empty p { margin: 0; font-size: 14px; }
-.companion-prepared__empty .companion-button { margin-top: 16px; }
+.companion-prepared__empty .companion-button { margin-top: 6px; }
 .companion-prepared__footnote { margin: 0; padding-top: 16px; border-top: 1px solid var(--companion-edge); color: var(--pi-secondary); }
 
 .companion-doc { min-width: 0; font-size: var(--appearance-size, 14px); line-height: 1.6; }

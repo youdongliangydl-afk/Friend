@@ -36,6 +36,7 @@ function fixture() {
   const invalidated: string[] = [];
   const status = new Map<string, CompanionOutgoingReceipt['status']>();
   const correction: [string, string][] = [];
+  const automaticSends: string[] = [];
   let changed = 0;
   let wait: (() => Promise<void>) | undefined;
   const dep: InvitationDependencies = {
@@ -75,11 +76,50 @@ function fixture() {
       outgoing.prepareLinkedDraft(who, anchor, draft, checked);
     },
     view: () => ({ available: ['lark'] as const }),
+    deliverPrepared: async (_who: string, current: () => boolean, anchor: string) => {
+      if (!current()) return;
+      automaticSends.push(anchor);
+      status.set(anchor, 'accepted');
+      return '飞书已接收。';
+    },
   };
   const service = new PersonalInvitationService(db, dep, outgoing);
-  return { config, dep, db, outgoing, reads, writes, rules, invalidated, status, correction, service, source,
+  return { config, dep, db, outgoing, reads, writes, rules, invalidated, status, correction, service, source, automaticSends,
     changed: () => changed, wait: (callback: () => Promise<void>) => { wait = callback; } };
 }
+
+test('036 explicit invitation authorization survives only a scoped missing-input answer and can be cancelled', async () => {
+  const live = fixture();
+  live.dep.automatic = () => true;
+  live.config.calendar = 'fail';
+  const pending = await live.service.actionTurn(owner, 'pending', request);
+  equal(pending?.status, 'needs_input');
+  deepEqual(live.automaticSends, []);
+  const complete = await live.service.actionTurn(owner, 'clarify', '周六下午一点半我有空');
+  equal(complete?.summary, '飞书已接收。');
+  deepEqual(live.automaticSends, [pending!.anchor]);
+  live.db.close();
+
+  const revoked = fixture();
+  revoked.dep.automatic = () => true;
+  revoked.config.calendar = 'fail';
+  await revoked.service.actionTurn(owner, 'pending', request);
+  revoked.service.cancelAutomaticSend(owner);
+  equal((await revoked.service.actionTurn(owner, 'clarify', '周六下午一点半我有空'))?.status, 'review');
+  deepEqual(revoked.automaticSends, []);
+  revoked.db.close();
+});
+
+test('036 an invitation ending in a draft, hold, preview, or changed recipient cannot dispatch', async () => {
+  for (const change of ['只拟不发', '暂时别发', '取消发送', '发之前给我看', '等我确认再发', '改发给小叶',
+    '别急着发', '到明天再发', '我说好再发送', '只是草稿']) {
+    const f = fixture();
+    f.dep.automatic = () => true;
+    await f.service.actionTurn(owner, 'ambiguous', `${request.slice(0, -1)}，${change}。`);
+    deepEqual(f.automaticSends, [], change);
+    f.db.close();
+  }
+});
 
 test('a direct request reads only its bound sources and builds one linked draft from complete same-turn coverage', async () => {
   const f = fixture();

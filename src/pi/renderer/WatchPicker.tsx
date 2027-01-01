@@ -160,7 +160,7 @@ export function WatchPicker({
                 spellCheck={false}
                 disabled={disabled}
                 value={query}
-                placeholder="名称或 ID"
+                placeholder="搜索会话"
                 onKeyDown={handleKeyDown}
                 onChange={(event) => {
                   setQuery(event.target.value);
@@ -226,9 +226,6 @@ export function WatchPicker({
                 >
                   <span className="watch-picker-chat-name">{chat.name || '未命名会话'}</span>
                   <span className="watch-picker-chat-kind">{chat.kind === 'group' ? '群聊' : '单聊'}</span>
-                  <code className="watch-picker-chat-id" title={chat.id}>
-                    {chat.id}
-                  </code>
                 </li>
               ))}
             </ul>
@@ -240,7 +237,7 @@ export function WatchPicker({
             <p className="watch-picker-status">没有匹配的会话</p>
           )}
           {!loading && !error && more && (
-            <p className="watch-picker-more">仅显示部分会话</p>
+            <p className="watch-picker-more">还有会话未加载</p>
           )}
         </section>
       )}

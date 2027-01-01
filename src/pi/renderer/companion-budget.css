@@ -10,7 +10,6 @@
   margin-inline-start: auto;
 }
 .companion-settings .cmp-budget small,
-.companion-settings .cmp-budget-edit > span,
 .companion-settings .cmp-budget-stats {
   color: var(--pi-secondary);
   font-size: 13px;
@@ -18,8 +17,8 @@
 }
 .companion-settings .cmp-budget .cmp-card {
   display: grid;
-  gap: 16px;
-  padding: 24px 20px 20px;
+  gap: 10px;
+  padding: 14px 16px;
 }
 .companion-settings .cmp-budget .cmp-budget-edit input {
   width: 118px;
@@ -52,4 +51,4 @@
   color: var(--pi-warning);
   font-size: 13px;
 }
-.companion-settings .cmp-budget > .cmp-note { margin: 10px 0 0; }
+.companion-settings .cmp-budget :is([role="alert"], .cmp-budget-warning) { margin: 0; }

@@ -2,12 +2,13 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 're
 import type { VoiceActionRequest,VoiceSignal,VoiceReference,VoiceControlsResult,VoiceInvitationTarget } from '../personal-voice-contract';
 import type { DeliveryReaderHandle } from './DeliveryReader';
 import type { ReaderEntry } from './delivery-reader';
-import { VoicePrompt, returnToDraft } from './VoicePrompt';
+import { VoiceApprovalCard, VoicePrompt, returnToDraft, type CallApproval } from './VoicePrompt';
 import { VoiceCaption } from './VoiceCaption';
 import './personal-voice.css';
 import './voice-reading.css';
 
 type UIState=Extract<VoiceSignal,{type:'state'}>;
+type CallControl=Exclude<VoiceActionRequest['op'],'start'|'context'|'navigated'|'approval'>;
 type Options={
   owner?:string;
   privateStep?:boolean;
@@ -41,6 +42,7 @@ export function usePersonalVoice(opts:Options) {
   const [lookup,checking]=useState<{ticket:string;title:string}>();
   const [reader,setReader]=useState<ReaderEntry>();
   const [state,set]=useState<UIState>();
+  const [approval,setApproval]=useState<CallApproval>();
   const [manual,setManual]=useState('');
   const [error,fail]=useState('');
   const [focus,setFocus]=useState(false);
@@ -61,15 +63,15 @@ export function usePersonalVoice(opts:Options) {
     return {taskId:reader.taskId};
   };
   const getScope=useRef(scope);getScope.current=scope;
-  const call=async(op:VoiceActionRequest['op']):Promise<VoiceControlsResult>=>{
+  const call=async(op:CallControl):Promise<VoiceControlsResult>=>{
     const keys=current.current;if(!keys)return {};fail('');
     try{
-      return await window.friendPi.personalVoice({op,...keys} as VoiceActionRequest);
+      return await window.friendPi.personalVoice({op,...keys});
     }catch(e){if(keys===current.current)fail(message(e)??'通话不可用。');return {}}
   };
   useLayoutEffect(()=>{
     const owner=opts.owner;
-    set(undefined);setManual('');fail('');setFocus(false);setNotice(false);setInvitation(undefined);setReader(undefined);retryText('');omitted.current=undefined;
+    set(undefined);setApproval(undefined);setManual('');fail('');setFocus(false);setNotice(false);setInvitation(undefined);setReader(undefined);retryText('');omitted.current=undefined;
     if(!owner||!window.friendPi.voiceEvent)return;
     const release=()=>{
       const keys=current.current;current.current=undefined;
@@ -85,8 +87,12 @@ export function usePersonalVoice(opts:Options) {
         case 'state':
           set(e);
           if(e.mode==='transcribing')pendingNav.current='';
-          if(e.mode==='muted'||e.mode==='offline'||e.mode==='ending'){pendingNav.current='';level.current=0}
-          if(e.mode==='ended'||e.mode==='error'){current.current=undefined;invitationCall.current=false;pendingNav.current='';setManual('');setFocus(false);level.current=0}
+          if(e.mode==='muted'||e.mode==='offline'||e.mode==='reconnect'||e.mode==='ending'){pendingNav.current='';level.current=0;setApproval(undefined)}
+          if(e.mode==='ended'||e.mode==='error'){current.current=undefined;invitationCall.current=false;pendingNav.current='';setApproval(undefined);setManual('');setFocus(false);level.current=0}
+          break;
+        case 'approval':
+          setApproval(e.approval);
+          if(e.approval){setManual('');pendingNav.current=''}
           break;
         case 'manual':
           setManual(e.text ?? '');
@@ -115,7 +121,7 @@ export function usePersonalVoice(opts:Options) {
     };
     const remove=window.friendPi.voiceEvent(e=>{void event(e).catch(()=>{if(current.current?.token===e.token)fail('当前资料已变化，请重新选择。')})});
     const offline=()=>{void call('offline')},online=()=>{void call('online')};
-    const visibility=()=>{if(document.hidden&&current.current){release();set(undefined);setFocus(false);setManual('')}};
+    const visibility=()=>{if(document.hidden&&current.current){release();set(undefined);setApproval(undefined);setFocus(false);setManual('')}};
     window.addEventListener('offline',offline);window.addEventListener('online',online);
     window.addEventListener('pagehide',release);document.addEventListener('visibilitychange',visibility);
     return ()=>{
@@ -155,8 +161,8 @@ export function usePersonalVoice(opts:Options) {
     const token=crypto.randomUUID();
     const keys=current.current={ownerId,token};
     invitationCall.current=!!invitation;
-    fail('');setNotice(false);setInvitation(undefined);setStartAt(Date.now());elapsed(0);setFocus(false);
-    set({...keys,type:'state',mode:'starting',label:'正在准备通话'});
+    fail('');setNotice(false);setInvitation(undefined);setApproval(undefined);setStartAt(Date.now());elapsed(0);setFocus(false);
+    set({...keys,type:'state',mode:'starting',label:'正在接通'});
     try{
       await window.friendPi.personalVoice({...keys,op:'start',...(invitation?{invitation}:{reference:getScope.current()})});
     }catch(e){
@@ -181,7 +187,14 @@ export function usePersonalVoice(opts:Options) {
       void window.friendPi.personalVoice({...keys,op:'navigated',ticket:lookup.ticket,result:'cancelled'}).catch(()=>{});
     },
   } : undefined;
-  return {state,active,manual,focus,error,notice,invitation,retry,level,seconds,call,draft,privateStep:opts.privateStep,
+  return {state,active,manual,focus,error,notice,invitation,retry,level,seconds,call,draft,privateStep:opts.privateStep,approval,
+    async decideApproval(approvalId:string, decision:'allow'|'deny') {
+      const keys=current.current;
+      if (!keys || approval?.id !== approvalId || !document.hasFocus()) return;
+      fail('');
+      try { await window.friendPi.personalVoice({...keys,op:'approval',approvalId,decision}); }
+      catch (e) { if(keys===current.current)fail(message(e)??'请重试'); throw e; }
+    },
     ...(opening && {opening}),
     revealChat() { latest.current.reader.current?.close(); setFocus(false); },
     setFocus: (value: boolean) => {
@@ -268,26 +281,17 @@ type Prompt = {
 function PersonalPrompt({call,prompt}:{call:CallModel;prompt?:Prompt}) {
   const [omit, withoutReference] = useState(false);
   const reference = call.invitation ? undefined : prompt?.reference;
-  const keep = [
-    prompt?.draft && '1 份草稿',
-    prompt?.attachments && prompt.attachments + ' 个附件',
-  ].filter(Boolean).join('和');
-  const model = prompt?.model || '当前模型';
-  const title = call.invitation ? '口述补充' : reference && !omit ? '通话里接着问' : keep ? '开始语音通话？' : '和个人助理通话';
+  const title = call.invitation ? '口述补充' : '语音通话';
   return <VoicePrompt className="pv-notice" label={title}
     disabled={prompt?.disabled || (!omit && reference?.invalid)}
     cancel={()=>{call.dismiss();returnToDraft(prompt?.input.current ?? null)}}
-    cancelLabel={reference?'取消':keep?'暂不开启':'稍后再说'}
     start={()=>void call.begin(omit)} startLabel="开始通话">
-    <header><Glyph icon="wave"/><strong>{title}</strong><small>尚未收音</small></header>
-    {reference && <div className="pv-preflight" data-file={reference.file || undefined}>
-      <b>{omit ? '本次通话不带引用' : reference.title}</b>
+    <header><Glyph icon="wave"/><strong>{title}</strong>{prompt?.model && <small>{prompt.model}</small>}</header>
+    {reference && <div className="pv-preflight" data-file={reference.file || undefined} data-omitted={omit || undefined}>
+      <b>{reference.title}</b>
       {!omit && reference.meta && <span>{reference.meta}</span>}
       <button type="button" onClick={()=>withoutReference(!omit)}>{omit?'恢复引用':'不带引用'}</button>
     </div>}
-    {keep && <div className="pv-preflight">{keep}留在输入框，不随通话发送。</div>}
-    {call.invitation ? <p>在本机转写。首句补充这份邀约，后续通话使用 {model}。</p> :
-      <p>在本机转写。说完一句，文字{reference&&!omit?'会连同'+(reference.file?'这版文件':'事项')+'的引用':''}发给 {model}，回复会读出。<br/>操作电脑需单独授权。挂断后停止收音和前台操作，后台工作继续。</p>}
   </VoicePrompt>;
 }
 
@@ -308,7 +312,7 @@ function VoiceContent({call,floating}:{call:CallModel;floating:boolean}){
   if(!active&&!call.notice&&!error&&!state&&!call.retry)return null;
   if(!active&&floating&&state?.mode!=='ended')return null;
   if (call.privateStep && active) return <div className="pv-note" role="status">
-    <Glyph icon="muted"/><span>私密场景 · 已暂停</span>
+    <Glyph icon="muted"/><span>通话已暂停</span>
     <button type="button" onClick={() => void call.call('close')}>结束通话</button>
   </div>;
   const close=<button type="button" aria-label="收起语音提示" className="pv-icon" onClick={call.dismiss}><Glyph icon="x"/></button>;
@@ -317,11 +321,11 @@ function VoiceContent({call,floating}:{call:CallModel;floating:boolean}){
     {state?.issue==='assets'&&<button type="button" onClick={call.settings}>打开设置</button>}{close}</div>;
   const controls = (
     <div className="pv-actions">
-      {speaking&&<button type="button" className="pv-icon" aria-label="只停播" title="只停播，不停止工作" onClick={()=>void call.call('interrupt')}><Glyph icon="pause"/>{big&&"只停播"}</button>}
+      {speaking&&<button type="button" className="pv-icon" aria-label="只停播" title="只停播" onClick={()=>void call.call('interrupt')}><Glyph icon="pause"/>{big&&"只停播"}</button>}
       {!busy&&(muted?<button type="button" className="pv-resume" onClick={()=>void call.call('resume')}>恢复通话</button>:
-        <button type="button" className="pv-icon" aria-label="静音" title="静音并停止收音" onClick={()=>void call.call('mute')}><Glyph icon="mic"/>{big&&"静音"}</button>)}
+        <button type="button" className="pv-icon" aria-label="静音" title="静音" onClick={()=>void call.call('mute')}><Glyph icon="mic"/>{big&&"静音"}</button>)}
       <button type="button" className="pv-icon" aria-label={big?'收起专注':'专注模式'} title={big?'收起专注':'专注模式'} onClick={()=>call.setFocus(!big)}><Glyph icon={big?'compact':'expand'}/>{big&&'收起'}</button>
-      <button type="button" aria-label="结束通话" title="结束通话并停止前台操作，后台工作继续" className="pv-icon pv-end" onClick={()=>void call.call('finish')}><Glyph icon="hang"/>{big&&"挂断"}</button>
+      <button type="button" aria-label="结束通话" title="结束通话" className="pv-icon pv-end" onClick={()=>void call.call('finish')}><Glyph icon="hang"/>{big&&"挂断"}</button>
     </div>
   );
   return <section className={'pv-bar'+(big?' pv-focus':'')+(floating?' pv-float':'')} data-voice={state.mode} data-call-error={!!error || undefined} aria-label="持续语音">
@@ -329,19 +333,18 @@ function VoiceContent({call,floating}:{call:CallModel;floating:boolean}){
     <div className="pv-row">
       {muted||busy?<Glyph icon="muted"/>:<Meter call={call} big={false}/>}
       {state.mode==='waiting' && !big && !floating && <span hidden className="pv-request-wave"><Glyph icon="wave"/></span>}
-      <strong>{state.mode==='waiting'&&state.label==='已提交'?'已听到你的请求':state.label}</strong><time>{timeLabel(call.seconds)}</time>
-      {state.mode==='transcribing'&&<small className="pv-wait">还没提交</small>}
+      <strong>{call.approval&&!busy&&!muted?'等你确认':state.mode==='waiting'&&state.label==='已提交'?'处理中':state.label}</strong><time>{timeLabel(call.seconds)}</time>
       {!big && controls}
     </div>
     {!big&&!floating&&<div data-freefall-status=""/>}
     {big&&!busy&&!muted&&<Meter call={call} big/>}
     {call.opening ? <div className="pv-lookup" role="status"><span>{call.opening.title}</span>
       <button type="button" onClick={call.opening.cancel}>取消打开</button></div> :
-      (error || state.subtitle || speaking || muted) && <VoiceCaption speaking={speaking} transcribing={state.mode==='transcribing'}
-      text={error||state.subtitle||(speaking?'正在朗读…':'麦克风已关。')}/>}
+      (error || state.subtitle && (!call.approval || state.mode==='transcribing')) && <VoiceCaption speaking={speaking} transcribing={state.mode==='transcribing'}
+      text={error||state.subtitle!}/>}
     {big && controls}
-    {(manual||call.retry)&&<div className="pv-check"><b>请在屏幕上核对 · 尚未执行</b><p>{manual||call.retry}</p>
-      <small>发送前请核对对象与范围。</small>
+    {call.approval&&!busy&&!muted&&<VoiceApprovalCard key={call.approval.id} approval={call.approval} decide={call.decideApproval}/>}
+    {!call.approval&&(manual||call.retry)&&<div className="pv-check"><p>{manual||call.retry}</p>
       <div><button type="button" onClick={()=>{call.dismiss();void call.call('discard')}}>取消操作</button>
       <button type="button" className="pv-primary" onClick={()=>void call.draft()}>转为文字草稿</button></div></div>}
   </section>;

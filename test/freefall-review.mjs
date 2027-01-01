@@ -74,7 +74,7 @@ try {
     const pixels=await surface.screenshot({path:join(out,filename),scale:'device',animations:'disabled'});
     let expected;
     if (scene==='Q103') {
-      assert.match(geometry.copy,/已听到你的请求.*待确认操作/s);
+      assert.match(geometry.copy,/处理中.*待确认操作/s);
       await button('查看请求').click();
       await page.waitForFunction(()=>document.querySelector('.pi-chat-scroll').scrollTop>0);
       assert.deepEqual(await events(),[]);
@@ -82,17 +82,17 @@ try {
       expected='stop';
     } else if(scene==='Q105') {
       assert.ok(!await page.locator('.ff-compact-permission').isVisible());
-      assert.match(geometry.copy,/尚未停止.*通话中/s);
+      assert.match(geometry.copy,/正在操作.*立即停止/s);
       await button('立即停止').click();
       expected='stop';
     } else if (scene==='Q106') {
       assert.match(geometry.copy,/重新确认.*活动日历.*向下滚动一页/s);
-      assert.ok(await button('单独恢复通话').isVisible());
+      assert.ok(await button('恢复通话').isVisible());
       if(theme==='light') {
         await button('仅允许本次').click();
         expected='allow-once';
       } else {
-        await button('单独恢复通话').click();
+        await button('恢复通话').click();
         expected='resume';
       }
     } else {

@@ -16,7 +16,8 @@ const { VoiceBar } = await import('../src/pi/renderer/PersonalVoice').finally(()
 function call(overrides: Partial<CallModel> = {}): CallModel {
   return {
     state: { type: 'state', ownerId: 'personal', token: 'fixture', mode: 'speaking', label: '助理在说', subtitle: '核对完成。' },
-    manual: '', error: '', retry: '', seconds: 10, focus: false, active: true, notice: false, privateStep: false,
+    manual: '', error: '', retry: '', seconds: 10, focus: false, active: true, notice: false, privateStep: false, approval:undefined,
+    decideApproval:async()=>{},
     level: {current: 0}, call: async () => ({}), draft: async () => {}, setFocus() {}, setReader() {},
     begin: async () => {}, start() {}, startInvitation() {}, invitation: undefined, dismiss() {}, settings() {}, revealChat() {}, reader: undefined, ...overrides,
   };
@@ -42,6 +43,16 @@ test('switching to a narrow floating preview keeps manual review and never grant
     call: call({ manual:'请核对文件范围。', state:{type:'state',mode:'muted',label:'已静音',ownerId:'personal',token:'fixture'} }),
     floating: true,
   }));
-  assert.match(html, /恢复通话.*结束通话.*尚未执行.*请核对文件范围。.*发送前请核对对象与范围。.*取消操作.*转为文字草稿/s);
-  assert.doesNotMatch(html, /只停播|确认发送|确认执行/);
+  assert.match(html, /恢复通话.*结束通话.*请核对文件范围。.*取消操作.*转为文字草稿/s);
+  assert.doesNotMatch(html, /只停播|确认发送|确认执行|尚未执行|发送前请核对对象与范围/);
+});
+
+test('the host approval shows the current action and bound target without revealing its id',()=>{
+  const approval={id:'opaque-signal',label:'永久删除 12 份文件？',target:'上个月的旧版导出',confirmLabel:'永久删除'};
+  const html = renderToStaticMarkup(createElement(VoiceBar, { call:call({approval,manual:'old draft',focus:true}) }));
+  assert.match(html,/等你确认.*永久删除 12 份文件？.*上个月的旧版导出.*取消.*永久删除/s);
+  assert.doesNotMatch(html,/opaque-signal|old draft|转为文字草稿/);
+  const hidden = renderToStaticMarkup(createElement(VoiceBar,{call:call({approval, privateStep:true})}));
+  assert.match(hidden,/通话已暂停/);
+  assert.doesNotMatch(hidden,/上个月|永久删除/);
 });

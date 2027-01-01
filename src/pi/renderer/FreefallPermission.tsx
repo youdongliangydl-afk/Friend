@@ -18,7 +18,7 @@ export function FreefallPermission({ ownerId, grant, onChange, compact }: {
       await window.friendPi.doroMac({ ownerId, token: grant.token, action: 'freefallRevoke' });
     } catch {
       setPending(false);
-      setError('授权已变化，请核对 Mac 设置。');
+      setError('授权已变化');
     }
     onChange?.();
   }

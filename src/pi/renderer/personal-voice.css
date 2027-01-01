@@ -35,10 +35,9 @@
 .pv-bar[data-voice=offline] .pv-row{color:light-dark(#99570b,#f2cb81)}
 .pv-note{padding:7px 12px;gap:6px;color:var(--pi-secondary);font-size:13px}
 .pv-note>span{flex:1;min-width:118px}
-.pv-notice p,.pv-check small{display:block;color:var(--pi-secondary);margin:4px 0 10px;line-height:1.55;font-size:13px}
 .pv-notice>div,.pv-check>div{justify-content:flex-end}
-.pv-check{background:var(--v-paper);margin-top:7px;padding:10px;border-radius:13px;max-height:28vh;overflow:auto}
-.pv-check p{margin:6px 0;white-space:pre-wrap}
+.pv-check{background:var(--v-paper);margin-top:5px;padding:8px 10px;border-radius:12px;max-height:28vh;overflow:auto}
+.pv-check p{margin:0 0 4px;white-space:pre-wrap}
 .pv-check button:not(.pv-primary),.pv-notice button:not(.pv-primary),.pv-note button:not(.pv-icon){
   font-size:13px;color:var(--v-blue);padding:5px 8px;cursor:pointer;background:transparent;border:none}
 .pi-manager-chat:has(.pv-focus){position:relative}
@@ -71,7 +70,7 @@
   margin:clamp(16px,7cqh,52px) 0 0;
 }
 .pv-focus .pv-icon { width:48px; height:48px; box-shadow:0 1px 10px #0000001c; }
-.pv-focus .pv-check { max-width:min(100%,560px); }
+.pv-focus :is(.pv-check,.voice-approval) { width:min(100%,560px); flex:none; }
 @container(max-width:400px){.pv-row{gap:5px}.pv-row time{display:none}.pv-row .pv-wave{width:48px;height:28px}
  .pv-actions{gap:4px}.pv-row .pv-icon{width:30px;height:30px}.pv-row .pv-resume{padding:5px 8px}}
 @media (max-width:1080px){.pi-manager-chat .pv-dial span{display:none}.pi-manager-chat .pv-dial{padding:7px}}
@@ -79,8 +78,6 @@
  @keyframes pv-in{from{opacity:.4;transform:translateY(4px)}}}
 .pv-live-badge{color:var(--pi-brand,light-dark(#215fce,#a4bfff));font-size:12px;background:var(--pi-accent,light-dark(#edf4ff,#1d3557));padding:4px 9px;border-radius:14px;white-space:nowrap}
 .pi-manager-chat:has(.pv-bar) .pi-composer:not(:focus-within) textarea:placeholder-shown{min-height:22px;max-height:26px}
-.pv-wait{font-size:12px;margin-left:auto}.pv-wait+.pv-actions{margin-left:0}
-@container(max-width:420px){.pv-wait{display:none}.pv-wait+.pv-actions{margin-left:auto}}
 .pv-dictate-label{display:none}
 @media(min-width:1140px){
  .pi-manager-chat .doro-voice-mic{width:auto;border-radius:16px;gap:3px}
@@ -154,7 +151,7 @@
   margin:0; order:1; max-width:min(37cqi,320px); max-height:3.15em;
   font-size:13px; color:var(--pi-secondary);
 }
-.pv-float .pv-check { order:3; flex:1 0 100%; min-width:0; max-height:min(26cqh,190px); }
+.pv-float :is(.pv-check,.voice-approval) { order:3; flex:1 0 100%; min-width:0; max-height:min(26cqh,190px); overflow:auto; }
 @container voice-document (max-width:600px) {
   .pv-doc-title .fr-navigation button { padding:4px; }
   .pv-doc-options .fr-tabs { gap:5px; flex:0 1 auto; }

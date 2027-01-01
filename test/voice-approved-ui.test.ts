@@ -111,7 +111,7 @@ function fixture() {
     stdin:{contents:source,resolveDir:process.cwd()+'/'+path,loader:'tsx'}, bundle:true,write:false,jsx:'automatic',
     format:'iife',loader:{'.css':'empty'},define:{'process.env.NODE_ENV':'"production"'},
   });
-  const styles=['delivery-reader','personal-voice','work-focus','voice-work','voice-reading']
+  const styles=['delivery-reader','personal-voice','work-focus','voice-work','voice-reading','voice-prompt']
     .map(name=>readFileSync(path+'/'+name+'.css','utf8')).join('\n');
   return {js:scripts.outputFiles[0].text,styles};
 }
@@ -135,7 +135,7 @@ if(executablePath)test('voice prompts, review, read-only checks and narrow capti
     const frame=()=>page.evaluate(()=>new Promise<void>(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
     await click('语音通话');
     const notice=page.locator('.pv-notice');
-    assert.match(await notice.innerText(),/1 份草稿和2 个附件/);
+    assert.doesNotMatch(await notice.innerText(),/留在输入框|Esc 返回|在本机转写|挂断后/);
     assert.match(await notice.innerText(),/第 3 版 · 刚看到第 2 页/);
     assert.match(await notice.innerText(),/selected-model/);
     assert.equal(await state('document.activeElement.textContent'),'取消');
@@ -151,7 +151,7 @@ if(executablePath)test('voice prompts, review, read-only checks and narrow capti
     await state("window.keys=requests.at(-1);personalEvent({...keys,type:'state',mode:'transcribing',label:'正在听你说',subtitle:'这里是一段连续语音。'.repeat(55)+'到最后一句'})");
     await state('p.setFocus(true)');
     const caption=page.locator('.pv-caption');
-    await page.getByText('还没提交').waitFor();
+    await page.getByText('正在听你说').waitFor();
     await frame();
     const atEnd=()=>caption.evaluate(n=>n.scrollHeight-n.scrollTop-n.clientHeight<3);
     assert.equal(await atEnd(),true);
@@ -163,6 +163,31 @@ if(executablePath)test('voice prompts, review, read-only checks and narrow capti
     await state("personalEvent({...keys,type:'state',mode:'speaking',label:'助理在说',subtitle:'这次一共两千零四十件，接下来核实退款。'})");
     await page.getByText('2,040 件').waitFor();
     assert.equal(await page.locator('.pv-sentence').count(),2);
+    await state("p.setFocus(false);window.approvals=(id,n)=>({type:'approval',approval:{id,label:'永久删除 '+n+' 份文件？',target:'旧版导出',confirmLabel:'永久删除'}})");
+    await state("personalEvent({...keys,...approvals('stale',66),token:'other-call'});personalEvent({...keys,type:'manual',text:'允许'})");
+    assert.equal(await page.locator('.voice-approval').count(),0);
+    assert.equal(await state("requests.filter(x=>x.op==='approval').length"),0);
+    await state("personalEvent({...keys,...approvals('revision-36',36)})");
+    await page.getByText('永久删除 36 份文件？').waitFor();
+    await page.setViewportSize({width:320,height:500});
+    await frame();
+    assert.equal(await page.locator('.voice-approval').evaluate(n=>n.scrollWidth > n.clientWidth),false);
+    const evidence=process.env.FRIEND_VOICE_UI_EVIDENCE;
+    if (evidence) await page.locator('.pv-bar').screenshot({path:evidence+'/main-approval-36.png'});
+    await state("personalEvent({...keys,type:'approval'});personalEvent({...keys,...approvals('revision-12',12)})");
+    await page.getByText('永久删除 12 份文件？').waitFor();
+    assert.equal(await page.getByText('永久删除 36 份文件？').count(),0);
+    assert.equal(await state("requests.filter(x=>x.op==='approval').length"),0);
+    if (evidence) await page.locator('.pv-bar').screenshot({path:evidence+'/main-approval-12.png'});
+    await click('永久删除');
+    await frame();
+    assert.equal(await page.getByRole('button',{name:'永久删除',exact:true}).isDisabled(),true);
+    assert.deepEqual(await state("requests.filter(x=>x.op==='approval').map(x=>[x.approvalId,x.decision])"),[['revision-12','allow']]);
+    await state("personalEvent({...keys,type:'approval'});personalEvent({...keys,type:'state',mode:'speaking',label:'助理在说',subtitle:'已删除 12 份文件。'})");
+    await page.getByText('已删除 12 份文件。').waitFor();
+    assert.equal(await page.getByRole('button',{name:'转为文字草稿'}).count(),0);
+    if (evidence) await page.locator('.pv-bar').screenshot({path:evidence+'/main-receipt-12.png'});
+    await page.setViewportSize({width:640,height:520});
     await state("personalEvent({...keys,type:'state',mode:'ended',label:'已挂断'})");
     await click('语音通话');
     assert.equal(await state("requests.filter(x=>x.op==='start').length"),1);

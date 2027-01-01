@@ -17,7 +17,7 @@ import { desktopWorkGit } from './desktop-work-git';
 import { runWorkGit } from './work-git';
 import { TerminalTransition } from './terminal-transition';
 import { CompanionService } from './companion-service';
-import { outgoingReviewIntent, outgoingStatusIntent } from './companion-outgoing-dialogue';
+import { outgoingReviewIntent, outgoingSendIntent, outgoingStatusIntent } from './companion-outgoing-dialogue';
 import { dialogueDrafts } from './companion-outgoing-cards';
 import { appearanceValues, desktopPrefs } from './preferences';
 import { CompanionWindow, type CompanionWindowItem } from './companion-window';
@@ -38,7 +38,8 @@ import { CreationFiles } from './draft-attachments';
 import { homedir } from 'node:os';
 import { computerUseBundleName, productName, profileDirectory, priorProduct } from './profile-location';
 import { recentChats } from './secretary-sources';
-import { PersonalVoiceService, type VoiceActionTurn, type VoiceOutgoing } from './personal-voice-service';
+import { workVoicePending, workVoiceDecide, workVoiceRevoke } from './execution-approval';
+import { PersonalVoiceService, type VoiceActionTurn, type VoiceOutgoing, type VoiceApprovalHost } from './personal-voice-service';
 import { ticketIntent } from './freefall-ticket';
 import { ContinuousAudio } from './continuous-audio';
 import { DoroVoiceService, nativeWindow } from './doro-native';
@@ -237,12 +238,18 @@ function endVoiceDesktop(owner:string, requests:ReadonlySet<string>, callId:stri
 function voiceAllowSensitive(owner:string) {
   return owner===liveOwner() && coordinator.manager.mac.policy(owner).allowSensitive===true;
 }
+const voiceApproval:VoiceApprovalHost={
+  pending:scope=>personalActionAvailable(scope.owner)?workVoicePending(host,scope):undefined,
+  decide:(scope,item,allow)=>personalActionAvailable(scope.owner)&&currentPersonalCall(scope.owner,item.requestId)===scope.callId
+    ?workVoiceDecide(host,scope,item,allow):'expired',
+  revoke:scope=>workVoiceRevoke(host,scope),
+};
 const voiceOutgoing:VoiceOutgoing={
   intent:outgoingReviewIntent,
-  async review(owner,current){
+  async review(owner,current,text){
     const available=()=>current() && !screenLocked && !suspended && owner===liveOwner() && !privateOperation();
     if(!available())throw Error('通话状态已变化。');
-    const result=await companion.reviewOutgoing(owner,available);
+    const result=await companion.reviewOutgoing(owner,available,outgoingSendIntent(text));
     if(available())openFromMenu('assistant');
     return result;
   },
@@ -269,7 +276,7 @@ const voiceActionTurn:VoiceActionTurn=async({ownerId,callId,requestId,text,refer
   const sameRoute=()=>personalActionAvailable(ownerId)&&coordinator.manager.ticketVoiceBinding(ownerId)===binding;
   const ticketCurrent=()=>valid()&&sameRoute();
   const ticket=await coordinator.manager.mac.ticketVoice({ownerId,callId,requestId,text,signal,valid:ticketCurrent,
-    recheckValid:()=>recheckValid()&&sameRoute(),local:true});
+    recheckValid:()=>recheckValid()&&sameRoute(),local:true,automatic:companion.automatic(ownerId)});
   return ticketCurrent()?ticket?.text??unavailable:'本轮已停止。';
 };
 const calls:PersonalVoiceService = new PersonalVoiceService({
@@ -278,7 +285,7 @@ const calls:PersonalVoiceService = new PersonalVoiceService({
     owner===coordinator.manager.id && host.catalog.sessions.get(owner)?.kind==='assistant' &&
     !host.catalog.get(owner).archived,
   startAllowed: () => !!win?.isFocused() && !privateOperation(),
-  endVoiceDesktop, actionTurn:voiceActionTurn, outgoing:voiceOutgoing, allowSensitive:voiceAllowSensitive,
+  approval:voiceApproval, endVoiceDesktop, actionTurn:voiceActionTurn, outgoing:voiceOutgoing, allowSensitive:voiceAllowSensitive,
   takeOver:(owner,text)=>{
     const mac=coordinator.manager.mac;
     const stopped = 'takeOverFreefall' in mac && typeof mac.takeOverFreefall==='function' && mac.takeOverFreefall(owner,text)===true;
@@ -490,7 +497,7 @@ function attachCompanion() {
     },references,
     voiceDevice:emit=>new ContinuousAudio(emit),voiceBlocked:activeVoice,
     voiceMessages:personalVoiceMessages,voiceVerify:verifyVoiceReference,
-    endVoiceDesktop,voiceOutgoing,voiceAllowSensitive,voiceActionTurn,
+    endVoiceDesktop,voiceOutgoing,voiceAllowSensitive,voiceActionTurn,voiceApproval,
     voiceTakeOver:(id,text)=>{
       const stopped = coordinator.manager.mac.takeOverFreefall(id,text);
       if (stopped) workDesk?.pauseWindow(id);
@@ -535,6 +542,8 @@ function attachCompanion() {
     },
     stopOperation:(owner,token)=>{
       const activity = checkedOperation(owner, token);
+      calls.desktopStopped(owner,activity.requestId);
+      overlay?.desktopStopped(owner,activity.requestId);
       if(activity.ticket)
         return coordinator.manager.mac.settings({ownerId:owner,token,action:'freefallStop'}).then(()=>{});
       if (activity.perceptionOnly) {
@@ -611,6 +620,8 @@ function changed(id?: string) {
     const activity = coordinator.manager.mac.freefall.activity(id);
     if (activity?.phase === 'stopped' && activity.token !== lastStoppedOperation) {
       lastStoppedOperation = activity.token;
+      calls.desktopStopped(id,activity.requestId);
+      overlay?.desktopStopped(id,activity.requestId);
       workDesk.pauseWindow(id);
     }
   }
@@ -1542,7 +1553,7 @@ function register() {
     if(screenLocked||closing||quitWait)throw Error('请回到已解锁的 Friend 窗口。');
     if(request?.command?.op==='sensePreview'&&request.command.action!=='discard'&&(!win?.isVisible()||!win.isFocused()))
       throw Error('请在前台选择要预览的窗口。');
-    if(request?.command?.op==='outgoingConfirm' && (!win?.isVisible()||!win.isFocused()))
+    if(['outgoingConfirm','outgoingSend','outgoingRetry'].includes(request?.command?.op) && (!win?.isVisible()||!win.isFocused()))
       throw Error('请在前台核对发件对象和内容。');
     const changed = request.command;
     const before = changed.op === 'model' && request.owner === liveOwner()
@@ -1686,6 +1697,13 @@ function register() {
     }
     const mac = coordinator.manager.mac;
     const previous = a.action === 'save' && a.ownerId === liveOwner() ? mac.policy(a.ownerId) : undefined;
+    if (a.action==='freefallStop'||a.action==='perceptionStop'){
+      const active=mac.activity(a.ownerId);
+      if(active && active.token===a.token){
+        calls.desktopStopped(a.ownerId,active.requestId);
+        overlay?.desktopStopped(a.ownerId,active.requestId);
+      }
+    }
     const pending = mac.settings(a);
     // settings commits its policy before the native status check. Do not
     // preserve a stale pending turn while waiting for that asynchronous reply.
@@ -2738,6 +2756,7 @@ async function setup() {
       host.curation?.settled(s);
     }
   });
+  coordinator.manager.currentVoiceCall=currentPersonalCall;
   reviewStore = new LocalReviewStore(root);
   attachCompanion();
   const mac=coordinator.manager.mac;

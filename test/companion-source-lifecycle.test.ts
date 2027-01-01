@@ -249,3 +249,21 @@ test('a failed source check replaces the previous readable result and revocation
   assert.equal(revoked.sourceChecks?.browser, undefined);
   assert.equal(state.reads, 1);
 });
+
+test('saved proactive consent can be reused only while the same grant is valid', async t => {
+  const { run } = await setup(t, 'browser');
+  const reuse = { op: 'update', patch: { proactive: true }, reuseProactiveGrant: true } as const;
+  await assert.rejects(run(reuse), /主动工作授权已变更/);
+
+  const first = await run({ op: 'update', patch: { proactive: true, proactiveConsent: 'granted' } });
+  assert.equal(first.prefs.proactive, true);
+  const paused = await run({ op: 'update', patch: { proactive: false } });
+  assert.equal(paused.prefs.proactiveConsent, 'granted');
+  assert.equal((await run(reuse)).prefs.proactive, true);
+
+  await run({ op: 'update', patch: { proactive: false, proactiveConsent: 'declined' } });
+  await assert.rejects(run(reuse), /主动工作授权已变更/);
+  const current = await run({ op: 'view' });
+  assert.equal(current.prefs.proactive, false);
+  assert.equal(current.prefs.proactiveConsent, 'declined');
+});

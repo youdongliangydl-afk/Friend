@@ -324,7 +324,8 @@ test('the default chat control is compact and the active card shows plain text, 
   const rendered = render();
   assert.match(rendered, /测试人/);
   assert.doesNotMatch(rendered, /ou_test_actor/);
-  assert.match(rendered, /oc_allowed_room/);
+  assert.match(rendered, /飞书会话/);
+  assert.doesNotMatch(rendered, /oc_allowed_room/);
   assert.match(rendered, /独立的正文 &lt;b&gt;原样&lt;\/b&gt;/);
   assert.match(rendered, /确认发送/);
   assert.equal(h.sends(), 0);

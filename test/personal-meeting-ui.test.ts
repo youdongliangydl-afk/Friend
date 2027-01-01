@@ -86,11 +86,11 @@ test('revocation, missing sources and terminal states have no live send control'
     { ...meeting.parties[1], unavailable: true, reply: undefined }, meeting.parties[2],
   ] };
   assert.match(draw(pending), /已撤权.*待核对.*读取失败.*待核对.*14:00 至 17:00/s);
-  assert.doesNotMatch(draw(pending), /询问草稿|准备发送|确认发送|14:00 至 16:00/);
+  assert.doesNotMatch(draw(pending), /询问草稿|核对发送|确认发送|14:00 至 16:00/);
   for (const state of ['handled', 'expired', 'stopped'] as const)
     assert.doesNotMatch(draw(pending, { state }), /更新原话|停止跟进|我已处理/);
   assert.doesNotMatch(draw(pending, { deadline: now - 1 }), /更新原话|停止跟进|我已处理/);
-  assert.doesNotMatch(draw(pending, { state: 'paused' }), /<textarea|>更新原话<|>准备发送</);
+  assert.doesNotMatch(draw(pending, { state: 'paused' }), /<textarea|>更新原话<|>核对发送</);
 });
 
 const executablePath = process.env.FRIEND_STYLE_BROWSER;
@@ -227,7 +227,7 @@ test('meeting cards isolate the original quotes, one recipient, updated evidence
     await row.locator('summary').click();
   }
   await button('看询问草稿').click();
-  assert.equal(await button('准备发送').count(), 0);
+  assert.equal(await button('核对发送').count(), 0);
   assert.doesNotMatch(await page.locator('.meeting-inquiry').innerText(), /周宁|陈禾|都在/);
   await shot('manual');
   await button('改一下').click();
@@ -238,15 +238,15 @@ test('meeting cards isolate the original quotes, one recipient, updated evidence
     revision:'1', body:'林岚，能否顺延？', review:false }]);
   await page.evaluate(() => Reflect.get(window, 'auto')());
   await button('看询问草稿').click();
-  await button('准备发送').click();
-  await button('确认发送这一次').waitFor();
+  await button('核对发送').click();
+  await button('确认发送').waitFor();
   await button('返回修改').click();
-  await button('确认发送这一次').waitFor({ state:'hidden' });
+  await button('确认发送').waitFor({ state:'hidden' });
   await shot('back-edit');
   await page.getByLabel('询问正文').waitFor();
   await page.getByLabel('询问正文').fill('可否改为 14:30 至 16:30？');
-  await button('准备发送').click();
-  await button('确认发送这一次').waitFor();
+  await button('核对发送').click();
+  await button('确认发送').waitFor();
   await shot('review-send');
   const attempts = await calls();
   assert.deepEqual(attempts.map((c: { op: string }) => c.op), ['outgoingInquiry', 'outgoingCancel', 'outgoingInquiry']);
@@ -255,7 +255,7 @@ test('meeting cards isolate the original quotes, one recipient, updated evidence
   await page.evaluate(() => Reflect.get(window, 'finish')());
   await page.getByText(/三方都可以/).waitFor();
   assert.doesNotMatch(await page.locator('.meeting-card').innerText(), /时间可用，尚未预订/);
-  assert.equal(await button('确认发送这一次').count(), 0);
+  assert.equal(await button('确认发送').count(), 0);
   assert.equal(await button('看询问草稿').count(), 0);
   await page.getByText('查看原询问', { exact: true }).click();
   await page.getByText(attempts[2].body).waitFor();
@@ -275,9 +275,9 @@ test('meeting cards isolate the original quotes, one recipient, updated evidence
   await page.evaluate(() => Reflect.get(window, 'receipt')('unknown'));
   await page.getByRole('status').filter({ hasText: '发送待核实' }).waitFor();
   await button('停止核对').waitFor();
-  assert.equal(await button('允许核对一次').isDisabled(), true, 'no sent mailbox has been authorized');
-  assert.equal(await button('准备发送').count(), 0);
-  assert.equal(await button('确认发送这一次').count(), 0);
+  assert.equal(await button('核对发送记录').count(), 0, 'no sent mailbox has been authorized');
+  assert.equal(await button('核对发送').count(), 0);
+  assert.equal(await button('确认发送').count(), 0);
   assert.deepEqual(await calls(), []);
   assert.deepEqual(errors, []);
 });

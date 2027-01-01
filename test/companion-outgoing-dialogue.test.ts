@@ -122,7 +122,7 @@ test('N01、M01 复合答复只取正文，跨轮改稿与手改保留同一身�
   assert.equal(active?.id, original.id);
   assert.equal(active?.draft.body, revised);
   assert.equal(active?.revisionId, 'a2');
-  assert.match(await h.review(), /补全/);
+  assert.match(await h.review(), /补充收件地址和主题/);
   assert.match(render(h.view()), /给方南.*待补充.*收件人邮箱<input.*主题<input/);
   assert.doesNotMatch(render(h.view()), /确认发送|2,100|oc_guess/);
   assert.equal(h.view().preview, undefined);
@@ -139,13 +139,13 @@ test('N01、M01 复合答复只取正文，跨轮改稿与手改保留同一身�
 test('M02 说发吧只打开对象与完整正文，双击、重放和重开不重复提交', async t => {
   const h = setup(t);
   await h.save(letter);
-  assert.match(await h.review(), /本人|只有你/);
+  assert.match(await h.review(), /核对收件人和正文/);
   const { id, draft } = h.view().preview!;
   assert.deepEqual(draft, letter);
   const html = render(h.view());
-  for (const expected of [letter.to, letter.body, actor.label, '返回修改', '取消', '确认发送这一次'])
+  for (const expected of ['飞书会话', letter.body, actor.label, '返回修改', '取消', '确认发送'])
     assert.ok(html.includes(expected), expected);
-  assert.doesNotMatch(html, /ou_sender/);
+  assert.doesNotMatch(html, /ou_sender|oc_alpha/);
   assert.equal(h.submitted.length, 0);
   const sending = h.confirm(id);
   await assert.rejects(h.confirm(id), /正在处理/);
@@ -153,7 +153,7 @@ test('M02 说发吧只打开对象与完整正文，双击、重放和重开不�
   await h.confirm(id);
   h.restart();
   await h.confirm(id);
-  assert.match(await h.review(), /已有回执/);
+  assert.match(await h.review(), /已提交/);
   assert.equal(h.view().preview, undefined);
   assert.deepEqual(h.submitted, [{ draft: letter, id }]);
   assert.equal(h.view().receipts[0].status, 'accepted');
@@ -215,7 +215,7 @@ test('M05、M06 未知结果跨重启只核实，不接受他人、旧版或不�
   const id = h.view().preview!.id;
   await h.confirm(id);
   h.restart();
-  assert.match(await h.review(), /原回执/);
+  assert.match(await h.review(), /发送待核实/);
   assert.equal(h.view().preview, undefined);
   assert.equal(h.view().receipts[0].status, 'unknown');
   assert.equal(h.reads(), 0);
@@ -255,8 +255,8 @@ test('口述换人清除旧路由，回复内出现新对象也只能等本人�
   assert.deepEqual(active?.draft, { kind: 'lark', body: '您好。', to: '' });
   const html = render(h.view(), messages);
   assert.match(html, /查找收件人/);
-  assert.match(html, /disabled="">核对发送内容<\/button>/);
-  assert.doesNotMatch(html, /oc_alpha|oc_beta|确认发送这一次/);
+  assert.match(html, /disabled="">核对发送<\/button>/);
+  assert.doesNotMatch(html, /oc_alpha|oc_beta|确认发送/);
   h.expire();
   const manual = { ...letter, to: 'oc_beta', body: '本人已改好的正文。' };
   await h.save(manual);
@@ -285,7 +285,7 @@ test('主对话本地发吧与语音共用核对，未连接时不访问模型�
   await new Promise<void>(resolve => setImmediate(resolve));
   const notice = service.outgoing.view(owner).reviewNotice;
   assert.equal(notice?.anchor, 'a1');
-  assert.match(notice!.text, /补全/);
+  assert.match(notice!.text, /补充收件地址和主题/);
   assert.equal(refreshed, 1);
   send('先别发');
   assert.equal(service.outgoing.view(owner).reviewNotice, undefined);

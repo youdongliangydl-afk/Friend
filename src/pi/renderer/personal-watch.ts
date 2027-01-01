@@ -82,6 +82,7 @@ export function targetName(target: WatchTarget, view?: CompanionView) {
     : sourceLabels[target.kind];
   const name = view?.contactChoices?.find(choice => sameTarget(choice.target, target))?.label;
   if (name) return name;
+  if (target.kind === 'lark') return label;
   const leaf = target.kind === 'files' && target.object.split('/').filter(Boolean).at(-1);
   return label + ' · ' + (leaf || target.object);
 }

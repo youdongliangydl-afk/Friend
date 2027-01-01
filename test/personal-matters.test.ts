@@ -40,8 +40,8 @@ test('history returns the exact report and snapshot for a filename, version and 
   assert.ok(!historyMatches({ ...matches[0], label: 'v20' }, 'v2'));
   assert.equal(rows[2].available, false);
   const html = render(h(PersonalFileHistory, { ...input, onClose: never, onFile: never, onOpenReport: never }));
-  assert.match(html, /预览 图表.pdf v2.*回到原消息 图表.pdf v2/s);
-  assert.match(html, /这版文件暂不可用.*回到原消息 图表.pdf v1/s);
+  assert.match(html, /预览 图表.pdf v2.*查看原消息 图表.pdf v2/s);
+  assert.match(html, /文件暂不可用.*查看原消息 图表.pdf v1/s);
   assert.doesNotMatch(html, /预览 图表.pdf v1|内部步骤|工作摘要|snapshot-/);
   assert.equal(historyFiles({ ...input, unavailableMatterIds: ['m'] }).length, 0);
 });

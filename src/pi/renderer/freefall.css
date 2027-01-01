@@ -25,7 +25,6 @@
 .ff-target,.pa-freefall-actions { flex-wrap:wrap; }
 .ff-target > div { flex:1 1 180px; }
 .ff-target strong,.ff-target small { display:block; }
-.ff-target .ff-duration { white-space:nowrap; color:var(--pi-secondary); margin-left:auto; font-size:13px; }
 .ff-action {
   border-radius:9px; padding:8px 12px; background:var(--pi-surface); color:var(--pi-ink);
   flex-wrap:wrap; gap:4px 13px;

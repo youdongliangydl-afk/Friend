@@ -5,6 +5,7 @@ import {
   outgoingEmail, type CompanionOutgoingDraft, type CompanionOutgoingKind, type CompanionOutgoingReceipt, type LinkedOutgoingRules,
 } from './companion-outgoing-contract';
 import type { CalendarCoverage, CalendarEvidenceRequest } from './companion-sources-mac';
+import { outgoingDispatchConflict } from './companion-outgoing-dialogue';
 import { sourceDigest } from './companion-sources-process';
 import type { InvitationCommand, PersonalInvitation } from './personal-invitation-contract';
 import {
@@ -36,6 +37,7 @@ type Reply = { invitation: PersonalInvitation; invitationSource?: { key: string;
 
 export interface InvitationDependencies {
   live(owner: string): boolean;
+  automatic?(owner: string): boolean;
   /** Current route identity when both apps and chat data are allowed. */
   stamp(owner: string): string | undefined;
   source(owner: string, kind: Kind): Binding | undefined;
@@ -52,6 +54,7 @@ interface InvitationOutgoing {
   prepareLinkedDraft(owner: string, anchor: string, draft: CompanionOutgoingDraft, rules: LinkedOutgoingRules): unknown;
   prepareLinkedCorrection(owner: string, original: string, anchor: string, draft: CompanionOutgoingDraft, rules: LinkedOutgoingRules): unknown;
   view(owner: string): { available: readonly ('lark' | 'mail')[] };
+  deliverPrepared?(owner: string, current: () => boolean, anchor: string): Promise<string | undefined>;
 }
 
 const changed = () => Error('邀约已变化，请重新核对。');
@@ -70,6 +73,11 @@ const localTime = /^\s*(?:周[一二三四五六日天]|星期|明天|后天|今
 const shortAvailability = /^\s*(?:(?:我)?有空|(?:我)?没(?:有)?安排)[。.!！]?\s*$/u;
 const localFollowup = (text: string) => inviteReference.test(text) || invitationPrivacyOnly(text) ||
   !differentMatter.test(text) && (localDecision.test(text) || localTime.test(text));
+
+function requestsInvitationSend(text: string) {
+  if (/[「」『』“”]/u.test(text) || outgoingDispatchConflict(text) || /(?:草稿|或者)/u.test(text)) return false;
+  return /(?:^|[，,；;。])\s*(?:请|然后|再)?(?:用|通过)(?:飞书|邮件|电子邮件)\s*(?:直接)?(?:发给|发送给|发到)\s*[^，,；;。]+/u.test(text);
+}
 
 function localSourceDeclines(text: string) {
   const { mail, calendar } = invitationSourceDeclines(text);
@@ -104,7 +112,7 @@ function present(item: Stored): PersonalInvitation {
 
 export class PersonalInvitationService {
   private readonly jobs = new Map<string, AbortController>();
-  private readonly currentTurns = new Map<string, { id: string; at: number }>();
+  private readonly currentTurns = new Map<string, { id: string; at: number; sendWhenReady?: true }>();
   private readonly turnTokens = new Map<string, symbol>();
   private readonly restoring = new Set<string>();
   private readonly now: () => number;
@@ -393,6 +401,8 @@ export class PersonalInvitationService {
     const token = Symbol();
     this.turnTokens.set(owner, token);
     const active = this.currentTurns.get(owner);
+    const dispatchConflict = outgoingDispatchConflict(text);
+    if (dispatchConflict && active?.sendWhenReady) this.currentTurns.set(owner, { id: active.id, at: active.at });
     const inferred = active && now - active.at <= recentTurn ? active.id : undefined;
     const id = expectedInvitationId ?? inferred;
     const candidate = !intent && id && invitationId.test(id) ? this.currentItem(owner, id) : undefined;
@@ -405,6 +415,12 @@ export class PersonalInvitationService {
     const previous = expectedInvitationId || localFollowup(text) || repliesToCalendar || repliesWithPlace || scopedDecline ? candidate : undefined;
     const privacyOnly = invitationPrivacyOnly(text);
     const revised = previous && reviseInvitation(previous.state, text, now);
+    const sendNow = requestsInvitationSend(text);
+    const fromPending = !dispatchConflict && active?.sendWhenReady && now - active.at <= recentTurn && previous?.state.view.id === active.id &&
+      previous.state.view.status === 'needs_input' && revised?.view.recipient === previous.state.view.recipient &&
+      revised?.view.channel === previous.state.view.channel && revised?.intent.email === previous.state.intent.email &&
+      !/(?:别|不|取消|撤回|暂缓|草稿|先给我看).{0,7}(?:发|通知)|先给我看|草稿/u.test(text);
+    const sendWhenReady = !!(sendNow || fromPending);
     if (previous && this.dep.held?.(owner, previous.state.view.id) &&
         (revised || reviseInvitation(resumeInvitation(previous.state, now), text, now)))
       return { ...present(previous), summary: paused().message };
@@ -431,8 +447,21 @@ export class PersonalInvitationService {
         if (live && this.dep.held?.(owner, state.view.id)) return { invitation: { ...present(live), summary: paused().message } };
         return { invitation: this.publish(owner, { ...refreshed, updated: now }, live, requestId) };
       });
-      if (this.turnTokens.get(owner) === token) this.currentTurns.set(owner, { id: result.invitation.id, at: this.now() });
+      if (this.turnTokens.get(owner) === token) this.currentTurns.set(owner, {
+        id: result.invitation.id, at: this.now(),
+        ...(sendWhenReady && result.invitation.status === 'needs_input' && { sendWhenReady: true }),
+      });
       this.dep.changed();
+      const anchor = result.invitation.outgoingAnchor ?? result.invitation.anchor;
+      if (result.invitation.status === 'review' && sendWhenReady && this.dep.automatic?.(owner)) {
+        const sendCurrent = () => current() && this.turnTokens.get(owner) === token && this.linkedCurrent(owner, anchor);
+        const receipt = await this.outgoing.deliverPrepared?.(owner, sendCurrent, anchor);
+        if (receipt) {
+          this.dep.changed();
+          return { ...result.invitation, summary: receipt };
+        }
+        this.dep.changed(); // A same-name choice may have become available.
+      }
       return result.invitation;
     } catch (error) {
       if (previous && current() && this.dep.live(owner) && error instanceof Error && error.message === waiting().message)
@@ -448,6 +477,12 @@ export class PersonalInvitationService {
 
   forgetCurrent(owner: string) {
     this.currentTurns.delete(owner);
+    this.turnTokens.delete(owner);
+  }
+
+  cancelAutomaticSend(owner: string) {
+    const active = this.currentTurns.get(owner);
+    if (active?.sendWhenReady) this.currentTurns.set(owner, { id: active.id, at: active.at });
     this.turnTokens.delete(owner);
   }
 

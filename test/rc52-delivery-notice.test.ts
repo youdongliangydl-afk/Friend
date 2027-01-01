@@ -82,7 +82,7 @@ test('a confirmed file effect, permission warning and pending permission card re
       before:'草稿原文', after:'修改后内容', detail:'更新内容',
     }] } }));
   assert.match(pending,/data-request-id="review"/);
-  assert.match(pending,/草稿.csv.*草稿原文.*修改后内容.*覆盖后可能无法撤销.*核对覆盖原文件/s);
+  assert.match(pending,/草稿.csv.*草稿原文.*修改后内容.*覆盖原文件可能无法撤销.*>覆盖原文件</s);
   assert.doesNotMatch(pending,/>确认覆盖原文件</);
   assert.match(pending,/取消/);
   sample.view.session.status='interrupted';
