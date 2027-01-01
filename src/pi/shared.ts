@@ -145,6 +145,10 @@ export interface Pending {
   questionPolicy?: 'auto';
   id: string;
   kind: 'approval' | 'question';
+  critical?: boolean;
+  consequence?: string;
+  executionVersion?: string;
+  criticalEffectObserved?: boolean;
   revision?: number;
   title: string;
   detail: string;
