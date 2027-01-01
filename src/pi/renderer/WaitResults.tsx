@@ -108,9 +108,9 @@ function WaitRow({ id, wait }: { id: string; wait: WaitStatus }) {
     );
   }
   const action = wait.policy === 'spawn' ? undefined
-    : wait.state === 'waiting' && wait.authorized ? '已允许重开后只读汇总'
-    : wait.state === 'pending' ? '请在原会话确认。'
-    : wait.state === 'held' ? '请核对原结果。' : undefined;
+    : wait.state === 'waiting' && wait.authorized ? '重开后只读汇总'
+    : wait.state === 'pending' ? '原会话待确认'
+    : undefined;
   const deadline = due && Number.isFinite(due.getTime()) ? due : undefined;
   const incomplete = wait.state === 'received' && wait.summaryIncomplete;
   const title = incomplete
@@ -167,11 +167,11 @@ function WaitRow({ id, wait }: { id: string; wait: WaitStatus }) {
                 {preview && matches(preview.target, target) && (
                   <div className="pi-wait-preview">
                     {preview.loading && <span role="status">正在读取原结果…</span>}
-                    {preview.error && <span role="status">当前无法读取，请核对原会话和访问权限。</span>}
+                    {preview.error && <span role="status">读取失败，请核对原会话权限。</span>}
                     {preview.result && (
                       <>
                         <pre data-wait-result={preview.result.status} aria-label="原结果" dir="auto" tabIndex={0}>
-                          {preview.result.text || '原结果没有正文。'}
+                          {preview.result.text || '正文为空'}
                         </pre>
                         {preview.result.next !== undefined && (
                           <button

@@ -8,7 +8,7 @@ import {
   type VerificationCheck,
 } from './verification-receipt';
 import { Type } from 'typebox';
-import { reviewShell } from './shell-review';
+import { captureShellExecution, reviewShell } from './shell-review';
 import { basename, extname, isAbsolute, resolve } from 'node:path';
 import { extractOfficeText } from '../desktop/office-text';
 import { pdfReceiptExcerpt, PdfVerificationLimit, verifyPdfDelivery } from './delivery-pdf';
@@ -22,7 +22,7 @@ import { rasterMime } from '../desktop/media';
 import { WorkspaceFiles } from '../tools/files';
 import { ProjectTestRunner } from '../tools/project-test';
 import { executeProject, projectChangeSummary, projectRecovery, workCheckInputSnapshot, type ProjectSandbox } from '../tools/project-integration';
-import { runShell, SHELL_MAX_TIMEOUT_MS, SHELL_TIMEOUT_MS, shellRisk } from '../tools/shell';
+import { runShell, SHELL_MAX_TIMEOUT_MS, SHELL_TIMEOUT_MS } from '../tools/shell';
 import { authorize, params, path, strict, text, ToolFailure, type ToolFactory } from './tool-execution';
 import { documentPreviewKind, safeReadTargetPath, type DocumentPreviewKind } from './shared';
 import { currentAvailable, previousAvailable } from './project-transfer';
@@ -302,6 +302,9 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
       const startedAt = Date.now();
       const canCommit = options.projectCommit?.(signal);
       const review = reviewShell(files.root, command, cwd, timeoutMs);
+      const { verify, ...approval } = captureShellExecution(command, files.root, review, {
+        isolated: options.isolatedShell, managed: !!options.projectExecution,
+      });
       await authorize(
         options,
         {
@@ -311,23 +314,37 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
           detail: command,
           target: review.directory,
           risk: 'execute',
+          ...approval,
         },
         signal,
       );
-      const dispatch = (projectSandbox?: ProjectSandbox) => runShell({
-        isolated: options.isolatedShell,
-        projectSandbox,
-        root: projectSandbox?.draft ?? files.root,
-        command,
-        cwd: review.verifiedCwd(),
-        signal,
-        ...(timeoutMs !== undefined && { timeoutMs }),
-      });
+      verify();
+      let conflict: ToolFailure | undefined;
+      const dispatch = async (projectSandbox?: ProjectSandbox) => {
+        let verifiedCwd: string;
+        try {
+          verifiedCwd = verify(projectSandbox);
+        } catch (error) {
+          if (!(error instanceof ToolFailure)) throw error;
+          conflict = error;
+          return { blocked: true as const, error: error.message };
+        }
+        return runShell({
+          isolated: options.isolatedShell,
+          projectSandbox,
+          root: projectSandbox?.draft ?? files.root,
+          command,
+          cwd: verifiedCwd,
+          signal,
+          ...(timeoutMs !== undefined && { timeoutMs }),
+        });
+      };
       const integrated = options.projectExecution && await executeProject(
         { ...options.projectExecution, effectOperation: operationId }, files.root, signal, dispatch,
         (result) => !('blocked' in result) && result.exitCode === 0, canCommit,
       );
       const result = integrated ? integrated.result : await dispatch();
+      if (conflict) throw conflict;
       const recorded = {
         ...result,
         command,
@@ -355,8 +372,10 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
     async (id, _input, signal, _stage, operationId) => {
       const canCommit = options.projectCommit?.(signal);
       const proposal = testRunner.propose({ id, name: 'run_tests' });
-      const blocked = shellRisk(proposal.script);
-      if (blocked) throw new ToolFailure(blocked.error, 'rejected', { ...blocked });
+      const review = reviewShell(proposal.workspace, proposal.script);
+      const { verify, ...approval } = captureShellExecution(proposal.script, proposal.workspace, review, {
+        isolated: options.isolatedShell, managed: !!options.projectExecution, test: true,
+      });
       await authorize(
         options,
         {
@@ -367,17 +386,30 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
           detail: proposal.script,
           risk: 'execute',
           proposal,
+          ...approval,
         },
         signal,
       );
+      verify();
       const inspectionSignal = () => AbortSignal.any([signal, AbortSignal.timeout(2500)]);
       const before = options.readFiles || options.readOnly || options.projectTransfer ? undefined :
         await workCheckInputSnapshot(proposal.workspace, {}, inspectionSignal()).catch(() => undefined);
-      const dispatch = (sandbox?: ProjectSandbox) => testRunner.execute(proposal, signal, options.isolatedShell, sandbox);
+      let conflict: ToolFailure | undefined;
+      const dispatch = async (sandbox?: ProjectSandbox) => {
+        try {
+          verify(sandbox);
+        } catch (error) {
+          if (!(error instanceof ToolFailure)) throw error;
+          conflict = error;
+          return { status: 'not_started' as const, exitCode: null, signal: null, output: error.message, truncated: false };
+        }
+        return testRunner.execute(proposal, signal, options.isolatedShell, sandbox);
+      };
       const integrated = options.projectExecution && await executeProject(
         { ...options.projectExecution, effectOperation: operationId }, files.root, signal, dispatch, (result) => result.status === 'passed', canCommit,
       );
       const result = integrated ? integrated.result : await dispatch();
+      if (conflict) throw conflict;
       const projectTestVersion = integrated && integrated.change.status === 'unchanged' ? integrated.change.integratedVersion : undefined;
       const details = {
         ...result, testStatus: result.status, manifestHash: proposal.manifestHash,

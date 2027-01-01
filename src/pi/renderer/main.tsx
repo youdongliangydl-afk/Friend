@@ -396,7 +396,7 @@ function RewindDialog({
     >
       <section className="pi-modal pi-rewind-modal" role="dialog" aria-modal="true" aria-label="从此处回退">
         <h2>从此处回退</h2>
-        <p>将从此条消息之前恢复会话内容，并依照以下清单处理文件。原会话将归档。</p>
+        <p>恢复到这条消息前，归档原会话。</p>
         <blockquote>
           {message.text.slice(0, 220)}
           {message.text.length > 220 ? '…' : ''}
@@ -416,11 +416,11 @@ function RewindDialog({
                 </div>
               ))
             ) : (
-              <p>此次回退没有文件变更。</p>
+              <p>没有文件变更</p>
             )}
           </div>
         ) : (
-          !error && <p>正在检查受影响的文件…</p>
+          !error && <p>正在核对文件…</p>
         )}
         {error && (
           <p className="pi-danger" role="alert">
@@ -4519,10 +4519,10 @@ function App() {
                       {prefs.assistantEnabled && mode === 'work' && selected?.taskId && selected.takeover && (
                         <button onClick={() => {
                           setSessionMenuOpen(false);
-                          if (window.confirm('把「' + selected.title + '」交还个人助理？仅交还这条会话，后续操作需要重新核对权限。'))
+                          if (window.confirm('交还「' + selected.title + '」？后续操作需重新核对权限。'))
                             void act({ type: 'task', taskId: selected.taskId!, op: 'return' }).catch(() => {});
                         }}>
-                          <Icon name="smart" size={16} />你已接管 · 交还个人助理
+                          <Icon name="smart" size={16} />交还个人助理
                         </button>
                       )}
                       {!stoppedChat(view) && !view.hidePersonalActivity && !view.session.quota && view.session.status === 'interrupted' &&
@@ -4600,7 +4600,6 @@ function App() {
                         !selected.archived && (
                           <button
                             disabled={isBusy(view)}
-                            title="把这一个会话交给个人助理跟进，确认后界面会切入 Personal"
                             onClick={() => {
                               setSessionMenuOpen(false);
                               setAdopting(true);

@@ -740,10 +740,22 @@ export class PiHost {
 
   // A managed or delegated row stores the policy to use *after* detachment.
   // Only a current, matching grant can derive authority from its original owner.
-  private executionPermission(s:StoredSession, r:Runner) {
+  private executionPermission(s:StoredSession, r?:Runner): StoredSession['permission'] {
     const root = s.parentId && this.extension.isDelegatedChild?.(s) ? new DelegationTree(this).resolve(s.id)?.root : s;
     if (!root) return 'ask';
-    if (!root.taskId || root.takeover || !this.extension.managed?.(s) || !r.userRequestId) return root.permission;
+    if (!root.taskId || root.takeover || !this.extension.managed?.(s)) {
+      let mode = root.permission;
+      // An active parent can narrow this grant. A child can also choose a stricter
+      // preference. Legacy rows have no proof their stored ask was a fallback.
+      for (let child:StoredSession|undefined=s; child && child.id!==root.id;
+           child=child.parentId ? this.catalog.sessions.get(child.parentId) : undefined) {
+        if (child.followDelegationPermission) continue;
+        if (child.permission==='ask') return 'ask';
+        if (child.permission==='auto' && mode==='allPermissions') mode='auto';
+      }
+      return mode;
+    }
+    if (!r?.userRequestId) return 'ask';
     const link = this.extension.reviewUsageBinding?.(s,r.userRequestId);
     const grant = this.extension.toolAuthority?.(s);
     if (!link || !grant || !link.delegationId || link.delegationId!==grant.delegationId ||
@@ -773,7 +785,8 @@ export class PiHost {
     const root = s.parentId && this.extension.isDelegatedChild?.(s) ? new DelegationTree(this).resolve(s.id)?.root : undefined;
     return {owner,source,workspace:s.workspace,task:effectDigest([owner, s.id, request, s.taskId]),
       authority:effectDigest([s.id,s.permission,s.effectEpoch,r.revision,r.handoffPermissions,s.workspace,s.takeover,
-        !!managed,grant,link,root?.id,root?.permission,root?.effectEpoch,this.catalog.sessions.get(owner)?.effectEpoch])};
+        !!managed,grant,link,root?.id,root?.permission,root?.effectEpoch,this.catalog.sessions.get(owner)?.effectEpoch,
+        this.executionPermission(s,r),s.parentId && this.catalog.sessions.get(s.parentId)?.effectEpoch])};
   }
 
   private reviewCurrent(s:StoredSession,r:Runner,req:Pending) {
@@ -921,7 +934,8 @@ export class PiHost {
         const { id, kind, title, detail, tool, target, risk, before, after } = req;
         const file = ticket.file;
         pending.push({ id, kind, title, detail, tool, target, risk, before, after,
-          ...(req.critical && {critical:true,consequence:req.consequence,consequenceTarget:req.consequenceTarget}),
+          ...(req.critical && {critical:true,consequence:req.consequence,consequenceTarget:req.consequenceTarget,
+            consequenceItems:req.consequenceItems}),
           ...(file && {personalFile:{modified:file.modified, destination:file.destination && join(session.workspace,file.destination)}}) });
       }
     }
@@ -964,9 +978,10 @@ export class PiHost {
       if (visible.quota.reason)
         visible.quota.reason = quotaModelGuidance(visible.quota.reason) ?? visible.quota.reason;
     }
-    if (this.extension.managed?.(s))
-      return { ...visible, managed: true, permission: this.extension.handoffPermissions?.(s) ? 'ask' : 'allPermissions' };
     const runner = this.live.get(s.id);
+    if (this.extension.managed?.(s))
+      return { ...visible, managed: true, permission: this.executionPermission(s,runner) };
+    if (s.parentId && this.extension.isDelegatedChild?.(s)) visible.permission=this.executionPermission(s,runner);
     if (runner && !runner.stopping && !runner.switching && !runner.invalidated && !runner.managedExecution) {
       // Use the same visible requests as the original conversation. A countdown
       // can be overridden but does not require a reply until it becomes manual.
@@ -4510,11 +4525,12 @@ export class PiHost {
         throw Error('托管会话由助理自动处理。');
       if (!['ask', 'auto', 'allPermissions'].includes(patch.permission)) throw Error('权限设置无效');
       if (s.quota) this.cancelQuota(id);
-      if (s.permission !== patch.permission) {
+      if (s.permission !== patch.permission || s.followDelegationPermission) {
         priorPolicy = { permission: s.permission, effectEpoch: s.effectEpoch };
         s.effectEpoch = (s.effectEpoch ?? 0) + 1;
         this.extension.invalidateReports?.(id);
       }
+      delete s.followDelegationPermission;
       s.permission = patch.permission;
     }
     if (patch.workMode !== undefined) {

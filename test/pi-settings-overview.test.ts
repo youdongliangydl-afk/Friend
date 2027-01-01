@@ -63,7 +63,7 @@ test('custom address hints appear for invalid input and unknown gateways require
   assert.doesNotMatch(form(''), /请用 HTTPS|请核对 |ma-warn|服务商 ·/);
   assert.match(form('http://example.invalid'), /role="alert">请用 HTTPS/);
   assert.match(form('https://example.invalid/?token=test'), /移除密钥/);
-  assert.match(form('https://example.invalid'), /请核对 https:\/\/example.invalid 的归属/);
+  assert.match(form('https://example.invalid'), /type="checkbox".*确认向 https:\/\/example\.invalid 发送 API Key 和所填请求头/);
   assert.doesNotMatch(form('http://localhost:8000'), /请用 HTTPS/);
 });
 
@@ -157,9 +157,9 @@ test('MCP starts in overview and advanced model settings replace the experimenta
   const overview = render(
     h(McpEditor, { empty: true, busy: false, perform: async () => true, saved: () => {} }),
   );
-  assert.match(overview, /添加一个服务.*导入配置.*高级设置.*替换全局配置需单独确认/);
-  assert.match(overview, /选择连接方式.*本机服务.*配置本机.*远程服务.*配置远程.*从已有配置导入/);
-  assert.doesNotMatch(overview, /<textarea|保存并授权/);
+  assert.match(overview, /添加一个服务.*导入配置.*data-pref-anchor="完整 MCP JSON 配置".*编辑全局 MCP JSON/);
+  assert.match(overview, /选择连接方式.*data-pref-anchor="本机服务".*本机服务.*data-pref-anchor="远程服务".*远程服务.*从已有配置导入/);
+  assert.doesNotMatch(overview, /<textarea|保存并授权|配置本机|配置远程/);
   const experiments = render(h(ExperimentsSettings, { prefs, profiles: [], busy: false, change: () => {} }));
   assert.doesNotMatch(experiments, /提前自动压缩|压缩模型/);
   const overviewModels = render(h(ModelSettings, { settings, act }));
@@ -197,6 +197,7 @@ test('model services distinguish actual bindings, last connection results and wi
     searchAnchor: '压缩模型',
   }));
   const available = page(true);
-  assert.match(available, /主对话.*上次连接成功.*核对权限.*默认顾问.*连接失败.*暂未使用.*连接待检查/);
+  assert.match(available, /主对话.*上次连接成功.*核对权限.*默认顾问.*连接失败.*summary<\/small>.*连接待检查/);
+  assert.doesNotMatch(available, /暂未使用/);
   for (const html of [available,page(false)]) assert.doesNotMatch(html, /压缩模型|压缩待核对|上下文压缩/);
 });

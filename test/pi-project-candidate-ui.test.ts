@@ -34,7 +34,7 @@ test('opening the candidate dialog presents a named read-only loading state', ()
   const html = renderToStaticMarkup(createElement(ProjectCandidateDialog, { ...target, onClose: () => {} }));
   assert.match(html, /<dialog[^>]*aria-modal="true"[^>]*aria-labelledby=/);
   assert.match(html, /reports\/summary\.html/);
-  assert.match(html, /正在读取文件对照/);
+  assert.match(html, /读取对照中…/);
   assert.doesNotMatch(html, /确认合并|确认保存副本/);
 });
 
@@ -119,7 +119,7 @@ test('Work lists pending files first, keeps copies distinct and limits verificat
 test('an already handled conflict stays readable and shows the recorded destination without another write', () => {
   const copy = { ...conflict, disposition:{ action:'copy' as const, path:'reports/confirmed.html' } };
   const html = renderToStaticMarkup(createElement(ProjectCandidateComparison, {review:copy}));
-  assert.match(html,/此项已处理[\s\S]*reports\/confirmed\.html/);
+  assert.match(html,/已另存副本[\s\S]*reports\/confirmed\.html/);
   assert.doesNotMatch(html,/可另存副本/);
   assert.equal(projectCandidateApplyRequest(target,copy,'save-copy','new.html'),undefined);
   const uncertain = {...review, disposition:{action:'uncertain' as const}};

@@ -145,15 +145,10 @@ export function AccountKeyForm({ route, onChange, onConnect, busy }: Props) {
         </label>
       </div>
 
-      {custom && route.baseUrl.trim() && (
-        <p className={!endpoint || !operator ? 'ma-warn' : 'ma-note'} role={!endpoint ? 'alert' : undefined}>
-          {!endpoint
-            ? '请用 HTTPS 地址，本机可用 HTTP。移除密钥、查询参数和片段。'
-            : operator
-              ? `服务商 · ${operator.name}`
-              : `请核对 ${endpoint.origin} 的归属。`}
-        </p>
-      )}
+      {custom && route.baseUrl.trim() && !endpoint && <p className="ma-warn" role="alert">
+        请用 HTTPS 地址，本机可用 HTTP。移除密钥、查询参数和片段。
+      </p>}
+      {custom && endpoint && operator && <p className="ma-note">服务商 · {operator.name}</p>}
       {!custom && service && !routeReady && (
         <p className="ma-warn">当前连接与平台配置不一致，请重新选择服务。</p>
       )}
@@ -239,7 +234,7 @@ function ConnectionFields({
                 checked={confirmed}
                 onChange={(e) => setConfirmed(e.currentTarget.checked)}
               />
-              <span>我已核对地址，同意将 API Key 和所填请求头发送到 {unknownOrigin}。</span>
+              <span>确认向 {unknownOrigin} 发送 API Key 和所填请求头。</span>
             </label>
           )}
 

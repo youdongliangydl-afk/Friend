@@ -147,7 +147,7 @@ function Answer({ pending, sessionId, memory, act, focus, following, switchInput
       {showText && (
         <div className="pi-work-answer">
           <textarea ref={field} maxLength={4000} rows={1} aria-label="直接回复这个问题"
-            placeholder={changing ? '输入新的选择…' : '直接回复这个问题…'}
+            placeholder={changing ? '输入新选择' : '输入回复'}
             value={reply} disabled={submitting}
             onChange={e => {
               if (pending.questionDeadline && !reply && e.currentTarget.value)
@@ -183,7 +183,7 @@ function Answer({ pending, sessionId, memory, act, focus, following, switchInput
       {error && <p role="alert" className="pi-danger">{error}</p>}
       <footer>
         <button type="button" className="pi-work-question-link" disabled={submitting} onClick={switchInput}>
-          {following ? '返回回答当前问题' : '改为补充下一轮要求'}　›
+          {following ? '返回回答当前问题' : '改为补充下一轮要求'}
         </button>
         {!following && <button type="button" onClick={stop} disabled={submitting}>终止当前执行</button>}
       </footer>

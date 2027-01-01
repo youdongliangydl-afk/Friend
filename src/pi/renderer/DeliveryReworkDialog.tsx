@@ -43,7 +43,7 @@ export function DeliveryReworkDialog({ entry, target, name, cancel, submitted }:
         <h2>只修改这一处</h2>
         <strong>{name} · {targetLabel(target)}</strong>
         {target.kind === 'body' && <blockquote>{target.text}</blockquote>}
-        <p>沿用原事项，保留这次交付。{target.kind === 'body' ? '选区以外的文字不变。' : '修订版另存，原件不覆盖。'}</p>
+        <p>另存修订版</p>
         <label>修改要求
           <textarea ref={note} rows={3} value={text} readOnly={working} maxLength={1000}
             placeholder="希望这部分如何调整？" onChange={e => setText(e.target.value)} />

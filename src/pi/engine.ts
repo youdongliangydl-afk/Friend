@@ -377,10 +377,10 @@ export class PiEngine {
       allowedTools:
         init.kind === 'assistant' ? assistantAllowedTools(init.generativeUI, academicSearch) : scoped,
       proposePlan: this.plans && (proposal => this.plans!.propose(this.sanitize(proposal))),
-      authorize: async ({ callId, tool, title, detail, target, risk, before, after, planDocument }, signal) => {
+      authorize: async ({ callId, tool, title, detail, target, risk, before, after, planDocument, executionVersion, criticalEffectObserved }, signal) => {
         if (this.workMode === 'plan' && risk !== 'plan') return false;
         const approved = await this.request(
-          { kind: 'approval', callId, tool, title, detail, target, risk, before, after, planDocument },
+          { kind: 'approval', callId, tool, title, detail, target, risk, before, after, planDocument, executionVersion, criticalEffectObserved },
           signal,
         );
         if (approved === true && risk === 'plan' && this.workMode === 'plan' && !signal.aborted)

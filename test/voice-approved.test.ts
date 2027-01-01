@@ -53,7 +53,7 @@ test('the voice adjustment owns its editor, retains verbatim scope and blocks am
   const model={review:{turnId:'r',text},posting:false} as WorkCall;
   const html=render(h(WorkAdjustment,{model,name:'图表'}));
   assert.match(html,/<mark>只调整柱形图的色彩<\/mark>/);
-  assert.match(html,/原草稿和附件单独保留/);
+  assert.doesNotMatch(html,/原草稿和附件单独保留|未发送/);
   assert.match(html,/发送调整/);
   assert.equal(adjustmentReview(text).words.map(w=>w.text).join(''),text);
   for(const value of ['','只改这里。','把那个改一下','删除文件','能不能调大字号？','请不要调整布局。'])

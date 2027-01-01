@@ -453,10 +453,6 @@
 .pi-model-test-status.is-history {
   color: var(--pi-muted);
 }
-.pi-model-probe-running {
-  color: var(--pi-brand);
-  font-size: 11px;
-}
 .pi-model-detail-toggle {
   flex: none;
   display: inline-flex;

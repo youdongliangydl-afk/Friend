@@ -31,6 +31,7 @@ import { personalPauseTarget } from './personal-pause-target';
 import type { KeyboardEvent, DragEvent } from 'react';
 import { Icon } from '../../renderer/Icons';
 import type { Mode, Permission, Session, Settings, View } from '../shared';
+import { workPermissionNames, workPermissionOptions } from '../work-permissions';
 import { attachmentProject, mergeDraftPaths, mentionAtCaret, mentionOptions, type MentionOption } from './mention-options';
 import { MentionPicker } from './MentionPicker';
 import { conversationChoices } from './conversation-excerpt';
@@ -95,11 +96,6 @@ const workModeDescriptions = {
   plan: '只读分析，确认方案后进入执行。',
   goal: '按目标执行，检查交付结果并继续。',
 } as const;
-const permissionNames: Record<Permission, string> = {
-  ask: '逐项审批',
-  auto: '智能审批',
-  allPermissions: '完全授权',
-};
 type Props = {
   personalOperation?: FreefallActivity['phase'];
   onComputerSettings?: () => void;
@@ -771,8 +767,7 @@ export function Composer({
         ),
     });
   }
-  // Project selection and the single-turn permission are explicit slash
-  // actions. Merely matching text or choosing /delegate never grants access.
+  // These slash actions open a picker. Matching a command grants no access.
   if (ordinaryCommands && onNewProject) commands.push({
     key: 'new-project',
     group: '命令',
@@ -792,7 +787,7 @@ export function Composer({
   });
   if (!isManagedSession(session)) commands.push({
     key: 'permissions', group: '命令', icon: 'shield', slashOnly: true,
-    label: '会话权限 · ' + permissionNames[session.permission],
+    label: '会话权限 · ' + workPermissionNames[session.permission],
     execute: () => setPicker('permission'),
   });
   commands.push(
@@ -1596,7 +1591,7 @@ export function Composer({
           onQuestionSettings={onQuestionSettings}
           focusNext={() => textarea.current?.focus({ preventScroll: true })} stop={stopCurrent} />
       )}
-      {answering && workCall && <WorkSpeech model={workCall} context="chat" hasDraft={!!rawDraft.trim() || !!code} />}
+      {answering && workCall && <WorkSpeech model={workCall} context="chat" />}
       {review && workCall && <WorkSpeech model={workCall} context="chat"
         disabled={!!processing || submitting || !!currentProfile?.unlocking || !!queueEditing} />}
       {ordinaryCommands && !session.isChild && !session.takeover && workMode === 'goal' && (
@@ -1613,7 +1608,7 @@ export function Composer({
       {currentProfile?.unlocking && (
         <div className="pi-key-status" role="status">
           <Icon name="shield" size={15} />
-          <span>正在恢复模型连接，可先查看会话或编辑草稿。</span>
+          <span>正在恢复模型连接</span>
           <button type="button" onClick={onSettings}>模型设置</button>
         </div>
       )}
@@ -1636,7 +1631,7 @@ export function Composer({
                 <time dateTime={new Date(call.at).toISOString()}>{new Date(call.at).toLocaleString()}</time>
               </div>
               <div className="pi-pending-body">
-                <span>操作可能已生效，请核对实际文件或目标服务。确认后只解除暂停，不会重新提交。</span>
+                <span>操作可能已生效</span>
                 <button
                   className="pi-button"
                   onClick={() =>
@@ -1654,7 +1649,6 @@ export function Composer({
       {recheck ? (
         <section className="we-resume" aria-label="恢复检查">
           <div><strong>{stopped ? '已暂停' : '检查中断'}</strong><span>已记录写入 · {recheck.file}</span></div>
-          <small>从上次检查继续，不重复写入或外发。执行项目测试前会请你核对脚本。</small>
           {rewindStart && onPreviewRewind && (
             <button type="button" className="pi-button" disabled={resuming || submitting || !!draftNotice?.restoring}
               onClick={() => onPreviewRewind(rewindStart)}>预览本轮回退</button>
@@ -1892,8 +1886,7 @@ export function Composer({
                       )}
                     </>
                   )}
-                  {workCall && liveVoice && liveVoice.item===item && <WorkSpeech model={workCall} context="chat" queued
-                    hasDraft={!!rawDraft.trim() || !!attachments.length || !!messageQuote || !!code}/>}
+                  {workCall && liveVoice && liveVoice.item===item && <WorkSpeech model={workCall} context="chat" queued />}
                   {(take || item.status === 'uncertain') && onRestoreDraft && (
                     <button
                       type="button"
@@ -2010,8 +2003,7 @@ export function Composer({
         {workCall && !answering && !review && !liveVoice && <WorkSpeech model={workCall} context="chat"
           completedCheck={typeof workCall.notice==='object' && endedWithCheck(view.messages)}
           disabled={!!processing || submitting || !!currentProfile?.unlocking || !!queueEditing}
-          onCancel={()=>{setPreview(false);returnToDraft(textarea.current)}}
-          hasDraft={!!draft.trim() || !!attachments.length || !!messageQuote || !!code} />}
+          onCancel={()=>{setPreview(false);returnToDraft(textarea.current)}} />}
         {waitSelected && (
           <button
             type="button"
@@ -2034,7 +2026,6 @@ export function Composer({
             <Icon name="file" size={14} />
             <div>
               <strong>有 {draftNotice.missing} 处附件或引用无法恢复</strong>
-              <small>正文已保留。请重新添加缺少的材料，或确认不再需要。</small>
             </div>
             <button type="button" onClick={onConfirmMissing}>已核对</button>
           </div>
@@ -2155,8 +2146,8 @@ export function Composer({
             </span>
             <span>
               {view.imageUsage
-                ? '当前上下文图片已超限，过大请求可能被拒绝；「去掉图片重试」只处理最后一条用户消息中的图片。'
-                : '会话图片估算可能超限，过大请求可能被拒绝。超限估算包含历史图片；「去掉图片重试」只处理最后一条用户消息中的图片。'}
+                ? '当前上下文图片已超限'
+                : '图片估算可能超限'}
             </span>
           </div>
         )}
@@ -2195,7 +2186,7 @@ export function Composer({
         )}
         {needsVision && (
           <div className="pi-picture-note" role="alert">
-            当前模型仅支持文本，请切换到支持图片的模型或移除图片。
+            当前模型不支持图片
             <button type="button" onClick={() => setPicker('model')}>
               切换模型
             </button>
@@ -2278,18 +2269,18 @@ export function Composer({
                     : side && (session.kind === 'task' || session.taskId)
                       ? '补充给这个任务…'
                       : busy && !personalMain
-                        ? '继续补充，或输入 / 选择技能'
+                        ? '继续补充…'
                         : session.kind === 'assistant'
                           ? '说说你想做的事…'
                           : side
                             ? '在侧边对话中提问…'
                             : ordinaryCommands
                               ? workMode === 'plan'
-                                ? '描述任务即可，先生成计划，等你批准后再执行…'
+                                ? '描述任务，先生成计划…'
                                 : workMode === 'goal'
                                   ? '描述目标和完成条件…'
-                                  : '描述任务，或输入 / 选择技能'
-                              : '发送消息，或输入 @ 引用文件…'
+                                  : '描述任务…'
+                              : '发送消息…'
             }
             onChange={(e) => changeDraft(e.target.value, e.target.selectionStart, undefined, (e.nativeEvent as InputEvent).data)}
             onKeyDown={keydown}
@@ -2402,19 +2393,19 @@ export function Composer({
             </div>
             {!isManagedSession(session) && <div className="pi-picker-anchor pi-permission-anchor">
               <button type="button" className="pi-compact-button pi-permission-button"
-                aria-label={'会话权限 · ' + permissionNames[session.permission]} aria-expanded={picker === 'permission'}
+                aria-label={'会话权限 · ' + workPermissionNames[session.permission]} aria-expanded={picker === 'permission'}
                 onClick={() => {
                   setPreview(false);
                   setPicker(p => p === 'permission' ? undefined : 'permission');
                 }}>
-                <span>{permissionNames[session.permission]}</span>
+                <span>{workPermissionNames[session.permission]}</span>
                 <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M2 4l4 4 4-4" stroke="currentColor" strokeWidth="1.4" fill="none" strokeLinecap="round" strokeLinejoin="round"/></svg>
               </button>
               {picker === 'permission' && (
                 <ComposerOptions label="会话权限">
-                  {(Object.keys(permissionNames) as Permission[]).map((p) => (
+                  {workPermissionOptions.map((p) => (
                     <button key={p} type="button" aria-pressed={session.permission === p} onClick={() => void update(p)}>
-                      <span>{permissionNames[p]}</span>
+                      <span>{workPermissionNames[p]}</span>
                       {session.permission === p && <Icon name="check" size={14} />}
                     </button>
                   ))}
@@ -2528,9 +2519,7 @@ export function Composer({
           <span role="status">正在暂停「{pauseRequest?.title}」…</span>
         ) : personalMain && !busy && !hasContent && pauseReceipt?.pausedByOwner && pauseReceipt.status === 'stopped' ? (
           <span role="status">「{pauseRequest?.title}」已暂停</span>
-        ) : currentProfile?.unlocking ? (
-          <span>正在恢复模型连接</span>
-        ) : tracking ? (
+        ) : currentProfile?.unlocking ? null : tracking ? (
           <span className="pi-tracking" role="status">
             <button
               type="button"
@@ -2543,7 +2532,6 @@ export function Composer({
               <span>{tracking.label}</span>
               <Icon name="forward" size={12} />
             </button>
-            {!busy && <small>可以继续说</small>}
           </span>
         ) : personalMain && personalOperation && personalOperation !== 'active' &&
           session.status === 'running' && !session.quota && !session.error &&

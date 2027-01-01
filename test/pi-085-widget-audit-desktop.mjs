@@ -113,7 +113,12 @@ try {
     }
     const visible = page.locator('.pi-living-card');
     await eventually(async () => (await visible.count()) === proof.checks.length + 1, '卡片重复');
-    await visible.last().locator('[data-widget-review] summary').click();
+    const renderedReview = visible.last().locator('[data-widget-review]');
+    await renderedReview.waitFor();
+    if (review.findings.length || review.visual?.findings.length)
+      await renderedReview.locator('summary').click();
+    else
+      assert.equal(await renderedReview.locator('summary').count(), 0);
     await visible.last().screenshot({ path: join(out, id + '.png'), scale: 'css' });
     proof.checks.push({ id, review });
     console.log('PASS', id, review.status, review.samples, review.attempts);

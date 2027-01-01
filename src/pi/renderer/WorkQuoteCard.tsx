@@ -70,7 +70,7 @@ function QuoteReply({ card, act }: { card: QuoteCard; act: Props['act'] }) {
   let content;
   switch (card.state) {
     case 'working':
-      content = <><h3 role="status">正在核算报价</h3><div className="work-quote__actions">{cancel()}</div></>;
+      content = <><h3 role="status">核算报价中</h3><div className="work-quote__actions">{cancel()}</div></>;
       break;
     case 'choose': {
       const choice = card.sources.find(source => source.id === selected);
@@ -117,10 +117,7 @@ function QuoteReply({ card, act }: { card: QuoteCard; act: Props['act'] }) {
       const quotaReason = /^(?:当前)?套餐额度(?:已)?用尽[。！!]?$/u.test(fee) ? '套餐额度用尽' :
         /^(?:(?:5 小时|当前时段)(?:及本周)?|本周)额度已用尽$/u.test(fee) ? fee : undefined;
       content = <>
-        <div className="work-quote__heading">
-          <h3>{quotaReason ?? '制表已暂停'}</h3>
-          {quotaReason && <small>制表已暂停</small>}
-        </div>
+        <h3>{quotaReason ? '制表暂停 · ' + quotaReason : '制表已暂停'}</h3>
         <QuoteRows rows={[
           { label: '账号', value: card.account }, { label: '资料', value: card.scope },
           ...(!quotaReason ? [{ label: '费用', value: fee }] : []),
@@ -203,7 +200,7 @@ function QuoteReply({ card, act }: { card: QuoteCard; act: Props['act'] }) {
       break;
     }
     case 'cancelled':
-      content = <p role="status">已取消制表</p>;
+      content = <p role="status">制表已取消</p>;
       break;
     case 'unavailable':
       content = <p role="status">报价资料已不可用</p>;

@@ -265,6 +265,8 @@ test('受管 MCP 高危操作投影到原语音本人并由 Work 与语音共享
   assert.equal(snapshot.count, 36);
   assert.equal(snapshot.unit, '份文件');
   assert.equal(snapshot.targets?.length,36);
+  assert.deepEqual(card.consequenceItems,args.arguments.paths);
+  assert.deepEqual(snapshot.targets,card.consequenceItems);
   assert.ok(Object.isFrozen(snapshot.targets));
   assert.match(snapshot.target, /旧版导出/);
   assert.match(snapshot.consequence, /永久删除/);

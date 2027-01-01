@@ -65,6 +65,7 @@ export type WorkGitStatus = {
   behind: number | null;
   changes: WorkGitChange[];
   hooks?: WorkGitHook[];
+  commitSigning?: true;
   version: string;
   /** Identity of the current staged content, separate from the full write review. */
   stagedVersion?: string;

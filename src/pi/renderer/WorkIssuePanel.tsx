@@ -5,7 +5,7 @@ import { useLayoutEffect, useMemo, useState } from 'react';
 import { Icon } from '../../renderer/Icons';
 import type { Message, View } from '../shared';
 import { CheckOutput, difference, quantity, MeasuredRepair } from './WorkCheckParts';
-import { checkEvidence, checkedSnapshot, retest, workChecks, measuredRepair, repairAdvice, workCheckCaption, workCheckScope } from './work-issue-model';
+import { checkEvidence, checkedSnapshot, retest, workChecks, measuredRepair, workCheckCaption, workCheckScope } from './work-issue-model';
 import { useWorkCheckVersion } from './useWorkCheckVersion';
 import './work-issue-panel.css';
 
@@ -118,15 +118,15 @@ function Region({ width, height, x, y, w, h }: RegionData) {
 }
 
 const captions = {
-  pending: ['等待确认', '请回到对话确认。'],
-  running: ['正在运行', ''],
-  failed: ['检查未完成', ''],
-  timeout: ['运行超时', '请核对进度与改动。'],
-  cancelled: ['已取消', ''],
-  unknown: ['结果待核实', '请核对原记录。'],
-  notStarted: ['未开始', '请查看原记录。'],
-  passed: ['本次项目测试通过', ''],
-  exited: ['命令已正常退出', ''],
+  pending: '等待确认',
+  running: '正在运行',
+  failed: '命令执行失败',
+  timeout: '运行超时',
+  cancelled: '已取消',
+  unknown: '结果待核实',
+  notStarted: '未开始',
+  passed: '测试通过',
+  exited: '命令正常退出',
 };
 
 function label(m: Message) {
@@ -172,12 +172,10 @@ function Check({
   const version = useWorkCheckVersion(view, row);
   const historical = test ? version?.status !== 'current' && version?.status !== 'failed' : !latest || changed;
   const match = next && retest(view, row, next);
-  const [caption, note] = captions[status];
   const failed = status === 'failed';
   const current = test && workCheckCaption(status, version);
   const scope = test && workCheckScope(version);
   const repair = previous && measuredRepair(view, previous, row);
-  const advice = repairAdvice(evidence);
   const source = failed && region && region.width <= 4096 && region.height <= 8192 &&
     snapshot && htmlPath(snapshot.path) && evidence.regionLocation?.path === snapshot.path &&
     evidence.regionLocation.line === snapshot.line && typeof document !== 'undefined' && typeof document.createElement === 'function'
@@ -191,44 +189,22 @@ function Check({
           <Icon name={version?.status === 'current' ? 'check' : problem ? 'goal' : 'terminal'} size={17} />
         </span>
         <h3>
-          {current ? current.text : (historical ? '当时' : '') + (failed ? '命令执行失败' : caption)}
-          {failed && comparison && !evidence.ambiguous && '，比目标' + difference(comparison)}
+          {current ? current.text : (historical ? '当时' : '') + captions[status]}
         </h3>
       </div>
-      {scope && <p className="work-test-scope">{scope}</p>}
-      {!test && note && <p>{note}</p>}
-      {needsReview && <p className="wi-history">会话中仍有待核实的操作。查看技术详情后，请回到对话核实。</p>}
-      {historical && (!test || locations.length === 1 || (match && comparison)) && <p className="wi-history">
-        {locations.length === 1 && <>{locations[0].path}{locations[0].line && ' · 第 ' + locations[0].line + ' 行'}　</>}
-        {match && comparison ? '当时 ' + quantity(comparison.actual) + '　目标 ' + quantity(comparison.expected)
-          : !test && '已有更新记录'}
-      </p>}
+      {scope && version?.measurement && <p className="work-test-scope">{scope}</p>}
+      {needsReview && <p className="wi-history">待核实操作</p>}
       {match && (
         <button className="wr-retest" data-passed={match.after.status === 'passed'} type="button" onClick={() => revisit(match.after.row)}>
           {new Date(match.after.row.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}
-          {match.after.status === 'passed' ? ' 复验通过' : ' 复验未通过'}，实测 {quantity(match.after.actual)}　查看复验 ›
+          {match.after.status === 'passed' ? ' · 复验通过' : ' · 复验未通过'} · 实测 {quantity(match.after.actual)} ›
         </button>
       )}
       {repair && <MeasuredRepair pair={repair} />}
-      {region && <div className="wi-recorded-area">
-        {source ? <div className="wf-location"><Crop rect={region} text={source} /></div> : <Region {...region} />}
-        {advice && <p className="wi-fix-advice">{advice}</p>}
-      </div>}
-      {!region && advice && <p className="wi-fix-advice">{advice}</p>}
+      {region && (source ? <div className="wf-location"><Crop rect={region} text={source} /></div> : <Region {...region} />)}
       {comparison && !evidence.ambiguous && !(scope && version?.measurement) && <Comparison {...comparison} />}
-      {problem && !region && !comparison && (
-        <p>
-          {locations.length
-            ? '可按回执位置检查当前文件。没有可用的视口坐标。'
-            : '未找到可定位的项目文件或测量值，请先查看原始输出。'}
-        </p>
-      )}
-      {code && (
-        <p>
-          诊断编号　<code>{code}</code>
-        </p>
-      )}
-      {truncated && <p>输出已截断，部分诊断可能没有显示。</p>}
+      {problem && !region && !comparison && !locations.length && <p>无可定位的文件或测量值</p>}
+      {truncated && <p>输出已截断</p>}
       {!!locations.length && (
         <section className="wi-related" aria-label="关联位置">
           {locations.map(({ path, line, test: spec }) => (
@@ -237,7 +213,7 @@ function Check({
               type="button"
               data-issue-action="locate"
               onClick={() => onLocate(path, line)}
-              title="打开当前项目文件，行号来自当时的回执"
+              title={historical ? '打开当前文件 · 历史行号' : '打开文件'}
             >
               <Icon name={spec ? 'plan' : 'source'} size={15} />
               <span>{historical && '当前'}{spec ? '测试' : '文件'}</span>
@@ -257,15 +233,16 @@ function Check({
             {user}
             {user.length === 300 && '…'}
           </blockquote>
-          {evidence.newerRequest && <small>之后还有用户留言，请核对最新要求。</small>}
+          {evidence.newerRequest && <small>要求已更新</small>}
         </section>
       )}
       <details className="wi-more" key={row.id}>
-        <summary>技术详情与输出</summary>
+        <summary>检查输出</summary>
+        {code && <p>诊断代码 <code>{code}</code></p>}
         <CheckOutput row={row} evidence={evidence} />
         <button type="button" data-issue-action="trace" onClick={() => onTrace(row)}>
           <Icon name="history" size={15} />
-          在轨迹中查看原始记录
+          定位到轨迹
         </button>
       </details>
       {canContinue && (
@@ -273,11 +250,10 @@ function Check({
           <button
             type="button"
             data-issue-action="continue"
-            title="将修复要求加入草稿，确认后再发送"
             onClick={() => onContinue(requestFor(row, evidence))}
           >
             <Icon name="compose" size={15} />
-            继续修复
+            起草修复要求
           </button>
         </div>
       )}
@@ -338,7 +314,6 @@ export function WorkIssuePanel(props: Props) {
     return (
       <section className="work-issue" data-work-issue="" aria-label="项目检查">
         <WorkIssueFocus
-          {...{ voice }}
           key={focus.turnId}
           view={view}
           row={row}
@@ -385,12 +360,12 @@ export function WorkIssuePanel(props: Props) {
           <Icon name="terminal" size={24} />
           {rows.length ? (
             <>
-              <h3>这次检查不在最近记录中</h3>
+              <h3>找不到这次检查</h3>
               <button onClick={() => select(undefined)}>查看最新检查</button>
             </>
           ) : (
             <>
-              <h3>还没有检查记录</h3>
+              <h3>暂无检查记录</h3>
             </>
           )}
         </div>

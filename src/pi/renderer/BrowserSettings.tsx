@@ -91,7 +91,7 @@ export function BrowserSettings() {
       });
       if (id === sequence.current) {
         setState(result);
-        setNotice('已清除所选临时浏览数据。');
+        setNotice('已清除所选数据。');
         dialogRef.current?.close();
       }
     } catch (e) {
@@ -117,10 +117,7 @@ export function BrowserSettings() {
       <section className="pref-block">
         <div className="pref-block-rows">
           <label className="pref-row" data-pref-anchor="允许应用操作内置浏览器">
-            <span>
-              允许应用操作内置浏览器
-              <small>按会话授权读取和操作网页。</small>
-            </span>
+            <span>允许应用操作内置浏览器</span>
             <input
               className="pref-switch"
               type="checkbox"
@@ -191,7 +188,7 @@ export function BrowserSettings() {
         <div className="pi-browser-dialog-body">
           <h2>清除浏览数据</h2>
           <p className="pi-browser-dialog-scope">
-            仅清除所有任务的 Friend 内置浏览临时数据，不会影响外部 Chrome 或其他浏览器。
+            范围为所有任务的 Friend 内置浏览器。
           </p>
           <label className="pi-browser-dialog-option">
             <input
@@ -203,7 +200,6 @@ export function BrowserSettings() {
             />
             <span>
               <strong>缓存图片和文件</strong>
-              <small>全部清除，包括所有任务内置浏览的图片和文件缓存。</small>
             </span>
           </label>
           <label className="pi-browser-dialog-option">
@@ -216,7 +212,7 @@ export function BrowserSettings() {
             />
             <span>
               <strong>Cookie</strong>
-              <small>全部清除所有任务内置浏览的 Cookie，可能退出网站登录状态。</small>
+              <small>可能退出网站登录。</small>
             </span>
           </label>
           {clearError && (

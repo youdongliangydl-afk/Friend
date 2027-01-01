@@ -352,7 +352,7 @@ function ScheduleEditor({ session, schedules, act, onClose }: Props) {
               </fieldset>
               <p className="pi-chat-schedule-hint">
                 <Icon name="shield" size={15} />{' '}
-                使用会话当前模型及权限设置。会话忙碌或应用未运行时，可能错过执行，可手动补跑。
+                使用会话权限 · 错过后可补跑
               </p>
               <div className="pi-chat-schedule-actions">
                 {current && (

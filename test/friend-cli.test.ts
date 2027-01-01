@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { spawnPty } from '../src/pi/pty-loader.cjs';
+import { databaseFile } from '../src/pi/profile-location';
 import { cliFixture as fixture, entry } from './work-cli-fixture';
 
 test('CLI reads stdin, uses the selected directory, then resumes remembered input by ID', { timeout: 25_000 }, async t => {
@@ -25,21 +27,41 @@ test('CLI reads stdin, uses the selected directory, then resumes remembered inpu
   assert.match(JSON.parse(wrongScope.stdout).error, /permission scope/);
 });
 
-test('CLI blocks noninteractive file writes and distinguishes a provider failure', { timeout: 25_000 }, async t => {
+test('new CLI Work executes routine file writes and still distinguishes a provider failure', { timeout: 25_000 }, async t => {
   const fx = await fixture(t);
-  fx.actions.push({ tool: 'write', args: { path: 'blocked.txt', content: 'unsafe if unapproved' } });
-  const result = await fx.run(['exec', '-p', '--json', '--', 'write blocked.txt']);
-  assert.equal(result.code, 3, `${result.stdout}\n${result.stderr}`);
-  const outcome = JSON.parse(result.stdout);
-  assert.equal(outcome.status, 'blocked');
-  assert.match(outcome.error, /Approval required/);
-  assert.equal(existsSync(join(fx.workspace, 'blocked.txt')), false);
-  assert.equal(fx.requests.length, 1);
+  fx.actions.push({ tool: 'write', args: { path: 'result.txt', content: 'LOCAL-WRITE-EVIDENCE' } }, 'saved');
+  const result = await fx.run(['exec', '-p', '--json', '--', 'write result.txt']);
+  assert.equal(result.code, 0, `${result.stdout}\n${result.stderr}`);
+  assert.equal(JSON.parse(result.stdout).status, 'completed');
+  assert.equal(readFileSync(join(fx.workspace, 'result.txt'), 'utf8'), 'LOCAL-WRITE-EVIDENCE');
+  assert.equal(fx.requests.length, 2);
   fx.actions.push({ status: 403 });
   const failed = await fx.run(['--print', '--json', '--', 'test provider failure']);
   assert.equal(failed.code, 1, `${failed.stdout}\n${failed.stderr}`);
   assert.equal(JSON.parse(failed.stdout).status, 'failed');
   assert.doesNotMatch(failed.stdout + failed.stderr, /fixture-key/);
+});
+
+test('CLI honors a stored strict session and blocks noninteractive writes on resume', { timeout: 25_000 }, async t => {
+  const fx = await fixture(t);
+  fx.actions.push('legacy session');
+  const first = await fx.run(['exec', '--json', '--', 'start session']);
+  assert.equal(first.code, 0, first.stderr);
+  const { sessionId } = JSON.parse(first.stdout);
+  const db = new DatabaseSync(databaseFile(join(fx.env.FRIEND_DATA_DIR, 'work-cli', sessionId)));
+  try {
+    db.exec("UPDATE sessions SET data=json_set(data, '$.permission', 'ask')");
+  } finally {
+    db.close();
+  }
+  fx.actions.push({ tool: 'write', args: { path: 'blocked.txt', content: 'unsafe if unapproved' } });
+  const result = await fx.run(['exec', '-p', '--json', '--session', sessionId, '--', 'write blocked.txt']);
+  assert.equal(result.code, 3, `${result.stdout}\n${result.stderr}`);
+  const outcome = JSON.parse(result.stdout);
+  assert.equal(outcome.status, 'blocked');
+  assert.match(outcome.error, /Approval required/);
+  assert.equal(existsSync(join(fx.workspace, 'blocked.txt')), false);
+  assert.equal(fx.requests.length, 2);
 });
 
 test('restricted sessions expose only their declared scope and no project instructions', { timeout: 25_000 }, async t => {

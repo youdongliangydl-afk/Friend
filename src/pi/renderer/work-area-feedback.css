@@ -43,7 +43,7 @@
   display: flex;
   flex: 0 0 clamp(222px, 29cqw, 296px);
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
   align-self: start;
   padding: 13px;
   margin-top: 25px;
@@ -62,15 +62,11 @@
 .work-area-panel p { margin: 0; color: var(--pi-secondary); }
 .work-area-panel .work-area-picked,
 .work-area-panel .work-area-stale {
-  display: flex;
-  justify-content: space-between;
-  gap: 6px;
   padding: 7px 9px;
   border-radius: 7px;
   color: var(--pi-brand);
   background: var(--work-tint);
 }
-.work-area-panel .work-area-picked span { color: var(--pi-secondary); }
 .work-area-panel .work-area-stale, .work-area-panel p[role=alert] {
   color: var(--pi-warning);
   background: color-mix(in srgb, var(--pi-warning) 8%, transparent);

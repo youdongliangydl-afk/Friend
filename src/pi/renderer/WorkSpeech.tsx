@@ -40,7 +40,6 @@ export function WorkSpeech({
   context,
   queued,
   completedCheck,
-  hasDraft,
   onCancel,
   disabled,
   onChat,
@@ -49,7 +48,6 @@ export function WorkSpeech({
   context: 'checks' | 'chat' | 'panel';
   queued?: boolean;
   completedCheck?: boolean;
-  hasDraft?: boolean;
   onCancel?:()=>void;
   disabled?:boolean;
   onChat?: () => void;
@@ -63,9 +61,7 @@ export function WorkSpeech({
   if (!call && !consent && typeof notice==='object' && notice.kind==='expired') {
     return <section className="wf-expired" role="status">
       <Icon name="check" size={19}/>
-      <div><strong>{completedCheck ? '本轮检查已结束' : '本轮任务已结束'}</strong>
-        <p>已退出本次调整，未收音。</p>
-      </div>
+      <strong>{completedCheck ? '本轮检查已结束' : '本轮任务已结束'} · 未收音</strong>
       <button type="button" onClick={model.dismiss} aria-label="关闭语音提示">×</button>
     </section>;
   }
@@ -82,16 +78,12 @@ export function WorkSpeech({
   return (
     <div className="wf-speech" data-place={context} data-queued={queued || undefined} data-local={local || undefined} aria-label="当前会话语音">
       {consent ? (
-        <VoicePrompt className="wf-consent" label={local?'只读定位':once?'口述一次调整':'通话前确认'}
+        <VoicePrompt className="wf-consent" label={local?'只读定位':once?'口述一次调整':'持续通话'}
           cancel={()=>{model.ask();onCancel?.()}} start={()=>void model.start()} disabled={disabled}
-          startLabel={once?'开始口述':'开始通话'}>
-          <header><strong>{local ? '只读定位' : once ? '口述一次调整' : session.title}</strong>
-            <span>{once?name:'通话前确认'}</span></header>
-          <p>{local
-            ? '仅在本机读取当前检查，说完停止收音。'
-            : once
-              ? '说完停止收音，确认后发送。'
-              : <>完整提问发给当前模型。调整任务需确认，切换会话将挂断。</>}</p>
+          startLabel={once?'开始口述':'开始通话'} showCancelHint={false}>
+          <header><strong>{local ? '只读定位' : once ? '口述一次调整' : '持续通话'}</strong>
+            <span>{name}</span></header>
+          <p>{local ? '本机检查 · 只读' : once ? '确认后发送' : '提问发给当前模型 · 切换会话将挂断'}</p>
         </VoicePrompt>
       ) : (
         call && (
@@ -108,7 +100,7 @@ export function WorkSpeech({
               </b>
               {!once && !queued && !review && <Clock key={call.callId} since={call.since} />}
               {!review && <span className="wf-target" title={name}>
-                {hasDraft ? '当前草稿单独保留' : name}
+                {name}
               </span>}
               {review && checking ? (
                 <button onClick={onChat}>回到对话核对</button>
@@ -144,7 +136,6 @@ export function WorkSpeech({
                 {signal.subtitle}
               </p>
             )}
-            {local && !signal?.subtitle && <p>仅查看本次检查，说完停止收音。</p>}
           </>
         )
       )}
@@ -165,14 +156,11 @@ function DeliveryCheck({model,issue,pending}: {model:WorkCall; issue:Issue; pend
   const [status,show]=useState<'checking'|'received'|'unknown'|'queued'>();
   const [empty,emptyList]=useState(false);
   const checking=status==='checking';
-  const known=status==='received'||status==='queued';
   return <section className="wf-delivery-check">
     <strong role="status">{status==='received'?'工作会话已收到':status==='queued'?'已排队，等待工作会话确认':
-      checking?'正在查询原消息…':status==='unknown'?'核对后仍无法确认是否收到':'暂时无法确认是否收到'}</strong>
+      checking?'核对中…':'接收状态未知'}</strong>
     {issue.excerpt && <p>「{issue.excerpt}」</p>}
-    {!known && <small>重发前请核对。</small>}
     <footer>
-      <details><summary>查看详细记录</summary><code>{issue.requestId}</code></details>
       <button type="button" onClick={()=>emptyList(!pending())}>查看待处理消息</button>
       {status==='received' ? <button type="button" onClick={()=>model.dismissIssue(issue)}>关闭提示</button> :
         <button type="button" className="wf-primary" disabled={checking} onClick={async()=>{

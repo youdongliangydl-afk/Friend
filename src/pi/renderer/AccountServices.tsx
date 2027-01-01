@@ -48,7 +48,7 @@ function merge(account:AccountInfo,catalog:CatalogItem[],prior:Row[]):Row[]{
   }
   return found;
 }
-function Tile({id,title,help,action,extra}:{id:string;title:string;help:string;action:()=>void;extra?:ReactNode}){
+function Tile({id,title,help,action,extra}:{id:string;title:string;help?:string;action:()=>void;extra?:ReactNode}){
   return <button className="ma-tile" onClick={action}><ServiceMark id={id}/>
     <span className="ma-grow"><strong>{title}</strong>{help&&<small>{help}</small>}</span>{extra}<span aria-hidden="true">›</span></button>;
 }
@@ -366,6 +366,7 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
       notice(r.message||'');if(op!=='stop')go('settings');
     });
   }
+  const currentIdentity = account?.identity ?? '当前账号';
   const actions:Record<Confirmation,[string,string,string]>={
     capability:['型号来源与能力',
       (rows[testIndex]?.model??'')+' · '+mmxSource(pending?.plan,rows[testIndex]?.model)+
@@ -375,12 +376,12 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
         ? rows[testIndex]?.model+' 暂不可用。请换用其他型号或刷新目录。'
         : '当前套餐目录未列出 '+rows[testIndex]?.model+'。请核对账号和工作区，或选择其他可用型号。',
       '刷新目录'],
-    commitSwap:['确认更换账号','将从 '+account?.identity+' 切换到 '+pending?.identity+'（'+pending?.region+'）。新连接使用'+(mmx?'官方工具套餐':pending?.method==='chatgpt'?' ChatGPT 套餐':'标准 API 计费')+'。旧会话保留，模型与资料权限需重新核对。','确认换号'],
-    test:['确认测试连接','将向 '+pending?.label+' 的 '+rows[testIndex]?.model+' 发送一条测试文本，可能产生费用。','测试连接'],
-    swap:['确认更换账号','保存后将替换当前账号，原有授权需重新确认。','继续换号'],
-    disconnect:['断开连接','Personal 与 Work 将同时断开。本机清除这份凭据，保留模型参数、对话和文件。服务商处的授权仍需另行管理。','断开连接'],
-    revoke:['撤销套餐授权','本机断开并请求服务商撤销授权。两个模式都将停止使用这个连接。','撤销授权'],
-    stop:['停止相关工作','将停止此账号的在途请求。','确认停止'],
+    commitSwap:['确认更换账号',currentIdentity+' → '+pending?.identity+'（'+pending?.region+'）。'+(mmx?'官方工具套餐':pending?.method==='chatgpt'?'ChatGPT 套餐':'标准 API 计费')+'。需重新核对模型与资料权限。','确认换号'],
+    test:['确认测试连接','向 '+pending?.label+' 的 '+rows[testIndex]?.model+' 发送测试文本，可能产生费用。','测试连接'],
+    swap:['确认更换账号','替换 '+currentIdentity+' 后需重新核对授权。','继续换号'],
+    disconnect:['断开连接','清除 '+currentIdentity+' 的本机凭据，Personal 与 Work 同时断开。服务商授权仍有效。','断开连接'],
+    revoke:['撤销套餐授权','请求服务商撤销 '+currentIdentity+' 的授权，Personal 与 Work 同时断开。','撤销授权'],
+    stop:['停止相关工作','停止 '+currentIdentity+' 的在途请求。','确认停止'],
   };
   function content():[string,string,ReactNode,ReactNode?,string?]{
     if(saved)return ['连接已保存','',null,
@@ -391,7 +392,7 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
           const bound=snapshot.services.find(i=>i.company===service.id);
           return <Tile id={service.id} key={service.id} title={service.name} help={bound?.identity||service.detail} extra={bound&&<small>管理</small>}
             action={()=>{if(bound){select(bound.accountId);go('account');}else connect({...service.routes[0],label:service.name});}}/>;
-        })}<Tile id="custom" title="自定义连接" help="自有网关或其他服务商" action={()=>connect(custom)}/></div>,
+        })}<Tile id="custom" title="自定义连接" action={()=>connect(custom)}/></div>,
         initial?<button onClick={()=>void done?.()}>稍后设置</button>:undefined];
       case 'settings': {
         const add = <button type="button" className="pref-add-service" disabled={busy} onClick={()=>{stopDraft();select(undefined);go('start');}}><Icon name="plus" size={16}/> 添加服务</button>;
@@ -448,21 +449,21 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
             region={region} setRegion={v=>setRoute({...services.find(s=>s.id==='minimax')!.routes[v==='cn'?0:1],label:'MiniMax'})}
             plan={mmxPlan} setPlan={setMmxPlan} challenge={challenge} state={method||waiting?undefined:mmxState}/>
           {['missing','legacy'].includes(mmxState??'')&&<details><summary>安装说明</summary>
-            <p>按 GitHub 上 MiniMax-AI/cli 的说明安装，再点「重新检测」。</p>
+            <p>安装 MiniMax-AI/cli 后重新检测。</p>
           </details>}</div>,
           method?<button className="ma-primary" onClick={()=>mmxPlan?checkTool():go('key')}>{mmxPlan?'继续浏览器授权':'设置标准 API'}</button>:
           waiting?<button onClick={back}>取消授权</button>:
           <button className="ma-primary" disabled={busy} onClick={mmxState==='ready'?signInMmx:checkTool}>{mmxState==='ready'?'打开浏览器授权':'重新检测'}</button>];
       }
       case 'method':return ['连接 OpenAI','',<div className="ma-stack">
-        <Tile id="openai" title="使用 ChatGPT 套餐" help="在系统浏览器登录并核对可用范围" action={()=>go('plan')}/>
+        <Tile id="openai" title="使用 ChatGPT 套餐" action={()=>go('plan')}/>
         <Tile id="custom" title="使用 API Key" help="OpenAI 开放平台按量计费" action={()=>go('key')}/></div>];
       case 'plan':return ['使用 ChatGPT 套餐','',<div className="ma-stack">
-        <div className="ma-item"><ServiceMark id="openai"/><div><strong>ChatGPT · 订阅授权</strong><small>登录身份、读取可用模型、使用套餐发起推理</small></div></div>
+        <div className="ma-item"><ServiceMark id="openai"/><span>读取账号与可用模型，使用套餐发起推理</span></div>
 </div>,
         <button className="ma-primary" disabled={busy} onClick={()=>begin()}>前往浏览器授权</button>];
-      case 'login':return [busy?'等待浏览器授权':problem==='identity'?'还缺套餐授权':'未完成授权','',<div className="ma-center"><FriendMark size={46}/><ServiceMark id="openai"/>
-        {busy&&<p>请在浏览器中确认账号和工作区。</p>}</div>,
+      case 'login':return [busy?'等待浏览器授权':problem==='identity'?'还缺套餐授权':'未完成授权','',
+        busy?<p>在浏览器中确认账号和工作区。</p>:null,
         busy?<button onClick={back}>取消授权</button>:<button onClick={()=>begin()}>重新授权</button>];
       case 'key':return [(account?'更换账号 · ':'连接 ')+(route.provider==='custom'?'自定义服务':route.label),'',
         <AccountKeyForm route={route} onChange={r=>{setRoute(r);notice('');}} onConnect={begin} busy={busy}/>];
@@ -489,7 +490,7 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
         <button className="ma-primary" onClick={finishEdit}>保存型号</button>];
       case 'assign':return ['选择主模型','',<div className="ma-stack">
         <div className="ma-item"><ServiceMark id={operator}/><div><strong>{pending?.label} · {chosen.length} 个型号</strong><small>{pending?.identity}</small></div></div>{roleFields(true)}
-        <p className="ma-note">新型号可处理对话与附件、记忆与画像、应用信息、电脑感知和视觉资料。仅限已开放的来源。</p>
+        <p>可使用此模型已获授权的对话、附件、记忆、应用与电脑感知资料。</p>
         {mmx&&<p className="ma-note">{mmxPurpose}</p>}</div>,
         <button className="ma-primary" disabled={busy} onClick={()=>account&&account.accountId!==pending?.accountId?ask('commitSwap'):void save()}>{initial?'保存并开始':'保存连接'}</button>];
     }

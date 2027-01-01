@@ -490,7 +490,7 @@ export function WorkspaceSidebar({
     if (next === rowOrders) return;
     setRowOrders(next);
     try { localStorage.setItem(sessionOrderKey, JSON.stringify([...next])); }
-    catch { setNotice('会话顺序仅在本次窗口生效，本机存储未能保存。'); }
+    catch { setNotice('会话顺序未保存'); }
   }
 
   function beginMove(event: PointerEvent<HTMLButtonElement>, session: Session) {
@@ -844,7 +844,7 @@ export function WorkspaceSidebar({
             aria-busy={transferringRow || undefined}
             aria-label={session.title || '新会话'}
             aria-description={[meta, followUp, unread(session) && '未读', scheduled.has(session.id) && '已启用定时任务',
-              draggable && '拖动或按 Option 加上下箭头调整顺序。拖到置顶区或其他可用项目。'].filter(Boolean).join(' · ')}
+              draggable && 'Option + ↑ / ↓ 排序'].filter(Boolean).join(' · ')}
             aria-expanded={menu === session.id}
             aria-keyshortcuts={draggable ? 'F2 Shift+F10 Alt+ArrowUp Alt+ArrowDown Alt+Shift+M Alt+Shift+U' : 'F2 Shift+F10'}
             onKeyDown={event => {
@@ -969,7 +969,7 @@ export function WorkspaceSidebar({
                 <Icon name="schedule" size={15} />设置定时任务
               </button>
               <button onClick={() => { setMenu(undefined); onCopy(session, 'export'); }}>
-                <Icon name="file" size={15} />导出为MarkDown
+                <Icon name="file" size={15} />导出为 Markdown
               </button>
             </div>
           )}
@@ -1028,7 +1028,7 @@ export function WorkspaceSidebar({
           }
         >
           <button
-            title={(temporary ? '临时会话' : workspace) + (manual ? ' · 拖动或按 ⌥ ↑ / ↓ 排序' : '')}
+            title={(temporary ? '临时会话' : workspace) + (manual ? ' · ⌥ ↑ / ↓ 排序' : '')}
             aria-keyshortcuts={manual ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
             draggable={manual}
             onDragStart={(event) => {
@@ -1236,7 +1236,7 @@ export function WorkspaceSidebar({
         )}
         {sessions.length === 0 && !linkedReplies.length && (flat || !projectKeys.length) && (!browsing || !assistantWork?.enabled || filtered) && (
           <p className="pi-project-empty">
-            {reviewing ? '暂无待审核会话' : archived ? '暂无归档会话' : filtered ? '没有符合筛选条件的会话' : '暂无会话'}
+            {reviewing ? '暂无待审核会话' : archived ? '暂无归档会话' : filtered ? '暂无匹配会话' : '暂无会话'}
           </p>
         )}
         {flat ? (
@@ -1258,9 +1258,9 @@ export function WorkspaceSidebar({
         <dialog ref={confirmDrop} className="pi-confirm-project-drop" aria-label="确认移动会话"
           onCancel={event => { event.preventDefault(); setPendingDrop(undefined); }}>
           <h2>移动会话到「<bdi>{projectLabel(pendingDrop.destination)}</bdi>」？</h2>
-          <p>将「<bdi>{candidate.title}</bdi>」从「<bdi>{candidate.temporary ? '临时会话' : projectLabel(candidate.workspace)}</bdi>」移至目标项目。</p>
+          <p><bdi>{candidate.title}</bdi> · 来自 <bdi>{candidate.temporary ? '临时会话' : projectLabel(candidate.workspace)}</bdi></p>
           <p>{candidate.temporary || pendingDrop.destination === temporaryGroup || !snapshot.sessions.some(s=>!s.archived && s.workspace===pendingDrop.destination)
-            ? '会话记录保留，文件不会移动。' : '此会话可读写原项目和目标项目，跨项目操作需审批。'}</p>
+            ? '文件留在原位置，权限改为逐项审批。' : '原项目和目标项目可读写，跨项目操作需审批。'}</p>
           <footer>
             <button type="button" className="pi-button" onClick={() => setPendingDrop(undefined)}>取消</button>
             <button type="button" className="pi-button pi-primary" onClick={() => {
@@ -1284,7 +1284,7 @@ export function WorkspaceSidebar({
           <div className="pi-session-drop-feedback" role="status">
             <strong>{dropHint}</strong>
             {destination && <span>{source?.temporary || hoveredProject === temporaryGroup
-              ? '文件不会移动' : '两项目可读写，跨项目操作需审批'}</span>}
+              ? '文件留在原位置' : '两项目可读写，跨项目操作需审批'}</span>}
           </div>
         )}
         <button

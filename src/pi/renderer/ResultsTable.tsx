@@ -81,7 +81,7 @@ export function ResultsTable({ name, rows, heading, partial, render, rowNumbers,
         </tr></tfoot>
       </table>
     </div>
-    <small role="status">当前 {count} / {total} 行 · {partial ? '仅统计预览片段' : '原始内容保持只读'}
+    <small role="status">当前 {count} / {total} 行{partial && ' · 仅统计预览片段'}
       {data.length !== total && ' · 已排除原表合计行'}{sums.some(v => !v) && ' · — 表示未加总'}</small>
   </section>;
 }

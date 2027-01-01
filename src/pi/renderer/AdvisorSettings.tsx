@@ -15,7 +15,6 @@ export function SettingsProfileSelect({
   label,
   hint,
   empty,
-  beta,
   profiles,
   value,
   busy,
@@ -24,7 +23,6 @@ export function SettingsProfileSelect({
   label: string;
   hint: string;
   empty: string;
-  beta?: boolean;
   profiles: Profile[];
   value: string;
   busy: boolean;
@@ -38,7 +36,6 @@ export function SettingsProfileSelect({
     <label className="pref-row pref-profile-row" data-pref-anchor={label}>
       <span>
         {label}
-        {beta && <span className="pref-beta">Beta</span>}
         <small>{hint}</small>
         {missing && <small className="pref-profile-warning">已选模型配置不存在，请重新选择。</small>}
         {current?.unlocking && <small role="status">正在恢复模型连接。</small>}
@@ -165,9 +162,9 @@ export function AdvisorSettings({ prefs, profiles, busy, change }: Props) {
         <div className="pref-block-rows">
           <label className="pref-row" data-pref-anchor="顾问">
             <span>
-              顾问<span className="pref-beta">Beta</span>
+              顾问
               <small>
-                顾问将收到本分支对话、工具结果和附件，单独计费用量。
+                发送本分支对话、工具结果和附件，单独计费。
               </small>
             </span>
             <input

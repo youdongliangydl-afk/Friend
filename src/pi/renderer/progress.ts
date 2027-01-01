@@ -43,6 +43,8 @@ export function toolStatus(message: Message, pending?: Pending[]) {
     const req = pending?.find((p) => p.callId && p.callId === message.callId);
     return req ? (req.kind === 'approval' ? '等待批准' : '等待回复') : '进行中';
   }
+  if (message.outcome === 'superseded' && ['run_shell','run_tests','start_job','mcp_call'].includes(message.tool ?? ''))
+    return '确认已失效';
   if (message.tool === 'run_shell' && message.termination === 'timeout') return '超时';
   if ((message.tool === 'ptc_checkpoint' || message.tool === 'read_batch') && !message.error && (!message.outcome || message.outcome === 'ok'))
     return batchStatus(message);

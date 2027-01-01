@@ -371,7 +371,7 @@ function TableCard({ card, onDraft, trialKey, reply }: {
   const editor = editing && (
     <div className="pi-generated-editor" aria-label="编辑所选数据">
       <div className="pi-card-edit-heading">
-        <strong>编辑所选 · {editing.length} 行</strong><span>仅此卡片</span><small>保持当前顺序</small>
+        <strong>编辑 {editing.length} 行</strong>
       </div>
       <div className="pi-generated-table-scroll" tabIndex={0} aria-label="编辑表格">
         <table className="pi-generated-table">
@@ -607,7 +607,7 @@ function TableCard({ card, onDraft, trialKey, reply }: {
       </div>
       {invalidSelected && (
         <p className="pi-generated-validation" role="status">
-          所选行存在无效数值，请修正后继续。
+          所选行含无效数值
         </p>
       )}
       <CardActions
@@ -749,15 +749,14 @@ function CalculatorCard({
         </dl>
         {!invalid && !ready && (
           <p className="pi-generated-validation" role="status">
-            部分算式在当前参数下不可计算。
+            部分算式无法计算
           </p>
         )}
       </div>
       <footer className="pi-generated-actions pi-trial-actions">
-        <span role="status">
-          {invalid ? '请修正参数，已保留上次有效值' :
-            applied && !changed ? '已应用到当前卡片' : '试算不会修改原方案'}
-        </span>
+        {(invalid || (applied && !changed)) && (
+          <span role="status">{invalid ? '参数无效' : '已应用到当前卡片'}</span>
+        )}
         {onDraft && (
           <button
             type="button"

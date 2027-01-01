@@ -28,7 +28,7 @@ function JsonFields({ item }: { item: ExtractedItem }) {
   const [expanded, setExpanded] = useState(false);
   return (
     <details className="pi-checkpoint-fields" onToggle={(event) => setExpanded(event.currentTarget.open)}>
-      <summary title="展开查看实际提取的 JSON 字段">
+      <summary>
         <span className="pi-checkpoint-result">
           {resultText(item, undefined)}
           {item.cached ? ' · 已复用' : ''}
@@ -48,14 +48,14 @@ function JsonFields({ item }: { item: ExtractedItem }) {
                   <code className="pi-checkpoint-field-value">{scalarText(value)}</code>
                   <span className="pi-checkpoint-field-flags">
                     {missing ? (
-                      <span className="pi-checkpoint-field-flag is-missing">缺失 · null 为占位值</span>
+                      <span className="pi-checkpoint-field-flag is-missing">缺失（null）</span>
                     ) : value === null ? (
                       <span className="pi-checkpoint-field-flag">JSON null</span>
                     ) : null}
                     {truncated && (
                       <span
                         className="pi-checkpoint-field-flag is-truncated"
-                        title="仅显示提取值的前 500 个字符"
+                        title="前 500 个字符"
                       >
                         已截断
                       </span>
@@ -127,7 +127,6 @@ export function CheckpointSummary({
               type="button"
               disabled={copyStatus === 'copying'}
               aria-label="复制失败路径清单"
-              title="仅复制失败路径，每行一个"
               onClick={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
@@ -151,8 +150,8 @@ export function CheckpointSummary({
       <div className="pi-checkpoint-body">
         {result.relatedCount && (
           <small className="pi-checkpoint-hint">
-            原词包含引号，命中 0 次。另一个检索词「{result.relatedCount.literal}」在相同文件版本的缓存中合计
-            {result.relatedCount.hits.reduce((sum, hits) => sum + hits, 0)} 次，未计入本批。
+            原词包含引号，命中 0 次。缓存「{result.relatedCount.literal}」命中
+            {result.relatedCount.hits.reduce((sum, hits) => sum + hits, 0)} 次（未计入）。
           </small>
         )}
         {!!columns.length && (
@@ -178,7 +177,7 @@ export function CheckpointSummary({
                 type="button"
                 className="pi-checkpoint-retry"
                 disabled={retryPaths.length === 0}
-                title={retryPaths.length ? '只重新读取上次失败的文件，保留原始回执' : '没有可重试的安全路径'}
+                title={retryPaths.length === 0 ? '没有可重试的路径' : undefined}
                 onClick={() => {
                   if (retryPaths.length) onRetry(retryPaths);
                 }}
@@ -215,7 +214,7 @@ export function CheckpointSummary({
             className="pi-checkpoint-more"
             onClick={() => setItemLimit((limit) => limit + ITEM_PAGE_SIZE)}
           >
-            显示更多路径 · 剩余 {remainingItems}
+            显示更多路径（{remainingItems}）
           </button>
         )}
         <small className="pi-checkpoint-elapsed">本批耗时 {result.elapsedMs} ms</small>

@@ -15,7 +15,6 @@ interface Props {
 type Entry = {
   path: string;
   name: string;
-  subtitle: string;
   search: string;
   updated: number;
   current: boolean;
@@ -23,7 +22,6 @@ type Entry = {
 };
 
 const TEMP_NAME = '临时会话';
-const TEMP_SUBTITLE = '本机独立工作区';
 
 function isStandaloneChat(item: Session): boolean {
   return (
@@ -103,12 +101,10 @@ function ProjectEditor({ session, sessions, onClose, onChange }: Props) {
     return Array.from(map, ([path, updated]) => {
       const temporary = path === temporaryPath;
       const name = temporary ? TEMP_NAME : projectName(organization, path) || path;
-      const subtitle = temporary ? TEMP_SUBTITLE : path;
       return {
         path,
         name,
-        subtitle,
-        search: (temporary ? `${name}\n${subtitle}` : `${path}\n${name}`).toLowerCase(),
+        search: (temporary ? name : `${path}\n${name}`).toLowerCase(),
         updated,
         current: path === currentPath,
         temporary,
@@ -136,22 +132,6 @@ function ProjectEditor({ session, sessions, onClose, onChange }: Props) {
   const same = removal ? !!session.temporary : target === session.workspace;
   const canConfirm =
     !busy && !same && (removal ? !session.temporary : typeof target === 'string' && target.trim().length > 0);
-  const targetName = removal
-    ? ''
-    : (entries.find((entry) => entry.path === target)?.name ??
-      (typeof target === 'string'
-        ? session.temporary && target === session.workspace
-          ? TEMP_NAME
-          : projectName(organization, target)
-        : ''));
-
-  const note = removal
-    ? session.temporary
-      ? '当前已是独立临时工作区，无需移出。'
-      : '移出后会话将在独立临时工作区继续。会话历史和草稿保留，旧目录中的文件不会搬运。后续工具将在新目录运行，权限重置为逐项审批。'
-    : same
-      ? '当前已在该项目，无需切换。'
-      : `将切换到「${targetName}」。会话历史和草稿保留，旧目录中的文件不会搬运。后续工具将在新目录运行，权限重置为逐项审批。`;
 
   function choose(path: string) {
     if (busy) return;
@@ -342,7 +322,7 @@ function ProjectEditor({ session, sessions, onClose, onChange }: Props) {
                 </span>
                 <span className="pi-project-text">
                   <strong title={entry.name}>{entry.name}</strong>
-                  <small title={entry.temporary ? undefined : entry.path}>{entry.subtitle}</small>
+                  {!entry.temporary && <small title={entry.path}>{entry.path}</small>}
                 </span>
                 {entry.current && <span className="pi-project-badge">当前</span>}
                 <span className="pi-project-check" aria-hidden="true">
@@ -382,9 +362,11 @@ function ProjectEditor({ session, sessions, onClose, onChange }: Props) {
         </div>
 
         <footer className="pi-project-footer">
-          <p className="pi-project-note" role="note">
-            {note}
-          </p>
+          {!same && (
+            <p className="pi-project-note">
+              {removal && '移至临时工作区。'}会话和草稿保留，文件留在原位置，权限改为逐项审批。
+            </p>
+          )}
           <div className="pi-project-actions" role="group" aria-label="切换确认">
             <button
               type="button"

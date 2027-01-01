@@ -42,7 +42,7 @@ export function useProjectMatches(
             if (live) setResults({ source, value });
           },
           () => {
-            if (live) setResults({ source, error: '无法搜索当前项目，请检查工作目录后重试。' });
+            if (live) setResults({ source, error: '无法搜索项目，请检查工作目录。' });
           },
         )
         .finally(() => {
@@ -119,7 +119,7 @@ export function ProjectMatches({
   return (
     <div className="pi-project-results" onMouseDown={(e) => e.preventDefault()}>
       {busy || error || matches.length === 0 ? (
-        <p role="status">{error ?? (busy ? '正在搜索项目文件…' : '未找到匹配的正文')}</p>
+        <p role="status">{error ?? (busy ? '搜索项目文件…' : '未找到正文')}</p>
       ) : (
         <div
           className="pi-project-list"

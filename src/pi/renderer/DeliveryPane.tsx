@@ -111,14 +111,15 @@ function ReaderContents({ entry, card, readOnly, close, view, onPreview, returnT
     (!currentRun || entry.runId === currentRun) && (doc ? doc.role === 'result' && doc.complete : !!body);
   const target = doc ? fileTarget(doc, at) : selection;
   const table = withCall && !!doc && sourceTable(doc, at);
+  const source = doc?.role === 'source';
   const tabs = (
     <nav className="fr-tabs fr-preview-tools" aria-label="交付查看方式">
       {pdf && doc?.pageCount ? <div role="group" aria-label="PDF 显示方式">
         <button type="button" aria-pressed={!extract} onClick={() => setExtract(false)}>原页</button>
         <button type="button" aria-pressed={extract} onClick={() => { onReady?.(false); setExtract(true); }}>提取文字</button>
-      </div> : <span>预览</span>}
+      </div> : null}
       {resumed && <small role="status">接着看上次的位置</small>}
-      <span>{doc?.role === 'source' ? doc.earlier ? '前轮读取 · 只读' : '来源只读'
+      <span>{source ? doc.earlier ? '前轮读取 · 只读' : '来源只读'
         : deliveryVersionLabel(card, doc?.role === 'result' ? doc : entry.file, true)}</span>
     </nav>
   );
@@ -138,7 +139,6 @@ function ReaderContents({ entry, card, readOnly, close, view, onPreview, returnT
   const navigation = doc && <DeliveryPageControls doc={doc} at={at} move={move} continuous={!table && sheetPreview(doc)} />;
   const chatReturn = returnToChat && (
     <footer className="fr-footer fr-chat-return">
-      {(doc?.earlier || doc?.role === 'source') && <span>{doc.earlier ? '历史版本 · 只读' : '来源只读'}</span>}
       {askAboutFile && doc?.role === 'result' && !doc.earlier &&
         <button type="button" data-ask-version onClick={() => askAboutFile({ path: doc.path, version: doc.version })}>
           <Icon name="reply" size={14} />引用这版追问
@@ -160,11 +160,11 @@ function ReaderContents({ entry, card, readOnly, close, view, onPreview, returnT
               onReady?.(true);
             }} onError={() => { fail(); onReady?.(false); }} /> :
           doc ? <>
-            {pdf && !extract && <p className="fr-warning" role="status">无法显示这版原页。下方仅为已提取的文字。</p>}
+            {pdf && !extract && <p className="fr-warning" role="status">原页不可用</p>}
             <DeliveryDocumentPage doc={doc} at={at} move={move} previous={previous} sourceToolbar={table} />
           </> :
             body ? <BodyPage {...{documents, entry}} body={body} initial={selection} select={select} previous={previous?.body} /> :
-              <p className="fr-empty">本版没有可读取的正文或文件。</p>}
+              <p className="fr-empty">本版无可读内容</p>}
       </div>
   );
   const closeButton = <button type="button" onClick={close} aria-label="关闭交付预览">×</button>;
@@ -205,18 +205,17 @@ function ReaderContents({ entry, card, readOnly, close, view, onPreview, returnT
         titles={Array.from({length: Math.min(doc!.pageCount!, PDF_VERIFICATION_MAX_PAGES)}, (_, i) =>
           doc!.rows.find(row => row.page === i + 1 && row.cells[0]?.trim())?.cells[0] ?? '')}>{pageBody}</PdfSpread> : pageBody}
       {!withCall && chatReturn}
-      {!returnToChat && (
+      {!returnToChat && (!source || sent || canEdit) && (
         <footer className="fr-footer">
           {sent ? <span role="status"><Icon name="check" size={16} />修改已提交</span> :
             canEdit ? (
               <>
-                <span>{target ? targetLabel(target) : doc ? '点击行号选择一行' : '请先选中正文'}</span>
+                <span>{target ? targetLabel(target) : doc ? '选择行号' : '选择正文'}</span>
                 <button type="button" data-propose-rework disabled={!target} onClick={() => setRework(target)}>
                   <Icon name="compose" size={15} /> 指定修改
                 </button>
               </>
-            ) : <span>{doc?.earlier ? '前轮读取 · 仅供查看' : doc?.role === 'source' ? '来源快照只读' : doc && !doc.complete ?
-              '提取不完整，仅供查看' : '此版本只读'}</span>}
+            ) : <span>{doc && !doc.complete ? '提取不完整 · 只读' : '此版本只读'}</span>}
         </footer>
       )}
       {canEdit && rework && <DeliveryReworkDialog entry={entry} target={rework} name={name}
@@ -307,17 +306,16 @@ export function DeliveryPane(props: PaneProps) {
           </header>
           <div className="fr-page">
             {failed ? <div className="fr-empty" role="alert">
-              <p>暂时无法查看这版交付。请核对版本和查看权限。</p>
+              <p>无法读取这版交付</p>
               <button type="button" onClick={() => retry(attempt + 1)}>重新读取</button>
             </div> : props.voiceBar && (entry.file || entry.source) ? (
               <section className="pv-opening" role="status">
                 <header>
                   <Icon name="file" size={18}/>
                   <strong>正在打开{(entry.file ?? entry.source)?.path}{entry.page ? ' 的第 ' + entry.page + ' 页' : ''}</strong>
-                  <button type="button" onClick={close}>取消打开</button>
+                  <button type="button" onClick={close}>取消</button>
                 </header>
                 <div aria-hidden="true"><i/><i/><i/></div>
-                <small>正在读取这版交付快照。</small>
               </section>
             ) : <p role="status">正在读取交付快照…</p>}
           </div>

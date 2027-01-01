@@ -23,8 +23,8 @@ function HistoryRow({ event, locate }: { event: ExecutionEvent; locate?: () => v
     <summary><time title={new Date(row.startedAt ?? row.at).toLocaleString()}>{time}</time>
       <span>{name}{target && <small title={target}>{target}</small>}</span>
       <small data-state={state}>{status}</small></summary>
-    {expanded && <pre>{row.text || (row.running ? '等待执行回执' : '无文本输出')}</pre>}
-    {locate && <button type="button" onClick={locate}>查看检查记录 ›</button>}
+    {expanded && <pre>{row.text || '无输出'}</pre>}
+    {locate && <button type="button" onClick={locate}>查看检查记录</button>}
   </details>;
 }
 
@@ -74,7 +74,7 @@ function History({ view, turn, inspect, dismiss }: HistoryProps & { dismiss: () 
             })}
           </div>
           <div className="we-legend"><span data-state="normal">正常</span><span data-state="issue">异常</span>
-            <span data-state="active">进行中</span><small>按记录顺序</small></div>
+            <span data-state="active">进行中</span></div>
           <input type="search" aria-label="查找步骤、时间或文件" placeholder="查找步骤、时间或文件"
             value={query} onChange={e => search(e.target.value)} />
           <nav aria-label="筛选执行记录">{([['all', '全部'], ['issue', '异常'], ['changed', '文件变更']] as const)
@@ -86,7 +86,7 @@ function History({ view, turn, inspect, dismiss }: HistoryProps & { dismiss: () 
             dismiss();
             inspect(event.row.id);
           } : undefined} />)}
-        {!shown.length && <p>{events.length ? '未找到相关记录' : '本轮还没有工具记录'}</p>}
+        {!shown.length && <p>{events.length ? '无匹配记录' : '本轮暂无执行记录'}</p>}
       </main>
     </dialog>
   );
@@ -110,7 +110,7 @@ export function WorkExecution({ view, inspect, pause }: Omit<HistoryProps, 'turn
       <progress value={count} max={total} aria-label={hasStep ? '当前步骤' : '已完成步骤'} />
       <small>{count} / {total}</small>
     </>}
-    <button type="button" aria-label="暂停任务" title="暂停任务，保留已完成的操作" onClick={pause}>
+    <button type="button" aria-label="暂停任务" title="暂停任务" onClick={pause}>
       <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3v10m6-10v10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
     </button>
     {open && <History {...{ view, turn, inspect }} dismiss={() => toggle(false)} />}

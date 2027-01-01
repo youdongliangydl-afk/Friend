@@ -206,10 +206,6 @@
 }
 .pi-project-note {
   margin: 0;
-  padding: 8px 10px;
-  border-radius: 9px;
-  border-left: 2px solid var(--pi-brand);
-  background: var(--pi-surface);
   color: var(--pi-muted);
   font-size: 11.5px;
   line-height: 1.55;

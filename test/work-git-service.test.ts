@@ -226,6 +226,98 @@ test('hook content is reviewed per action and a rejected script keeps the staged
   assert.equal(raw('log', '-1', '--format=%s'), 'done');
 });
 
+test('desktop executes reviewed ordinary local Git writes without a native prompt', async t => {
+  const { root, raw, write, commit, dir } = repository(t);
+  const base = commit();
+  const session = { id: 's', kind: 'chat', workspace: root, permission: 'allPermissions' } as Session;
+  const invoke = desktopWorkGit({
+    session: () => session,
+    canChange: () => true,
+    confirm: async () => assert.fail('Ordinary local Git writes should require no extra confirmation'),
+    execute: runWorkGit,
+  });
+  const review = async () => success(await invoke('s', { op: 'status' }), 'status').status.version;
+  write('a', 'reviewed change\n');
+  success(await invoke('s', { op: 'stage', paths: ['a'], expectedVersion: await review() }), 'stage');
+  success(await invoke('s', { op: 'unstage', paths: ['a'], expectedVersion: await review() }), 'unstage');
+  success(await invoke('s', { op: 'stage', paths: ['a'], expectedVersion: await review() }), 'stage');
+  const request = { op: 'commit', message: 'reviewed', expectedVersion: await review() } as const;
+  success(await invoke('s', request), 'commit');
+  const repeat = await invoke('s', request);
+  assert(!repeat.ok && repeat.code === 'stale');
+  assert.equal(raw('log', '-1', '--format=%s'), 'reviewed');
+  assert.equal(raw('show', 'HEAD:a'), 'reviewed change');
+  success(await invoke('s', { op: 'branch-create', name: 'review', switchTo: true, expectedVersion: await review() }), 'branch-create');
+  assert.equal(raw('branch', '--show-current'), 'review');
+  success(await invoke('s', { op: 'branch-switch', name: 'main', expectedVersion: await review() }), 'branch-switch');
+  assert.equal(raw('branch', '--show-current'), 'main');
+  const result = success(await invoke('s', { op: 'worktree-add', path: '../new', newBranch: 'new', from: base, expectedVersion: await review() }), 'worktree-add');
+  assert.equal(result.worktreePath, join(dir, 'new'));
+  assert.equal(readFileSync(join(dir, 'new', 'a'), 'utf8'), 'base\n');
+});
+
+test('desktop commit prompts once for executable hooks and a changed hook cannot use the earlier decision', async t => {
+  const { root, raw, write, hook, commit } = repository(t);
+  commit();
+  write('a', 'new\n');
+  raw('add', 'a');
+  hook('pre-commit', 'echo first > hook-result');
+  const session = { id: 's', kind: 'chat', workspace: root, permission: 'allPermissions' } as Session;
+  const prompts: string[] = [];
+  let replace = true;
+  const invoke = desktopWorkGit({
+    session: () => session,
+    canChange: () => true,
+    confirm: async (title, detail) => {
+      prompts.push(title + detail);
+      if (replace) hook('pre-commit', 'echo changed > hook-result');
+      return true;
+    },
+    execute: runWorkGit,
+  });
+  const request = async () => ({ op: 'commit', message: 'local', allowHooks: true,
+    expectedVersion: success(await invoke('s', { op: 'status' }), 'status').status.version } as const);
+  const changedRequest = await request();
+  const denied = await invoke('s', { ...changedRequest, allowHooks: false });
+  assert(!denied.ok && denied.code === 'invalid-request');
+  assert.equal(prompts.length, 0);
+  const stale = await invoke('s', changedRequest);
+  assert(!stale.ok && stale.code === 'stale');
+  assert.equal(existsSync(join(root, 'hook-result')), false);
+  replace = false;
+  const current = await request();
+  success(await invoke('s', current), 'commit');
+  assert.equal((await invoke('s', current)).ok, false);
+  assert.equal(readFileSync(join(root, 'hook-result'), 'utf8'), 'changed\n');
+  assert.equal(prompts.length, 2);
+  assert(prompts.every(prompt => prompt.includes('pre-commit')));
+});
+
+test('desktop preserves review of configured Git signing before launching its program', async t => {
+  const { root, dir, raw, write, commit } = repository(t);
+  const initial = commit();
+  const signer = join(dir, 'signer');
+  writeFileSync(signer, '#!/bin/sh\ntouch signer-ran\nexit 1\n', { mode: 0o755 });
+  raw('config', 'gpg.program', signer);
+  raw('config', 'commit.gpgSign', 'true');
+  write('a', 'staged\n');
+  raw('add', 'a');
+  const prompts: string[] = [];
+  const invoke = desktopWorkGit({
+    session: () => ({ id: 's', kind: 'chat', workspace: root, permission: 'allPermissions' }) as Session,
+    canChange: () => true,
+    confirm: async (_, detail) => { prompts.push(detail); return false; },
+    execute: runWorkGit,
+  });
+  const { version } = success(await invoke('s', { op: 'status' }), 'status').status;
+  const denied = await invoke('s', { op: 'commit', message: 'signed', expectedVersion: version });
+  assert(!denied.ok && denied.code === 'cancelled');
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /Git 签名/);
+  assert.equal(existsSync(join(root, 'signer-ran')), false);
+  assert.equal(raw('rev-parse', 'HEAD'), initial);
+});
+
 test('preview binds the local target and tip, push checks the real remote, and never follows tags or overwrites another branch', async t => {
   const { raw, dir, commit, run, status } = repository(t);
   const remote = join(dir, 'remote.git');
@@ -409,7 +501,7 @@ test('new directory cannot be reused after approval, and read scope rejects a ne
   commit();
   const target = join(dir, 'created-by-other');
   const invoke = desktopWorkGit({
-    session: () => ({ id: 's', kind: 'chat', workspace: root }) as Session,
+    session: () => ({ id: 's', kind: 'chat', workspace: root, permission: 'ask' }) as Session,
     canChange: () => true,
     confirm: async () => { mkdirSync(target); return true; },
     execute: runWorkGit,

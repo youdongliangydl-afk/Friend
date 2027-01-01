@@ -33,7 +33,7 @@ function modelUsage(profile: Profile, prefs: DesktopPreferences, session?: Sessi
     if (profile.id === session?.advisorProfileId) roles.push('当前顾问');
     else if (profile.id === prefs.advisorProfileId) roles.push('默认顾问');
   }
-  return roles.join(' · ') || '暂未使用';
+  return roles.length ? ' · ' + roles.join(' · ') : '';
 }
 
 function connection(profile: Profile) {
@@ -57,7 +57,7 @@ export function ModelServices({ settings, aliases, currentSession, access, revie
               title={'查看模型详情 · ' + modelProvider(profile)} disabled={busy}>
               <Icon name="smart" size={17} />
               <span>{providerLabel(profile)}
-                <small>{displayName(profile, aliases)} · {modelUsage(profile, prefs, currentSession, access)}</small>
+                <small>{displayName(profile, aliases)}{modelUsage(profile, prefs, currentSession, access)}</small>
               </span>
             </button>
             <span className="model-connection" data-available={profile.status === 'passed' && !profile.locked && !profile.unlocking}
@@ -75,9 +75,8 @@ export function ModelServices({ settings, aliases, currentSession, access, revie
         <button type="button" className="pi-button" aria-expanded={check} disabled={busy}
           onClick={() => setCheck(!check)}>检查连接</button>
       </div>
-      {!access && <p className="pi-settings-hint">请先在 Personal 启用个人助理并载入数据授权，再核对模型权限。</p>}
       {check && <div className="pref-block-rows model-service-list">
-        <p className="pi-settings-hint">测试将向所选模型发送文本。</p>
+        <p className="pi-settings-hint">发送测试文本，可能产生费用。</p>
         {settings.profiles.map(profile => (
           <div key={profile.id} className="pref-row">
             <span>{displayName(profile, aliases)} · {modelProvider(profile)}<small>{connection(profile)}</small></span>

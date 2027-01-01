@@ -93,9 +93,9 @@ test('an exact later result is linked in history and grouped in progress without
   assert.equal((html.match(/定位会话/g) ?? []).length, 2);
   const issue = render(h(WorkIssuePanel, {view: scenario, request:{id: earlier.id}, onLocate: noop,
     onSnapshot: noop, onContinue: noop, onTrace: noop}));
-  assert.match(issue, /历史检查.*定位快照 · 第 17 行.*当时项目测试未通过.*复验通过，实测 28 px.*查看复验/s);
-  assert.match(issue, /退出码 1.*FAIL ui\/cards.html:17\nExpected: 28px\nReceived: 8px.*视口.*320 × 740.*完整原文.*复制原文/s);
-  assert.doesNotMatch(issue, /继续修复|开始定位|录音/);
+  assert.match(issue, /历史检查.*定位快照 · 第 17 行.*当时项目测试未通过.*<button class="wr-retest".*复验通过 · 实测 28 px.*<\/button>/s);
+  assert.match(issue, /退出码 1.*FAIL ui\/cards.html:17\nExpected: 28px\nReceived: 8px.*视口.*320 × 740.*查看原文.*复制原文/s);
+  assert.doesNotMatch(issue, /起草修复要求|开始定位|录音/);
 });
 
 test('a pass without a matching target, expected value, manifest, unit or unambiguous receipt stays separate', () => {
@@ -326,8 +326,8 @@ test('the fallback tab strip retains switching, pinning, closing and manual orde
 
 test('a stale pointer cannot select the newest run and ambiguous metrics never merge', () => {
   const stale = render(h(WorkIssuePanel,{view:scenario, request:{id:'missing'}, onLocate:noop, onTrace:noop, onContinue:noop}));
-  assert.match(stale,/这次检查不在最近记录中/);
-  assert.doesNotMatch(stale,/本次项目测试通过|定位快照/);
+  assert.match(stale,/找不到这次检查.*查看最新检查/);
+  assert.doesNotMatch(stale,/测试通过|本版通过|定位快照/);
   const a = projected(JSON.stringify({...geometry,metric:'width'}), false);
   const b = projected(JSON.stringify({...geometry,metric:'height',actual:'28px'}), true);
   assert.equal(retest(view([a,b]),a,b),undefined);
@@ -346,7 +346,9 @@ test('same viewport repair compares only two measured readings, with raw receipt
     onLocate: noop, onContinue: noop, onTrace: noop }));
   const html = panel(measured.id);
   assert.match(html, /同宽实测对照.*320 × 740.*修改前.*8 px.*修改后.*28 px.*复验通过.*原始记录/s);
-  assert.match(panel(earlier.id), /视口 320 × 740.*建议先增加标记区域下方的间距/s);
+  const failed = panel(earlier.id);
+  assert.match(failed, /视口 320 × 740.*距底边 8 px/s);
+  assert.doesNotMatch(failed, /建议先.*复验/s);
   const absent = render(h(WorkIssuePanel, { view: scenario, request: { id: later.id },
     onLocate: noop, onContinue: noop, onTrace: noop }));
   assert.doesNotMatch(absent, /同宽实测对照/);

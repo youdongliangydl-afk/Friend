@@ -79,7 +79,7 @@ export function FocusRules({ view, run }: Pick<CompanionProps, 'view' | 'run'>) 
           <div className="memory-rule-header">
             <h3>{labels[field]}</h3>
             <button className="memory-link" type="button" disabled={!!draft} aria-label={'添加' + labels[field]}
-              title={'添加' + labels[field]} onClick={() => edit(field)}><Icon name="plus" size={16} /></button>
+              onClick={() => edit(field)}><Icon name="plus" size={16} /></button>
           </div>
           {draft?.field === field && !draft.before && editor}
           {prefs[field].map(value => {
@@ -90,7 +90,7 @@ export function FocusRules({ view, run }: Pick<CompanionProps, 'view' | 'run'>) 
                 <div className="memory-row-main">
                   <p className="memory-row-text">{value}</p>
                   <button type="button" className="memory-link memory-muted-link" disabled={!!draft}
-                    aria-label={'修改或删除 ' + value} title="修改或删除这条记录" onClick={() => edit(field, value)}>
+                    aria-label={'修改或删除 ' + value} onClick={() => edit(field, value)}>
                     <Icon name="compose" size={16} />
                   </button>
                 </div>

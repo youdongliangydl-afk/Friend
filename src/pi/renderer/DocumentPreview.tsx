@@ -43,7 +43,7 @@ function highlight(text: string, query: string): ReactNode {
 }
 
 function Blocks({ blocks, query, sheet, partial }: { blocks: DocumentBlock[]; query: string; sheet?: string; partial?: boolean }) {
-  if (!blocks.length) return <p className="dp-empty">此段没有可提取的文字。</p>;
+  if (!blocks.length) return <p className="dp-empty">无可提取文字</p>;
   return (
     <>
       {blocks.map((block, index) =>
@@ -173,7 +173,7 @@ export function DocumentPreview({
         <span className="dp-tools-spacer" />
         {/\.pdf$/iu.test(path) && !loading && <button type="button" onClick={() => {
           if (section >= PDF_VERIFICATION_MAX_PAGES) {
-            setActionError('仅支持在前 ' + PDF_VERIFICATION_MAX_PAGES + ' 页查看原页，当前页仍可阅读提取文字。');
+            setActionError('仅预览前 ' + PDF_VERIFICATION_MAX_PAGES + ' 页原稿');
             return;
           }
           setActionError('');
@@ -222,17 +222,8 @@ export function DocumentPreview({
         <>
           <div className="dp-head">
             <strong className="dp-name">{result.name}</strong>
-            <span className="dp-kind">{result.label}</span>
-            <small className="dp-summary">{result.summary}</small>
+            <small className="dp-summary" role={result.truncated ? 'status' : 'note'}>{result.summary}</small>
           </div>
-          <div className="dp-notice" role="note">
-            {result.notice}
-          </div>
-          {result.truncated && (
-            <div className="dp-truncated" role="status">
-              内容较长，已截断，仅显示前面部分正文。
-            </div>
-          )}
           <nav className="dp-sections" aria-label="文档分段">
             {result.sections.map((item, index) => (
               <button
@@ -254,7 +245,6 @@ export function DocumentPreview({
           )}
           {current && (
             <section className="dp-section" data-document-section={current.id} aria-label={current.title}>
-              <h4>{current.title}</h4>
               <Blocks key={current.id} blocks={current.blocks} query={needle}
                 sheet={result.kind === 'xlsx' ? current.title : undefined} partial={result.truncated} />
             </section>

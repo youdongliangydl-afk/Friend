@@ -95,11 +95,11 @@ export function WorkPdfDialog({ sessionId, path, version, hash, initial, close }
     onCancel={e => {e.preventDefault();close()}}
     onKeyDown={e => {e.stopPropagation(); turnPdf(e, page, count, turn)}}>
     <header><Icon name="file" size={17} /><strong title={path}>{title}</strong>
-      <small>{version ? '交付快照' : '原始文件'} · 只读</small>
+      <small>{version ? '交付快照' : '原始文件'}</small>
       <button type="button" aria-label="关闭预览" onClick={close}>×</button>
     </header>
     {failure ? <section role="alert">
-      <p>无法核对这版 PDF。请检查查看权限、文件是否完整或已更新。</p>
+      <p>这版 PDF 无法读取</p>
       <button type="button" onClick={() => setRetry(value => value + 1)}>重新读取</button>
     </section> : <PdfSpread page={page} count={count} thumbnails={strip} move={turn}>
       <div className="pdf-sheet" key={page} tabIndex={0}>

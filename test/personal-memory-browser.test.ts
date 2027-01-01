@@ -42,6 +42,12 @@ test('D02 and P08 show the memory once without requesting its source, retain ver
           } else if (action.op === 'forget') result.notes = result.notes.filter(n => n.id !== action.id);
           else if (action.op === 'edit') result.notes = result.notes.map(n => n.id === action.id
             ? {...n, text:action.text, version:n.version+1, origin:'corrected'} : n);
+          else if (action.op === 'previewForbid' && action.topic === '讲稿')
+            return structuredClone({...result, restriction:{ids:['second'],preview:'confirmed-preview'}});
+          else if (action.op === 'forbid' && action.preview === 'confirmed-preview') {
+            result.notes = result.notes.filter(n => n.topic !== action.topic);
+            result.forbidden = [{id:'blocked',topic:action.topic}];
+          } else if (action.op === 'allow' && action.id === 'blocked') result.forbidden = [];
           else if (action.op !== 'list') never();
           return structuredClone(result);
         }
@@ -50,7 +56,8 @@ test('D02 and P08 show the memory once without requesting its source, retain ver
       window.receipt = (text = '以后读书会尽量定在周六下午。', version = 1) =>
         root.render(<PreferenceReceipt key={version} id="card" alert={{text,
           preference:{id:'pref',version,topic:'读书会',corrected:version > 1}}}/>);
-      root.render(<CompanionAbout view={{prefs,owner:'self'}} onChat={never} run={never}/>);
+      window.about = () => root.render(<CompanionAbout view={{prefs,owner:'self'}} onChat={never} run={never}/>);
+      window.about();
     ` },
   });
   const browser = await chromium.launch({executablePath, headless:true, args:[
@@ -92,7 +99,7 @@ test('D02 and P08 show the memory once without requesting its source, retain ver
   await button('保存修改').click();
   await main.getByText('标注人数与日期。', {exact:true}).waitFor();
   await button('管理记忆 报名表').click();
-  await button('核对').click();
+  await button('删除本条…').click();
   await button('删除本条').click();
   await button('管理记忆 报名表').waitFor({state:'detached'});
   await page.evaluate('window.receipt()');
@@ -114,6 +121,27 @@ test('D02 and P08 show the memory once without requesting its source, retain ver
     {op:'forget',id:'note',version:3,preview:undefined},
     {op:'edit',id:'pref',version:1,text:'周日上午。'},
     {op:'forget',id:'pref',version:2},
+  ]);
+  await page.evaluate('window.about()');
+  await button('不再学习').click();
+  await main.getByLabel('禁记主题').fill('讲稿');
+  await button('添加禁记主题').click();
+  await main.getByText('全局 · 讲稿 · 讲稿先列重点，再列细节。', {exact:true}).waitFor();
+  assert.match(await main.locator('.memory-confirm').innerText(), /1 条记忆及其历史版本.*个人资料和重点关注.*无法恢复/);
+  assert.equal(await main.getByText('暂无禁记主题', {exact:true}).count(),0);
+  await page.setViewportSize({width:420,height:780});
+  await check('D02-forbid-review');
+  await button('移除并停止学习').click();
+  await button('解除限制').waitFor();
+  assert.doesNotMatch(await main.innerText(), /无法恢复|已生效\s*解除限制/);
+  await button('解除限制').click();
+  await main.getByText('限制已解除', {exact:true}).waitFor();
+  await button('记忆').click();
+  assert.equal(await button('管理记忆 讲稿').count(),0);
+  assert.deepEqual(await page.evaluate('window.calls.slice(-3)'), [
+    {op:'previewForbid',topic:'讲稿'},
+    {op:'forbid',topic:'讲稿',preview:'confirmed-preview'},
+    {op:'allow',id:'blocked'},
   ]);
   assert.deepEqual(errors, []);
 });

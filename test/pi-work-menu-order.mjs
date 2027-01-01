@@ -20,7 +20,12 @@ try{
  await start();await editor().fill('帮我制定本周的阅读计划');await page.locator('.pi-ordinary-chat .pi-send-button').click();
  await page.getByText('本周的阅读计划已整理好。').first().waitFor();assert.equal(await page.locator('.pi-message-author').count(),0);
  const bar=page.locator('.pi-input-tools').filter({has:page.locator('.pi-permission-button')}).first();
- const permission=bar.locator('.pi-permission-button');await permission.waitFor();await permission.click();await b('逐项审批').click();await page.getByRole('button',{name:'会话权限 · 逐项审批'}).waitFor();
+ const permission=bar.locator('.pi-permission-button');await permission.waitFor();
+ assert.equal(await permission.innerText(),'自动执行');
+ await permission.click();
+ const permissionMenu=page.getByRole('group',{name:'会话权限',exact:true});
+ assert.deepEqual(await permissionMenu.getByRole('button').allTextContents(),['自动执行','智能审批','逐项审批']);
+ await b('逐项审批').click();await page.getByRole('button',{name:'会话权限 · 逐项审批'}).waitFor();
  await permission.click();await b('智能审批').click();await page.getByRole('button',{name:'会话权限 · 智能审批'}).waitFor();
  await bar.locator('.pi-composer-metrics').waitFor();await shot('00-toolbar');
  for(const w of [520,380]){

@@ -15,6 +15,8 @@ export interface PiApprovalRequest {
   before?: string;
   after?: string;
   proposal?: FileProposal | ProjectTestProposal;
+  executionVersion?: string;
+  criticalEffectObserved?: boolean;
 }
 
 export interface PiAskRequest {

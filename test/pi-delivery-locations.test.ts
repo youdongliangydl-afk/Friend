@@ -85,11 +85,11 @@ test('a required missing item keeps existing outputs visible without granting, s
   const {review,report,render,verify,card} = sample();
   review.issues = [{kind:'missing', detail:'还需要场地联系人姓名。'}];
   report.verification = verify();
-  assert.match(render(), /已保留.*1 份成果文件.*还缺什么.*场地联系人姓名.*现在补充/s);
+  assert.match(render(), /已保留.*1 份成果文件.*还缺什么.*场地联系人姓名.*补充资料/s);
   assert.doesNotMatch(render(),/已发送|已获授权|class="pa-pin"/);
-  assert.doesNotMatch(render(true),/现在补充/);
+  assert.doesNotMatch(render(true),/补充资料/);
   card.task.currentRunId = 'later';
-  assert.doesNotMatch(render(),/现在补充/);
+  assert.doesNotMatch(render(),/补充资料/);
 });
 
 // Optional offline component pass. The mounted controls call the same bound
@@ -176,7 +176,7 @@ if (executablePath) test('read cited pages and paragraphs, supplement the right 
   await button('关闭交付预览').click();
   await button('缺件').click();
   await capture('reader-missing');
-  await button('现在补充').click();
+  await button('补充资料').click();
   assert.equal(await page.evaluate('window.chosen'),matterId);
   await button('放大表格').click();
   const scroll = page.locator('.rt-scroll');

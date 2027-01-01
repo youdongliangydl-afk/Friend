@@ -71,13 +71,6 @@
 .pi-reference-review h2 { margin: 0; font-size: 17px; }
 .pi-reference-review > p, .pi-reference-review small { color: var(--pi-muted); font-size: 12px; }
 .pi-reference-review section { border-top: 1px solid var(--pi-line); padding-block: 12px; }
-.pi-reference-review header span {
-  color: var(--pi-brand);
-  background: var(--pi-accent);
-  padding: 1px 7px;
-  border-radius: 6px;
-  font-size: 11px;
-}
 .pi-reference-review article {
   margin-top: 8px;
   max-height: 34vh;

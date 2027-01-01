@@ -44,3 +44,11 @@ test('036 policy uses consequences, never the subject text', () => {
   assert.equal(workVoicePending({},scope),undefined);
   assert.equal(workVoiceDecide({},scope,{actionId:'x',requestId:'v',version:'1',expiresAt:5,target,consequence:'x'},true),'expired');
 });
+
+test('036 stale execution is distinct from a withdrawn file draft',async()=>{
+  const {toolStatus}=await import('../src/pi/renderer/progress');
+  const message={id:'expired',role:'tool' as const,at:1,text:'',outcome:'superseded' as const};
+  for(const tool of ['run_shell','run_tests','mcp_call','start_job'])
+    assert.equal(toolStatus({...message,tool}),'确认已失效');
+  assert.equal(toolStatus({...message,tool:'edit'}),'旧稿已撤回');
+});

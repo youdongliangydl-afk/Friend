@@ -248,10 +248,6 @@ function Page({ view, path, owner, choices, onSource, onSelect, onContinue, onQu
               >
                 <Icon name="chat" size={15} />引用到对话
               </button>
-              <p>{path}</p>
-              <p>
-                静态预览
-              </p>
             </WorkMenu>
             {onQuoteArea && !both && disk?.hash && <button type="button" className="work-area-trigger"
               aria-label="框选反馈" aria-pressed={!!area} disabled={busy} onClick={toggle}>

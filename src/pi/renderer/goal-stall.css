@@ -45,7 +45,7 @@
 .stall-title details { border-left: 1px solid var(--pi-line); padding-left: 12px; }
 .stall-title details summary { cursor: pointer; list-style: none; }
 .stall-title details summary::after { content: '　⌄'; }
-.stall-content { padding: 15px 16px 9px; display: grid; gap: 14px; overflow-wrap: anywhere; }
+.stall-content { padding: 15px 16px 9px; display: grid; gap: 8px; overflow-wrap: anywhere; }
 .stall-content b { color: var(--pi-ink); }
 .stall-content > b { font-size: 15px; white-space: pre-wrap; }
 .stall-actions { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; border-top: 1px solid var(--pi-line); padding-top: 10px; }

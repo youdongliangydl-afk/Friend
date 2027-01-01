@@ -337,7 +337,7 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText,
     if (prefs.assistantEnabled) command('推荐', 'assistant', '切换到个人助理', 'smart', '个人助理 事项');
     if (!project?.target) command('导航', 'schedule', '定时任务', 'schedule', '计划 日程');
     if (matches('终端任务', '运行命令')) actions.push({
-      id: 'cmd:terminalTasks', group: '导航', title: '终端任务', detail: '查看跨会话终端任务',
+      id: 'cmd:terminalTasks', group: '导航', title: '终端任务',
       icon: 'terminal', action: { type: 'terminalTasks' },
     });
     if (matches('插件与技能', '技能库')) actions.push({
@@ -482,7 +482,7 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText,
       if (!matches(file.path, name, '文件')) continue;
       seen.add(id);
       files.push({
-        id, title: folderOf(file.path), group: '文件', icon: 'file', meta: '文件',
+        id, title: folderOf(file.path), group: '文件', icon: 'file',
         detail: name + ' · ' + file.path, path: file.path,
         action: { type: 'file', id: file.id, path: file.path, workspace: file.workspace },
       });
@@ -516,7 +516,7 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText,
         title: s.title,
         icon: s.archived ? 'archive' : s.kind === 'assistant' ? 'smart' : s.isChild ? 'swarm' : 'chat',
         detail: recent ? projectMetaName(key) + ' · ' + dateOf(s.updated) : h?.excerpt,
-        meta: recent ? '会话' :
+        meta: recent ? undefined :
           (s.archived ? '已归档 · ' : '') +
           (s.kind === 'assistant' ? '' : projectMetaName(key) + ' · ') +
           dateOf(h?.at || s.updated),
@@ -601,6 +601,15 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText,
   const index = chooser ? cursorIndex : Math.max(0, cursorIndex);
   const selected = visible[index];
   const pending = !chooser && !!ids && (!state || state.busy);
+  const searchStatus = chooser ? '' : [
+    pending ? '搜索会话正文…'
+      : listing ? '查找项目文件…'
+      : state?.failed ? '部分会话搜索失败'
+      : state?.skipped ? state.skipped + ' 条会话不可读'
+      : term && all.length ? all.length + ' 个结果' : '',
+    !!indexed?.skipped && '部分目录不可读',
+    indexed?.limited && '仅列出部分文件',
+  ].filter(Boolean).join(' · ');
   const move = (next: number) => {
     if (!visible.length) return;
     if (next < 0 && limit < all.length) setLimit(all.length);
@@ -987,36 +996,20 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText,
         ))}
         {chooser && !visible.length && <p className="pg-empty">暂无可用会话</p>}
         {!chooser && !visible.length && !pending && !listing && !state?.failed && (
-          <p className="pg-empty">{term ? '未找到匹配的结果' : '暂无匹配内容'}</p>
+          <p className="pg-empty" role="status">未找到结果</p>
         )}
         {all.length > limit && (
           <button className="pg-more" onClick={() => setLimit(limit + 40)}>
-            显示更多 · 还有 {all.length - limit} 项
+            显示更多（{all.length - limit}）
           </button>
         )}
       </div>
-      <footer>
-        <span role="status">
-          {chooser
-            ? ''
-            : pending
-            ? '正在搜索会话正文…'
-            : listing
-              ? '正在查找项目文件…'
-            : state?.failed
-              ? '部分会话搜索失败'
-              : state?.skipped
-                ? state.skipped + ' 条会话暂时无法读取'
-                : term
-                  ? all.length + ' 个结果'
-                  : ''}
-          {!chooser && !!indexed?.skipped && ' · 部分目录不可读'}
-          {!chooser && indexed?.limited && ' · 仅列出部分文件'}
-        </span>
+      {(searchStatus || selected || personal) && <footer>
+        {searchStatus && <span role="status">{searchStatus}</span>}
         {!chooser && (state?.failed || !!state?.skipped || !!indexed?.skipped) && <button onClick={() => setRetry((v) => v + 1)}>重试</button>}
-        <span className="pg-help"><kbd>↑</kbd> <kbd>↓</kbd> 选择　<kbd>↵</kbd> {selected?.readOnly ? '只读打开' : '打开'}</span>
-        <span><kbd>esc</kbd> {chooser ? '取消' : '关闭'}</span>
-      </footer>
+        {selected && <span className="pg-help"><kbd>↑</kbd> <kbd>↓</kbd> 选择　<kbd>↵</kbd> {selected.readOnly ? '只读打开' : '打开'}</span>}
+        {personal && <span><kbd>esc</kbd> 关闭</span>}
+      </footer>}
     </dialog>
   );
 }

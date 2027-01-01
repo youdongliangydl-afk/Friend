@@ -401,6 +401,7 @@ export class Collaboration implements HostExtension {
         if (!agent?.profileId && args.profileId === undefined) child.thinkingChoice = parent.thinkingChoice;
         if (readFiles) child.readFiles = readFiles;
         child.permission = 'ask';
+        if (!readFiles) child.followDelegationPermission = true;
         if (parent.disabledTools?.length) child.disabledTools = [...parent.disabledTools];
         this.host.catalog.save(child);
         this.host.catalog.db.prepare('INSERT INTO pi_delegations(child,owner) VALUES(?,?)').run(child.id, s.id);

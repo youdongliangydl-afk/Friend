@@ -18,20 +18,20 @@ export const toolDescriptions = {
     request: 'Literal search in a relative file or tree (default "."). Returns paths and 1-based lines for read.',
   },
   write: {
-    registered: 'Create a new UTF-8 workspace file with user approval. Use edit for existing files.',
-    request: 'With user approval create a new UTF-8 file. Use relative paths. Edit existing files via edit.',
+    registered: 'Create a new UTF-8 workspace file under host approval policy. Use edit for existing files.',
+    request: 'Under host approval policy create a new UTF-8 file. Use relative paths. Edit existing files via edit.',
   },
   edit: {
-    registered: 'Replace an exact unique text span in an existing workspace file with user approval.',
-    request: 'Replace one exact unique span with user approval. Existing files, relative paths only.',
+    registered: 'Replace an exact unique text span in an existing workspace file under host approval policy.',
+    request: 'Replace one exact unique span under host approval policy. Existing files, relative paths only.',
   },
   run_shell: {
-    registered: 'Request approval for a specific shell command in a workspace-relative working directory. Shell commands can execute arbitrary host code. Optional timeoutMs (1000 to 86400000) sets the time limit; the default is 30000.',
-    request: 'Request approval for one shell command. Workspace-relative cwd. Can run arbitrary host code. timeoutMs defaults to 30000.',
+    registered: 'Run one shell command under host approval policy in a workspace-relative working directory. Shell commands can execute arbitrary host code. Optional timeoutMs (1000 to 86400000) sets the time limit; the default is 30000.',
+    request: 'Run one shell command under host approval policy. Workspace-relative cwd. Can run arbitrary host code. timeoutMs defaults to 30000.',
   },
   run_tests: {
-    registered: 'Run the current project package.json scripts.test after the user approves the exact script. No arguments.',
-    request: 'Run project package.json scripts.test after user approves exact script. No arguments.',
+    registered: 'Run the current project package.json scripts.test after host approval of the exact script. No arguments.',
+    request: 'Run project package.json scripts.test after host approval of the exact script. No arguments.',
   },
   read_image: {
     registered: 'Read a workspace raster image (PNG, JPEG, GIF or WebP) and return it as an image for visual inspection. Use this instead of read when you need to see a screenshot, design, or test snapshot. Returns path, size and sha256 as text plus one image block.',

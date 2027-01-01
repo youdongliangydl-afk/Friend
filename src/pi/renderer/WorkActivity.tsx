@@ -31,7 +31,7 @@ export function WorkActivity({ view, pair, locate }: {
 }) {
   return (
     <article className="pwb-card wr-tests" aria-label="两次项目测试">
-      <strong>运行项目测试</strong>
+      <strong>项目测试</strong>
       <div className="wr-test-title">
         <span>{pair.before.path} · 第 {pair.before.line} 行</span>
         <span>目标 {quantity(pair.expected)}</span>
@@ -47,7 +47,7 @@ export function WorkActivity({ view, pair, locate }: {
             <time title={new Date(row.at).toLocaleString()}>{new Date(row.at).toLocaleTimeString()}</time>
             {locate && <button type="button" onClick={() => locate(row.id)}>定位会话</button>}
             <details>
-              <summary>技术详情</summary>
+              <summary>测试输出</summary>
               <CheckOutput row={row} evidence={result} />
             </details>
           </section>

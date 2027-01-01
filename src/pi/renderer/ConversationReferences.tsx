@@ -238,15 +238,14 @@ function WorkReferenceReview({ id, rows, valid, back, open, remove }: ReviewProp
   return <dialog className="pi-reference-review" ref={dialog} aria-label="本次引用"
     onCancel={event => { event.preventDefault(); back(); }}>
     <h2>本次引用</h2>
-    <p>仅本轮使用有权访问的用户与助理对话正文。对常见凭据脱敏，不含附件内容、工具回执及原项目历史。</p>
+    <p>本轮发送对话正文 · 常见凭据脱敏</p>
     {rows.map(row => {
       const source = row.selected?.source, available = valid(row);
       const shown = available && preview?.owner === id && same(preview.source, source);
       return <section key={row.start}>
-        <header><strong>{available && source ? source.project + ' / ' + source.title : row.tag}</strong>
-          <span>完整会话</span></header>
+        <header><strong>{available && source ? source.project + ' / ' + source.title : row.tag}</strong></header>
         <div><small>{available && source
-          ? (row.selected?.origin === 'link' ? '由会话链接引入' : '由 @ 选择') + ' · ' + time(source.updated)
+          ? time(source.updated)
           : available === undefined ? '正在核对…' : '会话已变化或无法访问'}</small>
           {available && source && <>
             <button type="button" onClick={() => shown ? setPreview(undefined) : void inspect(source, false)}>

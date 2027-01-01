@@ -7,7 +7,7 @@ export const jobTools = [
   {
     name: 'start_job',
     description:
-      'Request approval to run a long shell command in the background. Use a workspace-relative cwd. Returns a session jobId immediately. Continue other work and check read_job for completion. Default timeout 30 min, maximum 24 h. Jobs stop on session release. Never include credentials.',
+      'Run a long shell command in the background. Use a workspace-relative cwd. Returns a session jobId immediately. Continue other work and check read_job for completion. Default timeout 30 min, maximum 24 h. Jobs stop on session release. Never include credentials.',
     schema: params(
       {
         command: text(2000),

@@ -218,7 +218,7 @@ async function checkPersonalCandidate({ owner, projectId, assignment, receipt, r
   await progress.scrollIntoViewIfNeeded();
   await capture('05-Personal候选进度');
   await progress.getByRole('button', { name: '继续审阅 ' + overlap.path, exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: '审阅保留的文件改动', exact: true });
+  const dialog = page.getByRole('dialog', { name: '文件改动对照', exact: true });
   const action = name => dialog.getByRole('button', { name, exact: true });
   async function checkReview() {
     await dialog.getByText(/检测到冲突/u).waitFor();
@@ -342,7 +342,7 @@ try {
   await expand(trace.locator('.pi-tool-trace-collapse'));
   const step = trace.locator(card).locator(':scope > details');
   await expand(step);
-  const dialog = page.getByRole('dialog', { name: '审阅保留的文件改动', exact: true });
+  const dialog = page.getByRole('dialog', { name: '文件改动对照', exact: true });
   const action = (name) => dialog.getByRole('button', { name, exact: true });
   async function openCandidate(item) {
     const file = step.locator('section[aria-label="项目改动对照"] > details').filter({ hasText: item.path });
@@ -381,8 +381,8 @@ try {
   await name.fill('monthly-candidate.txt');
   assert.equal(existsSync(join(client.workspace, copyPath)), false);
   await action('确认保存副本').click();
-  await dialog.getByText('副本已保存并回读', { exact: true }).waitFor();
-  assert.equal(await dialog.getByText(sha(overlap.candidate), { exact: true }).count(), 1);
+  await dialog.getByText('已保存副本', { exact: true }).waitFor();
+  assert.equal(sha(readFileSync(join(client.workspace, copyPath))), sha(overlap.candidate));
   assert.equal(readFileSync(join(client.workspace, copyPath), 'utf8'), overlap.candidate);
   assert.equal(readFileSync(join(client.workspace, overlap.path), 'utf8'), overlap.user);
   await capture('02-副本回读');
@@ -420,8 +420,8 @@ try {
   assert.equal(await dialog.locator('pre[aria-label="将写入的合并结果"]').textContent(), disjoint.merged);
   assert.equal(readFileSync(join(client.workspace, disjoint.path), 'utf8'), disjoint.user);
   await action('确认合并').click();
-  await dialog.getByText('文件已合并并回读', { exact: true }).waitFor();
-  assert.equal(await dialog.getByText(sha(disjoint.merged), { exact: true }).count(), 1);
+  await dialog.getByText('已合并', { exact: true }).waitFor();
+  assert.equal(sha(readFileSync(join(client.workspace, disjoint.path))), sha(disjoint.merged));
   assert.equal(readFileSync(join(client.workspace, disjoint.path), 'utf8'), disjoint.merged);
   assert.equal(readFileSync(join(recovery, 'draft', disjoint.path), 'utf8'), disjoint.candidate);
   assert.equal(readFileSync(join(client.workspace, overlap.path), 'utf8'), overlap.user);
@@ -447,7 +447,7 @@ try {
   assert.equal(await summary.locator('code[title]').first().getAttribute('title'), version);
   assert.equal(await summary.getByRole('button', { name: /继续审阅/ }).count(), 1);
   await summary.getByRole('button', { name: '继续审阅 ' + overlap.path }).click();
-  const reopened = page.getByRole('dialog', { name: '审阅保留的文件改动' });
+  const reopened = page.getByRole('dialog', { name: '文件改动对照' });
   await reopened.getByText(/检测到冲突/).waitFor();
   await reopened.getByRole('status').getByText(copyPath, { exact: true }).waitFor();
   assert.equal(await reopened.getByRole('button', { name: '另存副本…' }).count(), 0);

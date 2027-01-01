@@ -6,6 +6,7 @@ import type { AgentMode } from '../mode-types';
 import { displayName, providerLabel, readAliases } from './profile-labels';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { Action, Session, Settings } from '../shared';
+import { workPermissionNames, workPermissionOptions } from '../work-permissions';
 import type { McpServerStatus } from '../../mcp/types';
 import { agentFields } from '../agent-profiles';
 import { AgentsSettings } from './AgentsSettings';
@@ -197,7 +198,7 @@ export const searchableFields: SearchResult[] = [
   { section: '通用', label: '子 Agent 并发上限', terms: '任务' },
   { section: '通用', label: '子 Agent 委派层数', terms: '子任务 递归 分工 深度 SubAgent' },
   { section: '通用', label: '共享任务板', terms: '团队 依赖 认领 协作 Team' },
-  { section: '通用', label: '普通会话默认权限', terms: '审批 授权' },
+  { section: '通用', label: '新会话默认权限', terms: '审批 授权 自动执行' },
   { section: '通用', label: '按任务分组' },
   { section: '通用', label: 'Friend', terms: '关于 版本' },
   { section: '外观', label: '主题', terms: '轻透蓝 松间 鸢尾 夜航 试用 还原' },
@@ -306,7 +307,7 @@ function Group({ title, children, action }: { title: string; children: ReactNode
   );
 }
 const providers: { id: string; name: string }[] = [
-  { id: 'duckduckgo', name: 'DuckDuckGo（无需密钥）' },
+  { id: 'duckduckgo', name: 'DuckDuckGo' },
   { id: 'tavily', name: 'Tavily' },
   { id: 'brave', name: 'Brave Search' },
 ];
@@ -419,7 +420,7 @@ export function SettingsPanel({
     try {
       setLogin(await window.friendPi.loginItem(enabled));
     } catch {
-      setNotice({ text: '系统未能更改登录项，请在 macOS 的「登录项与扩展」中检查。', error: true });
+      setNotice({ text: '无法更改登录项。请检查 macOS「登录项与扩展」。', error: true });
     } finally {
       setBusy(false);
     }
@@ -427,7 +428,7 @@ export function SettingsPanel({
   function openSystem(section: 'login') {
     void window.friendPi
       .systemSettings(section)
-      .catch(() => setNotice({ text: '请在 macOS 系统设置中查看此项。', error: true }));
+      .catch(() => setNotice({ text: '无法打开「登录项与扩展」。', error: true }));
   }
 
   useEffect(() => {
@@ -1102,26 +1103,23 @@ export function SettingsPanel({
                 <div className="pref-chat-main">
                   <section className="pref-block">{keyFields}</section>
                   <Group title="对话">{conversationFields}</Group>
-                  <Group title="文件预览">
+                  <section className="pref-block">
                     <button className="pref-preview-link" type="button" onClick={() => navigate('文件预览')}>
-                      预览偏好 <Icon name="forward" size={16}/>
+                      文件预览 <Icon name="forward" size={16}/>
                     </button>
-                  </Group>
+                  </section>
                 </div>
                 <details className="pref-chat-more" key={destination?.serial} open={!!destination?.anchor}>
                   <summary>更多通用设置</summary>
                   <button type="button" className="pref-block-action" onClick={() => navigate('输入与快捷键', '启用应用快捷键')}>管理快捷键</button>
                 <SuggestionSettings prefs={prefs} busy={busy} change={change} />
-                <Group title="关闭窗口">
-                  {switcher('keepAlive', '关闭主窗口后继续在后台运行')}
-                </Group>
                 <div data-pref-anchor="模式" className="pref-block">
                   <h2>模式</h2>
                   <div className="pref-modes" role="group" aria-label="显示模式">
                     {(
                       [
-                        ['development', '编程开发', '工具、用量与文件变更', 'source'],
-                        ['daily', '日常工作', '优先显示交付资料', 'chat'],
+                        ['development', '编程开发', '工具、用量、文件变更', 'source'],
+                        ['daily', '日常工作', '优先显示交付', 'chat'],
                       ] as const
                     ).map(([value, label, help, icon]) => (
                       <button
@@ -1141,13 +1139,14 @@ export function SettingsPanel({
                   </div>
                 </div>
                 <Group title="应用">
+                  {switcher('keepAlive', '关闭主窗口后继续在后台运行')}
                   {switcher('menuBar', '显示在菜单栏')}
                   {login !== 'unsupported' && (
                     <Field
                       name="开机自启动"
                       hint={
                         login === 'approval'
-                          ? '等待 macOS 确认，请检查登录项。'
+                          ? '等待 macOS 确认'
                           : undefined
                       }
                     >
@@ -1173,7 +1172,7 @@ export function SettingsPanel({
                   {switcher(
                     'keepAwake',
                     '保持唤醒',
-                    '接通电源且有运行中任务或已启用日程时生效。合盖或手动睡眠将暂停任务。',
+                    '接电时维持任务和日程。合盖或手动睡眠会暂停。',
                   )}
                   <Field name="启动时打开">
                     <select
@@ -1200,12 +1199,12 @@ export function SettingsPanel({
                   {switcher(
                     'autoResumeQuota',
                     '额度重置后自动继续',
-                    '恢复后继续一次。取消或发送新消息会停止等待。',
+                    '继续一次，取消或发送新消息可停止等待。',
                   )}
                   {switcher('expandTools', '默认展开执行过程')}
                   <Field
                     name="子 Agent 并发上限"
-                    hint="各层级共享名额，降低上限仅影响新任务。"
+                    hint="各层共享，仅对新任务生效"
                   >
                     <select
                       aria-label="子 Agent 并发上限"
@@ -1222,10 +1221,7 @@ export function SettingsPanel({
                       ))}
                     </select>
                   </Field>
-                  <Field
-                    name="子 Agent 委派层数"
-                    hint="2 层及以上允许子 Agent 继续派发。"
-                  >
+                  <Field name="子 Agent 委派层数">
                     <select
                       aria-label="子 Agent 委派层数"
                       value={prefs.childDepth}
@@ -1236,7 +1232,7 @@ export function SettingsPanel({
                     >
                       {[1, 2, 3].map((x) => (
                         <option key={x} value={x}>
-                          {x} 层
+                          {x === 1 ? '1 层（主 Agent）' : `${x} 层`}
                         </option>
                       ))}
                     </select>
@@ -1244,11 +1240,11 @@ export function SettingsPanel({
                   {switcher(
                     'teamEnabled',
                     '共享任务板',
-                    '仅同一任务下的会话共享',
+                    '仅同一任务',
                   )}
-                  <Field name="普通会话默认权限" hint="仅新建普通会话">
+                  <Field name="新会话默认权限">
                     <select
-                      aria-label="普通会话默认权限"
+                      aria-label="新会话默认权限"
                       disabled={busy}
                       value={settings.permission}
                       onChange={(e) =>
@@ -1258,9 +1254,9 @@ export function SettingsPanel({
                         })
                       }
                     >
-                      <option value="ask">逐项审批</option>
-                      <option value="auto">智能审批</option>
-                      <option value="allPermissions">完全授权</option>
+                      {workPermissionOptions.map(permission => (
+                        <option key={permission} value={permission}>{workPermissionNames[permission]}</option>
+                      ))}
                     </select>
                   </Field>
                   {switcher('groupChildren', '按任务分组')}
@@ -1331,7 +1327,7 @@ export function SettingsPanel({
                         required={provider !== settings.webProvider || !settings.webConfigured}
                         placeholder={
                           provider === settings.webProvider && settings.webConfigured
-                            ? '已保存，留空以保留密钥'
+                            ? '已保存，留空保留'
                             : '输入服务密钥'
                         }
                         onChange={(event) => setWebKey(event.target.value)}
@@ -1365,10 +1361,8 @@ export function SettingsPanel({
             )}
             {section === 'MCP' && (
               <section className="pi-settings-section" aria-label="MCP">
-                <div className="pi-settings-section-heading">
-                  <div>
-                  </div>
-                  {mcpServers.length > 0 && (
+                {mcpServers.length > 0 && (
+                  <div className="pi-settings-section-heading pi-settings-form-actions">
                     <button
                       className="pi-button"
                       type="button"
@@ -1383,8 +1377,8 @@ export function SettingsPanel({
                     >
                       测试连接
                     </button>
-                  )}
-                </div>
+                  </div>
+                )}
                 {mcpServers.length > 0 && (
                   <ul className="pi-settings-resources">
                     {mcpServers.map((name) => {

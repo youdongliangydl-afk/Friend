@@ -210,8 +210,7 @@ export function VerificationReceipt({ report }: { report: PersonalDeliveryReport
     </div>}
     {nextStep && <div className="pa-review-row"><b>下一步</b><p>{nextStep}</p></div>}
     {state === 'missing' && supplement && <div className="pa-supplement">
-      <span>请在主对话补充资料。</span>
-      <button type="button" onClick={supplement}>现在补充 <Icon name="forward" size={13}/></button>
+      <button type="button" onClick={supplement}>补充资料 <Icon name="forward" size={13}/></button>
     </div>}
     {!!(materials.length || notes.length || linked.length) && <VerificationMaterials key={report.id} count={materials.length}
       initialOpen={state === 'verified' && !archived && !!attached.size && report.items.length <= 3 &&
@@ -222,7 +221,7 @@ export function VerificationReceipt({ report }: { report: PersonalDeliveryReport
         return entry ? <button type="button" key={index} onClick={e => reader.open({...entry, sourceLine:pin.lines?.[0]}, e.currentTarget)}>
           <Icon name={entry.source ? 'folder' : 'file'} size={14} />
           {entry.source && '原表或资料 · '}{label}<Icon name="forward" size={12}/>
-        </button> : <small key={index}>{label} · {pin.kind === 'web' ? '网页来源' : '这版依据暂不可查看'}</small>;
+        </button> : <small key={index}>{label} · {pin.kind === 'web' ? '网页来源' : '依据不可用'}</small>;
       })}</div>}
       {materials}
     </VerificationMaterials>}
@@ -331,7 +330,6 @@ function ReportFiles({ reader, reportId, card, list }: {
   }, [reportId, taskId, runId, needsCounts]);
   if (!list.length) return null;
   return <div className="fr-report-files" ref={anchor}>
-    <small>交付快照 · {list.length} 份</small>
     {list.map((file, i) => {
       const entry = targets[i];
       if (!entry?.file) return (
@@ -373,7 +371,7 @@ export function PersonalReportFiles({ reportId, items, openSource }: {
   const reader = useContext(Reading);
   if (!reader || !items.length) return null;
   if (!reportId) return items.some(c => c.files.length)
-    ? <p className="fr-file-gap">没有可定位的原汇报，暂时无法查看这版文件。</p> : null;
+    ? <p className="fr-file-gap">原汇报不可用</p> : null;
   const cards = reader.reports.get(reportId);
   if (!cards || cards.length !== items.length || !items.every(item => cards.includes(item)) ||
       cards.some(({ task }) => task.projectParticipation && (task.projectParticipation.withdrawn || task.takeover))) return null;
@@ -387,7 +385,7 @@ export function PersonalReportFiles({ reportId, items, openSource }: {
         <div className="pia-report-item" key={card.task.id} data-delivery-files={card.deliveryVersion}>
           {card.differences?.map((difference, i) => (
             <p className="fr-file-gap" key={i} data-delivery-gap>
-              {difference.path} · {difference.metric === 'lines' ? '行数' : '字符数'}有差异，汇报为 {difference.reported}，文件为 {difference.actual}。
+              {difference.path} · {difference.metric === 'lines' ? '行数' : '字符数'}不符 · 汇报 {difference.reported} · 文件 {difference.actual}
             </p>
           ))}
           <ReportFiles key={JSON.stringify([reportId, card.task.id, card.runId])}
@@ -488,15 +486,14 @@ function PublishedBody({ body, title, entry, repeated }: {
         </pre>
       ))}
       <footer>
-        <span>{selection ? '已选中 ' + Array.from(selection.text).length + ' 个字符' :
-          formatted ? '按原文复制' : '交付原文'}</span>
+        {selection && <span>已选 {Array.from(selection.text).length} 字符</span>}
         <button type="button" data-preview-body onClick={e => reader.open({
           ...entry, bodyVersion: body.version, selection,
         }, e.currentTarget)}>
           <Icon name="eye" size={15} />{selection ? '查看选段' : '查看正文与来源'}
         </button>
       </footer>
-      {copy === 'failed' && <p role="alert">复制失败。请确认仍有权查看本版正文，并检查剪贴板访问权限。</p>}
+      {copy === 'failed' && <p role="alert">复制失败</p>}
     </section>
   );
 }

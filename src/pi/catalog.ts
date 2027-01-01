@@ -20,6 +20,8 @@ export interface QuotaProcessingBinding {
   authority: number;
 }
 export interface StoredSession extends Session {
+  /** Set only at creation of a live child. A local preference ends inheritance. */
+  followDelegationPermission?: true;
   /** Host-owned identities for one delegated checkout, never renderer input. */
   delegationWorktree?: import('./delegation-worktree').DelegationWorktree;
   /** An explicit move binds two directory identities to this Work session only. */
@@ -58,6 +60,7 @@ export interface StoredSession extends Session {
   roleHistory?: RoleBoundary[];
 }
 export function publicSession({
+  followDelegationPermission,
   delegationWorktree,
   projectTransfer,
   personalHome,

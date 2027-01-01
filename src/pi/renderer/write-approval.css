@@ -10,7 +10,7 @@
   min-width: 0;
 }
 .pi-pending-card[data-write-review] .pi-pending-heading { flex: none; padding: 12px 14px 6px; }
-.pi-pending-card[data-write-review] > .pi-pending-body {
+.pi-pending-list .pi-pending-card[data-write-review] > .pi-pending-body {
   padding: 4px 14px 0;
   display: flex;
   flex-direction: column;
@@ -44,7 +44,7 @@
   overflow: auto;
 }
 .write-session span { flex: 1 1 140px; }
-.write-review { display: flex; flex-direction: column; min-height: 0; overflow: auto; gap: 9px; }
+.write-review { display: flex; flex-direction: column; min-height: 0; overflow: auto; gap: 6px; }
 .write-review :is(.write-overview, .write-location) {
   display: flex;
   align-items: center;
@@ -55,14 +55,17 @@
   font-size: 12px;
 }
 .write-review .write-overview strong { color: var(--pi-ink); font-size: 14px; overflow-wrap: anywhere; }
-.write-review .write-overview small { padding-left: 10px; border-left: 1px solid var(--pi-line); font: inherit; }
-.write-review .write-overview button {
-  color: var(--pi-secondary);
-  margin-left: auto;
-  padding: 3px;
+.write-review .write-overview button { margin-left: auto; }
+.write-review .write-snapshot:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+  gap: 6px;
 }
-.write-review .write-location { border-top: 1px solid var(--pi-line); padding-top: 9px; }
-.write-location code { min-width: 0; flex: 1 1 120px; color: var(--pi-ink); font: inherit; overflow-wrap: anywhere; }
+.write-review .write-snapshot > small { flex: none; color: var(--pi-secondary); }
+.write-review .write-target, .write-location > bdi { min-width: 0; color: var(--pi-ink); overflow-wrap: anywhere; }
+.write-location > bdi { flex: 1 1 120px; }
 .write-location [role=group] { display: flex; margin-left: auto; border-radius: 8px; background: var(--pi-fill); padding: 2px; }
 .write-location button { padding: 5px 12px; border-radius: 6px; }
 .write-location [aria-pressed=true] {
@@ -79,6 +82,7 @@
   overscroll-behavior: contain;
   background: var(--pi-fill);
 }
+.write-review .write-snapshot .write-lines { min-height: 2em; }
 .write-review .write-lines > div { padding: 0 9px 0 0; gap: 11px; }
 .write-review .write-lines div > span {
   width: 5.5ch;

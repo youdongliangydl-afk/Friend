@@ -5,7 +5,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {fixture,isolatedApp,eventually,tool} from './pi-desktop-fixture.mjs';
 const baseline=process.argv[2]==='--before';
 const out=resolve(process.env.FRIEND_PI_TEST_OUTPUT??'output/playwright',baseline?'old-approval':'live-approval');mkdirSync(out,{recursive:true});
-const cases=[['逐项审批','完全授权','automatic'],['逐项审批','智能审批','manual'],['智能审批','逐项审批','denied'],['逐项审批','智能审批','write'],['智能审批','逐项审批','retry']];
+const cases=[['逐项审批',baseline?'完全授权':'自动执行','automatic'],['逐项审批','智能审批','manual'],['智能审批','逐项审批','denied'],['逐项审批','智能审批','write'],['智能审批','逐项审批','retry']];
 const server=await fixture((body,n)=>{
   const kind=cases[Math.floor(n/2)]?.[2];
   if(n%2)return kind==='denied'?'已取消本次操作。':'本轮已结束。';
@@ -25,7 +25,7 @@ try{
  await page.evaluate(()=>window.friendPi.act({type:'settings',patch:{permission:'ask',desktop:{nextSentence:false,nextStepCard:false}}}));
  let id,workspace;const view=()=>page.evaluate(id=>window.friendPi.view(id),id);
  for(const [i,[from,to,kind]] of cases.entries()){
-  if(i)await choose(from);
+  await choose(from);
   await editor.fill(['在项目里记录一次测试操作','核对后执行第二条命令','取消本次写入','创建备忘录','切换审批方式后再确认'][i]);
   await page.locator('.pi-ordinary-chat .pi-send-button').click();
   const s=await eventually(async()=> (await snapshot()).sessions.find(s=>s.status==='waiting'),'未出现待审批状态',8000);

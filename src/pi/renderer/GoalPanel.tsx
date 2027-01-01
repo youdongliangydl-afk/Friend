@@ -38,7 +38,7 @@ export function GoalPanel({
   if (!goal)
     return (
       <div className="pi-goal-panel">
-        发送文字设定目标。有新工具依据时持续续作，连续 {GOAL_STALL_ROUNDS} 轮无新增时暂停，重启后手动继续。
+        尚未设定目标
       </div>
     );
   const active = goal.status === 'active';
@@ -78,9 +78,9 @@ export function GoalPanel({
       {showStall ? (
         <>
           <div className="stall-title">
-            <strong>没有新的可核验结果，已自动暂停</strong>
+            <strong>自动暂停 · 无新增结果</strong>
             <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-              {checkpoint?.issues?.length ? '待处理问题 ' + checkpoint.issues.length + ' 项' : '进度详情'}
+              {checkpoint?.issues?.length ? '待处理 ' + checkpoint.issues.length + ' 项' : '进度详情'}
             </button>
             <details>
               <summary>更多</summary>
@@ -90,9 +90,9 @@ export function GoalPanel({
           </div>
           <div className="stall-content">
             <b>{goal.objective}</b>
-            <div>首次执行 1 次　+　续作 {goal.attempts} 次　=　<b>共 {goal.attempts + 1} 轮</b></div>
+            <div>执行 {goal.attempts + 1} 轮 · 续作 {goal.attempts} 次</div>
             <div className="stall-actions">
-              <span>{goal.unchanged !== goal.attempts + 1 && '最近 ' + goal.unchanged + ' 轮无新增。'}建议先核对进度或编辑目标。</span>
+              {goal.unchanged !== goal.attempts + 1 && <span>最近 {goal.unchanged} 轮无新增</span>}
               <button type="button" disabled={busy || saving || !!session.quota}
                 onClick={() => void run('resume')}>确认继续</button>
               <button type="button" disabled={busy || saving} onClick={() => setDraft(goal.objective)}>
@@ -114,7 +114,7 @@ export function GoalPanel({
           {goal.objective}
         </button>
         <span>
-          本次续作 {goal.attempts} 次
+          续作 {goal.attempts} 次
           {active && !!goal.unchanged && (
             <>
               {' '}
@@ -165,7 +165,7 @@ export function GoalPanel({
         <div className="pi-goal-current" aria-label="当前进展">
           {plan && (
             <span>
-              计划 {planDone}/{plan.steps.length} · 剩余 {remainingSteps.length} 步
+              计划 {planDone}/{plan.steps.length}
             </span>
           )}
           {subtaskTotal > 0 && (
@@ -186,7 +186,6 @@ export function GoalPanel({
           rows={3}
           maxLength={180000}
           value={draft}
-          placeholder="保存后将保持暂停，点击继续目标开始执行。"
           onChange={(event) => setDraft(event.currentTarget.value)}
         />
       ) : (
@@ -225,7 +224,7 @@ export function GoalPanel({
           )}
           {expanded && !!pendingSubtasks.length && (
             <section aria-label="需要处理的子任务">
-              <p className="pi-goal-heading">子任务继续与核对（完成仅表示已有结果，仍须验收）</p>
+              <p className="pi-goal-heading">待处理子任务</p>
               <ul className="pi-goal-ledger">
                 {pendingSubtasks.map((task) => {
                   const child = childFor(task.id);
@@ -244,7 +243,7 @@ export function GoalPanel({
                             <code className="pwb-overview-tree">{child.delegationWorktreeName}</code>}
                         </button>
                       ) : (
-                        <span className="pi-goal-unlinked">子会话当前不可打开</span>
+                        <span className="pi-goal-unlinked">子会话不可用</span>
                       )}
                     </li>
                   );
@@ -279,11 +278,11 @@ export function GoalPanel({
             </section>
           )}
           {expanded && !checkpoint?.recent?.length && goal.progress && (
-            <p>最近新增恢复依据 · {toolName(goal.progress.tool)}</p>
+            <p>最近进展 · {toolName(goal.progress.tool)}</p>
           )}
           {goal.reason && (!showStall || expanded) &&
             (!expanded || !checkpoint?.issues?.some((issue) => goal.reason?.includes(issue.text))) && (
-              <p>状态原因 · {goal.reason}</p>
+              <p>{goal.reason}</p>
             )}
           {goal.summary && (
             <p>

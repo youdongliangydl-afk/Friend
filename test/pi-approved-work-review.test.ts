@@ -73,7 +73,8 @@ test('approval starts on the actual hunks, retaining old and new offsets across 
   const view = chat();
   view.pending = [write];
   const html = renderToStaticMarkup(h(PendingRequests, { view, act }));
-  assert.match(html, /\+3.*−2.*完整内容与写入位置.*old.*new.*extra.*final.*last.*仅本次生效.*拒绝.*批准本次写入/s);
+  assert.match(html, /\+3.*−2.*<button[^>]*aria-label="查看完整差异"[^>]*aria-expanded="false"[^>]*><svg.*old.*new.*extra.*final.*last.*拒绝.*批准本次写入/s);
+  assert.doesNotMatch(html, /完整内容与写入位置|仅本次生效|媒体查询/);
   assert.doesNotMatch(html, /same-line|kept|始终允许此工具|write-session/);
   assert.doesNotMatch(html, /其他授权|write-other/);
   view.session.kind = 'assistant';
@@ -88,8 +89,19 @@ test('oversized diffs fall back to the full snapshot and expose no extra scope f
   view.session.takeover = true;
   view.pending = [{ ...write, before: 'original', after: 'x'.repeat(401000) }];
   const html = renderToStaticMarkup(h(PendingRequests, { view, act }));
-  assert.match(html, /文件较大.*写入位置.*note.txt.*修改前.*修改后.*original/s);
+  assert.match(html, /文件较大.*\/example\/note.txt.*修改前.*修改后.*original/s);
   assert.doesNotMatch(html, /其他授权|始终允许/);
+});
+
+test('a high-risk write shows the real target and consequence with no session authorization', () => {
+  const view = chat();
+  view.pending = [{
+    ...write, tool: 'write', before: '', after: 'replacement', target: '/example/locked-images',
+    critical: true, consequence: '覆盖 36 个文件，无法恢复',
+  }];
+  const html = renderToStaticMarkup(h(PendingRequests, { view, act }));
+  assert.match(html, /\/example\/locked-images.*覆盖 36 个文件，无法恢复.*replacement.*拒绝.*批准本次写入/s);
+  assert.doesNotMatch(html, /始终允许|其他授权|仅本次生效/);
 });
 
 test('the stop notice follows actual draft recovery, even with a stale notice in history', () => {
@@ -133,7 +145,7 @@ test('stalled goals preserve distinct searchable reply identities and count cont
   assert.equal(repeatedReplies(view), 3);
   const html = conversation(view);
   assert.match(html, /data-message-id="a".*3 轮回复相同.*展开全部原文.*data-message-id="b".*data-message-id="c".*<\/details>/s);
-  assert.match(composer(view), /没有新的可核验结果，已自动暂停.*待处理问题 1 项.*更多.*清除目标.*首次执行 1 次.*续作 2 次.*共 3 轮.*确认继续.*编辑目标/s);
+  assert.match(composer(view), /自动暂停 · 无新增结果.*待处理 1 项.*更多.*清除目标.*执行 3 轮 · 续作 2 次.*确认继续.*编辑目标/s);
   view.messages[2].text = '不同的回复';
   assert.equal(repeatedReplies(view), 0);
   view.messages[2] = { ...reply('b'), role: 'tool' };
@@ -141,7 +153,7 @@ test('stalled goals preserve distinct searchable reply identities and count cont
   view.messages[2] = reply('b');
   view.session.goal.unchanged = 1;
   assert.equal(repeatedReplies(view), 0);
-  assert.doesNotMatch(composer(view), /没有新的可核验结果，已自动暂停/);
+  assert.doesNotMatch(composer(view), /自动暂停 · 无新增结果/);
 });
 
 test('timing uses valid completed steps and top-level durations, and keeps token categories separate', () => {

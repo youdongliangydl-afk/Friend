@@ -106,6 +106,10 @@ export async function readWorkGitSnapshot(root: string) {
   ]);
   const status = parseStatus(root, porcelain);
   status.hooks = hookState.hooks;
+  const commitSigning = config.stdout.toString('utf8').split('\0').findLast(
+    value => value === 'commit.gpgsign' || value.startsWith('commit.gpgsign\n'));
+  // A signed commit can launch a configured signing program. Keep its existing review.
+  if (commitSigning !== undefined && !/^commit\.gpgsign\n(?:|false|no|off|0)$/i.test(commitSigning)) status.commitSigning = true;
   status.stagedVersion = createHash('sha256')
     .update(JSON.stringify([root, status.branch, status.head, staged.length, index.stdout.length]))
     .update(staged).update(index.stdout).digest('hex');

@@ -84,9 +84,9 @@ test('W21 and W22 display only observed scope, costs and checked progress', () =
     account: '备用账户', scope: '报价条目、币种和预算', cost: '每次 0.20 元' };
   assert.match(render(route), /备用账户.*报价条目、币种和预算.*每次 0\.20 元.*核对账号与费用/);
   const quota = render({ ...route, cost: '当前套餐额度已用尽' });
-  assert.match(quota, /套餐额度用尽<\/h3><small>制表已暂停<\/small>/);
+  assert.match(quota, /<h3>制表暂停 · 套餐额度用尽<\/h3>/);
   assert.match(quota, /账号<\/dt><dd>备用账户.*资料<\/dt><dd>报价条目、币种和预算/);
-  assert.doesNotMatch(quota, /费用<\/dt>|当前套餐额度已用尽/);
+  assert.doesNotMatch(quota, /费用<\/dt>|当前套餐额度已用尽|<small>制表已暂停/);
   const unknown = render({ ...route, cost: undefined, canConfirm: false });
   assert.match(unknown, /费用<\/dt><dd>未知/);
   assert.doesNotMatch(unknown, /核对账号与费用|已切换|打开表格/);

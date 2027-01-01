@@ -1,29 +1,40 @@
-import { widgetReviewSummary, type WidgetReviewResult } from '../widget';
+import type { WidgetReviewResult } from '../widget';
 import './widget-review.css';
 
 // Older cards confused a missing readout verdict with missing visual evidence.
 // Clarify those host-generated notes without rewriting the original receipt.
 function readoutNote(note: string) {
   switch (note) {
-    case '已试运行，未取得有画面依据的模型复核结果。': return '未取得与试运行读数对应的有效复核结论。';
-    case '没有取得可复核的画面文字，数值和图形尚未核对。': return '试运行未取得可复核的文字，无法核对读数。';
-    case '桌面画面不可用，尚未核对实际运行结果。': return '未取得运行读数，无法核对交互效果。';
-    case '未取得本轮问题，仅完成沙箱试运行。': return '未取得本轮问题，无法对照读数。';
+    case '已试运行，未取得有画面依据的模型复核结果。': return '未取得读数复核结论';
+    case '没有取得可复核的画面文字，数值和图形尚未核对。': return '画面未取得可读文字';
+    case '桌面画面不可用，尚未核对实际运行结果。': return '运行画面不可用';
+    case '未取得本轮问题，仅完成沙箱试运行。': return '缺少本轮问题';
     default: return note;
   }
 }
 
 export function WidgetReview({ review }: { review: WidgetReviewResult }) {
+  const readings = !review.model || !review.samples ? '读数未核实'
+    : (review.readoutStatus ?? review.status) === 'checked' ? '读数抽查通过'
+    : '读数待确认';
+  const visual = review.visual?.status === 'checked' ? '画面抽查通过'
+    : review.visual?.status === 'limited' ? '画面待确认'
+    : review.visual?.status === 'layout' ? '画面仅检查布局'
+    : '画面未核对';
+  const visualFindings = review.visual?.findings ?? [];
+  const status = <>
+    {readings} · {visual}
+    {review.attempts > 1 && review.status === 'checked' && (
+      <span className="pi-widget-review-repaired">已修正</span>
+    )}
+  </>;
+  if (!review.findings.length && !visualFindings.length) {
+    return <div className="pi-widget-review" data-widget-review={review.status}>{status}</div>;
+  }
   return (
     <details className="pi-widget-review" data-widget-review={review.status}>
-      <summary>
-        {widgetReviewSummary(review)}
-        {review.attempts > 1 && review.status === 'checked' && (
-          <span className="pi-widget-review-repaired">已修正</span>
-        )}
-      </summary>
+      <summary>{status}</summary>
       <div className="pi-widget-review-details">
-        <p>仅核对生成时抽样的卡片状态，未核对后续回复。</p>
         {review.findings.length > 0 && (
           <ul aria-label={review.model ? '读数复核记录' : '试运行记录'}>
             {review.findings.map((finding, index) => (
@@ -31,27 +42,12 @@ export function WidgetReview({ review }: { review: WidgetReviewResult }) {
             ))}
           </ul>
         )}
-        {review.visual && (
-          <div className="pi-widget-review-visual">
-            <p className="pi-widget-review-visual-status">
-              {review.visual.status === 'checked'
-                ? '视觉模型已核对抽样画面'
-                : review.visual.status === 'limited'
-                  ? '画面仍有待确认项'
-                  : '仅检查本机布局，未取得视觉模型结论'}
-            </p>
-            <p className="pi-widget-review-visual-scope">
-              布局宽度 {review.visual.widths.map((width) => `${width} px`).join('、')}
-              {review.visual.frames > 0 && ' · 已读回 ' + review.visual.frames + ' 张画面'}
-            </p>
-            {review.visual.findings.length > 0 && (
-              <ul>
-                {review.visual.findings.map((finding, index) => (
-                  <li key={index}>{finding}</li>
-                ))}
-              </ul>
-            )}
-          </div>
+        {visualFindings.length > 0 && (
+          <ul aria-label="画面核对记录">
+            {visualFindings.map((finding, index) => (
+              <li key={index}>{finding}</li>
+            ))}
+          </ul>
         )}
       </div>
     </details>

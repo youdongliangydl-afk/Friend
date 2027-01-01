@@ -54,11 +54,16 @@ function compose(voice:WorkCall,queue:QueueItem[]=[],messages:Message[]=[],draft
   }));
 }
 
-test('running voice picker has two described choices and no start action until confirmation',()=>{
+test('running voice picker opens two choices and explains consent at the start action',()=>{
   const pick=(busy:boolean,disabled:boolean)=>render(h(WorkVoicePicker,{busy,disabled,open:true,
     toggle:()=>assert.fail(),choose:()=>assert.fail()}));
   const open=pick(true,false);
-  assert.match(open,/aria-expanded="true".*pi-voice-options.*持续通话.*切换会话将挂断.*<hr\/>.*口述一次调整.*确认后发送/s);
+  assert.match(open,/aria-expanded="true".*pi-voice-options.*持续通话.*口述一次调整/s);
+  assert.doesNotMatch(open,/切换会话将挂断|确认后发送|<hr/);
+  const prompt = (consent: 'conversation' | 'steer') =>
+    compose(model({consent,call:undefined,signal:undefined,receipt:undefined}));
+  assert.match(prompt('conversation'), /持续通话.*提问发给当前模型 · 切换会话将挂断.*取消.*开始通话/s);
+  assert.match(prompt('steer'), /口述一次调整.*确认后发送.*取消.*开始口述/s);
   assert.doesNotMatch(open,/pi-workmode-popover|开始通话|开始口述|停止当前执行/);
   assert.doesNotMatch(pick(false,false),/pi-voice-options|口述一次调整/);
   assert.doesNotMatch(pick(true,true),/pi-voice-options/);
@@ -68,7 +73,7 @@ test('expired dictation leaves one dismissible notice and the editable draft, wi
   const ended=model({session:{...session,status:'idle'},call:undefined,receipt:undefined,signal:undefined,notice:{kind:'expired'}});
   const check:Message={role:'tool',id:'test',at:4,text:'ok',tool:'run_tests',outcome:'ok'};
   const html=compose(ended,[],[check]);
-  assert.match(html,/wf-expired.*本轮检查已结束.*未收音。.*关闭语音提示.*<textarea.*这份草稿单独保留/s);
+  assert.match(html,/wf-expired.*本轮检查已结束 · 未收音.*关闭语音提示.*<textarea.*这份草稿单独保留/s);
   assert.doesNotMatch(html,/开始口述|开始通话|wf-level|正在听|口述一次调整/);
   const noDraft=compose(ended,[],[],'');
   assert.match(noDraft,/本轮任务已结束/);
@@ -81,17 +86,18 @@ test('one-shot review owns the original instruction and its scope without a dupl
   const review={turnId:'r',text:'保留原色，只改变字号'};
   const voice=model({call:{...call,scope:'steer'},review,signal:{...signal,mode:'waiting'},receipt:undefined});
   const html=compose(voice);
-  assert.match(html,/核对这次调整.*界面 \/ 调节页面布局.*未发送.*保留原色，<mark>只改变字号<\/mark>.*编辑.*草稿和附件单独保留.*放弃口述.*发送调整/s);
-  assert.doesNotMatch(html,/wf-call|wf-level|pi-send-button|pi-stop-button|挂断/);
-  assert.match(compose({...voice,call}),/核对这次调整.*暂停接收新口述.*静音.*挂断/s);
-  assert.match(compose({...voice,review:{...review,text:'只改这里。'}}),/请先写清.*disabled=""[^>]*>发送调整/s);
+  assert.match(html,/语音调整.*界面 \/ 调节页面布局.*保留原色，<mark>只改变字号<\/mark>.*编辑.*放弃口述.*发送调整/s);
+  assert.doesNotMatch(html,/未发送|草稿和附件单独保留|wf-call|wf-level|pi-send-button|pi-stop-button|挂断/);
+  assert.match(compose({...voice,call}),/语音调整.*暂停接收新口述.*静音.*挂断/s);
+  assert.match(compose({...voice,review:{...review,text:'只改这里。'}}),/明确调整范围.*disabled=""[^>]*>发送调整/s);
 });
 
 test('the queue and its matching active microphone appear once together and status follows real events',()=>{
   const live=model({});
   const html=compose(live,[row]);
-  assert.match(html,/wf-queued.*已排队，等待工作会话确认.*保留原色，只改变字号.*编辑.*撤回.*data-queued="true".*正在听.*当前草稿单独保留.*静音.*挂断/s);
+  assert.match(html,/wf-queued.*已排队，等待工作会话确认.*保留原色，只改变字号.*编辑.*撤回.*data-queued="true".*正在听.*界面 \/ 调节页面布局.*静音.*挂断/s);
   assert.equal(html.match(/aria-label="当前会话语音"/g)?.length,1);
+  assert.match(html, /<textarea[^>]*>这份草稿单独保留<\/textarea>/);
   const queue = html.slice(0, html.indexOf('<section class="pi-composer"'));
   assert.ok(queue.includes('wf-queued'));
   assert.doesNotMatch(queue,/工作会话已收到|即时纠偏|pi-queue-heading|<time>/);

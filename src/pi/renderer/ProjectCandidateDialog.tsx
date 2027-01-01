@@ -54,10 +54,10 @@ export function ProjectCandidateComparison({ review }: { review: ProjectCandidat
   return (
     <>
       {review.disposition && <p className="pi-project-candidate-notice" role="status">
-        {review.disposition.action === 'uncertain' ? '写入结果待核对。请先检查项目和原执行记录，勿重复写入。' : <>
-          此项已处理。{{
-            copy: '副本写入记录', merge: '合并写入记录', keep: '已选择保留原件', stop: '已选择停止处理',
-          }[review.disposition.action]} <code>{review.disposition.path}</code>。本次对照只供查看。
+        {review.disposition.action === 'uncertain' ? '写入结果待核对。请检查项目与执行记录，勿重复写入。' : <>
+          {{
+            copy: '已另存副本', merge: '已合并', keep: '已保留原件', stop: '已停止处理',
+          }[review.disposition.action]} <code>{review.disposition.path}</code>
         </>}
       </p>}
       {review.state === 'conflict' && (
@@ -67,12 +67,12 @@ export function ProjectCandidateComparison({ review }: { review: ProjectCandidat
             removed: '当前项目已删除原文件。',
             'different-new-file': '项目与候选新增了同名文件。',
             limit: '差异超出安全合并范围。',
-          }[review.reason]}{!review.disposition && '可另存副本，在项目中手动处理后重新读取对照。'}
+          }[review.reason]}
         </p>
       )}
-      {review.state === 'unchanged' && <p className="pi-project-candidate-notice">此候选无需合并。</p>}
+      {review.state === 'unchanged' && <p className="pi-project-candidate-notice">无需合并</p>}
       {review.state === 'mergeable' && !canMerge(review) && (
-        <p className="pi-project-candidate-notice">合并预览暂不可用，可以另存候选副本。</p>
+        <p className="pi-project-candidate-notice">合并预览不可用</p>
       )}
       <div className="pi-project-candidate-versions">
         <section className="pi-project-candidate-version">
@@ -218,7 +218,7 @@ function CandidateDialog({ sessionId, messageId, path, onClose }: Props) {
       <header className="pi-project-candidate-heading">
         <div>
           <h2 id={`${id}-title`} ref={headingRef} tabIndex={-1}>
-            审阅保留的文件改动
+            文件改动对照
           </h2>
           <code id={`${id}-path`} title={path}>
             {path}
@@ -229,24 +229,14 @@ function CandidateDialog({ sessionId, messageId, path, onClose }: Props) {
         </button>
       </header>
       <div className="pi-project-candidate-body">
-        {screen.phase === 'loading' && <p role="status">正在读取文件对照…</p>}
+        {screen.phase === 'loading' && <p role="status">读取对照中…</p>}
         {screen.phase === 'error' && (
-          <>
-            <p className="pi-project-candidate-error" role="alert">{screen.message}</p>
-            {screen.duringApply && <p>请重新读取文件对照后再决定如何处理。</p>}
-          </>
+          <p className="pi-project-candidate-error" role="alert">{screen.message}</p>
         )}
         {screen.phase === 'done' && (
           <div className="pi-project-candidate-result" role="status">
-            <h3>{screen.result.action === 'merge' ? '文件已合并并回读' : '副本已保存并回读'}</h3>
-            <p>
-              <code>{screen.result.path}</code>
-            </p>
-            <p>
-              SHA-256 <code>{screen.result.sha256}</code>
-            </p>
-            {screen.result.action === 'save-copy' && <p>原文件未改动，冲突仍需单独核对。</p>}
-            <p>关闭后将核对剩余文件和当前版本。处理完改动后，请在本会话复验项目。</p>
+            <h3>{screen.result.action === 'merge' ? '已合并' : '已保存副本'}</h3>
+            <p><code>{screen.result.path}</code></p>
           </div>
         )}
         {review && confirmation === null && <ProjectCandidateComparison review={review} />}
@@ -255,7 +245,7 @@ function CandidateDialog({ sessionId, messageId, path, onClose }: Props) {
             <h3 id={`${id}-merge`} ref={mergeHeadingRef} tabIndex={-1}>
               合并预览
             </h3>
-            <p>确认后，以下合并结果将写入项目文件 <code>{review.path}</code>。</p>
+            <p>覆盖 <code>{review.path}</code></p>
             <div className="pi-project-candidate-version">
               <VersionText label="将写入的合并结果" text={review.merged} />
             </div>
@@ -264,7 +254,6 @@ function CandidateDialog({ sessionId, messageId, path, onClose }: Props) {
         {review && confirmation === 'save-copy' && (
           <section className="pi-project-candidate-confirmation" aria-labelledby={`${id}-copy`}>
             <h3 id={`${id}-copy`}>另存候选副本</h3>
-            <p>确认后，将保留候选的内容原样写入同一目录的新文件。目标名称须可用。</p>
             <label htmlFor={`${id}-name`}>副本文件名</label>
             <input
               id={`${id}-name`}
@@ -287,7 +276,7 @@ function CandidateDialog({ sessionId, messageId, path, onClose }: Props) {
             </p>
           </section>
         )}
-        {applying && <p role="status">正在写入并回读文件…</p>}
+        {applying && <p role="status">正在写入文件…</p>}
       </div>
       {screen.phase !== 'loading' && (
         <footer className="pi-project-candidate-actions">

@@ -45,7 +45,7 @@ function NoteRow({ note, onManage, editor, disabled }: {
           {expired && <small className="memory-row-scope">已过期</small>}
         </div>
         <button type="button" className="memory-link memory-muted-link" disabled={disabled}
-          aria-label={`管理记忆 ${note.topic}`} title="修改或删除这条记录" onClick={onManage}>
+          aria-label={`管理记忆 ${note.topic}`} onClick={onManage}>
           <Icon name="compose" size={16} />
         </button>
       </div>
@@ -79,11 +79,10 @@ function ForbidPreview({ topic, busy, onCancel, onConfirm }: {
       <h3>以后不记「{topic}」？</h3>
       {error ? <p className="memory-danger" role="alert">{error}</p> : !affected
         ? <p role="status">正在核对相关记忆…</p> : <>
-          <p>将移除 {affected.length} 条相关记忆及其历史版本，并停止学习这个主题。</p>
+          <p>删除 {affected.length} 条记忆及其历史版本、匹配的个人资料和重点关注。删除后无法恢复。不推荐规则保留。</p>
           {!!affected.length && <ul>{affected.map(note => <li key={note.id}>
             {SCOPE_LABEL[note.scope]} · {note.topic} · {note.text}
           </li>)}</ul>}
-          <p>匹配的个人资料和重点关注也会移除。不推荐规则保留。在「不再学习」解除限制后，已删除的记录不会恢复。</p>
         </>}
       <div className="memory-buttons memory-align-end">
         <button type="button" className="memory-link" disabled={busy} onClick={() => setAttempt(value => value + 1)}>重新核对</button>
@@ -239,7 +238,7 @@ export function MemorySettings({ profile, preferences, onChat, excluded, setExcl
       if (manage.confirm) event.preventDefault();
       else saveEdit(event);
     }}>
-      <h3>{manage.note.topic} · {SCOPE_LABEL[manage.note.scope]}</h3>
+      {manage.confirm !== 'forbidNote' && <h3>{manage.note.topic} · {SCOPE_LABEL[manage.note.scope]}</h3>}
       {manage.confirm === 'forbidNote' ? (
         <ForbidPreview topic={manage.note.topic} busy={busy} onCancel={() => setManage({...manage, confirm:undefined})}
           onConfirm={confirmRemoval} />
@@ -263,18 +262,11 @@ export function MemorySettings({ profile, preferences, onChat, excluded, setExcl
           <button type="submit" className="pi-button pi-primary" disabled={busy || !manage.text.trim() ||
             (manage.text.trim() === manage.note.text && !confirming)}>{confirming ? '确认准确' : '保存修改'}</button>
         </div>
-        <div className="memory-action-row">
-          <span>删除这一条</span>
-          <button type="button" className="pi-button" disabled={busy}
-            onClick={() => setManage({ ...manage, confirm: 'forget' })}>核对</button>
-        </div>
-        <div className="memory-action-row">
-          <span>以后不记这个主题</span>
-          <button type="button" className="pi-button" disabled={busy}
-            onClick={() => setManage({ ...manage, confirm: 'forbidNote' })}>查看范围</button>
-        </div>
-        <div className="memory-action-row">
-          <span>主动推荐</span>
+        <div className="memory-buttons memory-edit-actions">
+          <button type="button" className="memory-link" disabled={busy}
+            onClick={() => setManage({ ...manage, confirm: 'forget' })}>删除本条…</button>
+          <button type="button" className="memory-link" disabled={busy}
+            onClick={() => setManage({ ...manage, confirm: 'forbidNote' })}>禁记此主题…</button>
           <button type="button" className="memory-link" disabled={busy} onClick={() => {
             void execute(() => setExcluded(manage.note.topic, !excludedTopic), excludedTopic ? '已恢复推荐' : '已停止推荐');
           }}>{excludedTopic ? '恢复推荐' : '停止推荐'}</button>
@@ -287,10 +279,7 @@ export function MemorySettings({ profile, preferences, onChat, excluded, setExcl
   return (
     <section className="memory-settings">
       <header className="memory-header">
-        <div>
-          <h2>关于你</h2>
-          {tab === 'forbidden' && <p>解除限制后，已删除的记忆不会恢复。</p>}
-        </div>
+        <h2>关于你</h2>
         {tab === 'preferences' && <button type="button" className="pi-button" disabled={busy} onClick={onChat}>
           <Icon name="chat" size={16} /> 在主对话调整
         </button>}
@@ -346,7 +335,7 @@ export function MemorySettings({ profile, preferences, onChat, excluded, setExcl
       {!data && !loadError && <p className="memory-state" role="status">正在读取记忆…</p>}
       {data && tab !== 'forbidden' && (
         <section className="memory-list memory-group">
-          <h3>{tab === 'preferences' ? '其他偏好' : search ? '搜索结果' : '日常习惯与记忆'}</h3>
+          {tab === 'preferences' && <h3>其他偏好</h3>}
           {manage && !activeNotes.some(note => note.id === manage.note.id && note.version === manage.note.version) &&
             <div className="memory-confirm" role="alert">这条记忆已变化。
               <button type="button" className="pi-button" onClick={finishManage}>重新查看</button>
@@ -386,16 +375,13 @@ export function MemorySettings({ profile, preferences, onChat, excluded, setExcl
           {data.forbidden.map((rule) => (
             <article className="memory-card memory-rule" key={rule.id}>
               <div className="memory-rule-header">
-                <h3><Icon name="shield" size={20} /> {rule.topic}</h3>
-                <span className="memory-badge">已生效</span>
-              </div>
-              <div className="memory-manage-actions">
+                <h3>{rule.topic}</h3>
                 <button type="button" className="pi-button" disabled={busy}
                   onClick={() => void act({ op: 'allow', id: rule.id }, '限制已解除')}>解除限制</button>
               </div>
             </article>
           ))}
-          {data.forbidden.length === 0 && <p className="memory-state">还没有禁记主题。</p>}
+          {!confirmTopic && data.forbidden.length === 0 && <p className="memory-state">暂无禁记主题</p>}
         </div>
       )}
     </section>

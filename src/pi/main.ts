@@ -14,6 +14,7 @@ import { deskQuoteSources } from './desk-quote-sources';
 import { personalFeeNotice } from './renderer/personal-fee';
 import { WorkCheckService } from './work-check-service';
 import { desktopWorkGit } from './desktop-work-git';
+import { executionApprovals } from './execution-approval';
 import { runWorkGit } from './work-git';
 import { TerminalTransition } from './terminal-transition';
 import { CompanionService } from './companion-service';
@@ -2754,6 +2755,8 @@ async function setup() {
     });
   powerMonitor.on('lock-screen',()=>{screenLocked=true;answerVisuals?.cancelAll();endOverlay();companion.invalidate();companionChanged();workCalls.close();calls.close('锁屏已结束通话');doroVoice.cancel()});
   powerMonitor.on('lock-screen', () => {
+    executionApprovals.clear();
+    host.invalidateExecutionApprovals();
     const owner = liveOwner();
     if (owner) workDesk?.lookup.invalidate(owner);
     coordinator.manager.mac.setSessionUnavailable(true);
@@ -2761,6 +2764,8 @@ async function setup() {
   powerMonitor.on('unlock-screen',()=>{screenLocked=false;coordinator.manager.mac.setSessionUnavailable(suspended);companionChanged()});
   powerMonitor.on('suspend',()=>{suspended=true;answerVisuals?.cancelAll();endOverlay();companion.invalidate();coordinator.suspend();});
   powerMonitor.on('suspend', () => {
+    executionApprovals.clear();
+    host.invalidateExecutionApprovals();
     workCalls.close();
     calls.close();
     doroVoice.cancel();

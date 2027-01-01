@@ -5,7 +5,7 @@ import type { Tool } from '@earendil-works/pi-ai';
 const brief: Record<string,string> = {
   list: 'List workspace entries. May truncate.',
   grep: 'Literal search of relative file/tree (default "."). Paths and 1-based lines for read.',
-  run_tests: 'Run package.json scripts.test after user approves exact script. No args.',
+  run_tests: 'Run package.json scripts.test after host approval of the exact script. No args.',
   read_image: 'Inspect workspace PNG/JPEG/GIF/WebP screenshots, designs or snapshots instead of read. Returns image plus path, size and sha256.',
   show_image: 'Preview a workspace raster image with optional caption.',
   show_chart: 'ECharts JSON card. No JS functions or external effects.',

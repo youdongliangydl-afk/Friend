@@ -68,6 +68,7 @@ export class ExecutionReviews {
     delete req.critical;
     delete req.consequence;
     delete req.consequenceTarget;
+    delete req.consequenceItems;
     if (req.kind !== 'approval') return 'ordinary';
     const effects = requestEffects(req, origin.workspace).filter(criticalEffect);
     if (!effects.length && !req.criticalEffectObserved) return 'ordinary';
@@ -78,6 +79,8 @@ export class ExecutionReviews {
     if (this.finished.get(task)?.has(identity)) return 'blocked';
     req.critical = true;
     req.consequence = label;
+    // Projection only. The original payload stays bound to the worker's claim.
+    if (targets.length && req.tool==='mcp_call') req.consequenceItems = targets;
     // Long or incomplete summaries stay in the original fully reviewable arguments.
     if (!voiceUnsafe && target !== req.target) req.consequenceTarget = target;
     const version = this.version(origin,req);

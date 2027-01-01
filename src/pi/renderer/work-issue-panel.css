@@ -59,7 +59,6 @@
   gap: 12px;
 }
 .wi-detail p,
-.wi-empty p,
 .wi-detail small {
   color: var(--pi-secondary);
   font-size: 12px;
@@ -103,14 +102,11 @@
   flex-direction: column;
   color: var(--pi-secondary);
   text-align: center;
-  padding: clamp(32px, 18cqw, 100px) 24px;
+  padding: clamp(24px, 12cqw, 64px) 20px;
 }
 .wi-empty h3 {
   color: var(--pi-ink);
   margin-top: 3px;
-}
-.wi-empty p {
-  max-width: 26em;
 }
 .wi-related,
 .wi-request,

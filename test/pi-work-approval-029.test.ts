@@ -54,11 +54,41 @@ test('unknown, nested, empty and additional fields survive without a second raw 
   assert.equal(html.split('原文').length, 2);
   const custom = card({ title: '调用 MCP dispatch', target: 'internal/dispatch',
     detail: JSON.stringify({ body: '外发文本', text: '另一个字段', amount: 0, files: ['a.zip'] }) });
-  assert.match(custom, /internal\/dispatch.*body.*外发文本.*text.*另一个字段.*amount.*>0<.*文件.*a.zip/s);
+  assert.match(custom, /查看操作详情.*internal\/dispatch.*body.*外发文本.*text.*另一个字段.*金额.*>0<.*文件.*a.zip/s);
   assert.doesNotMatch(custom, /GitHub|发表评论|始终允许/);
   const raw = card({ detail: '{"to":"first","to":"last","value":9007199254740993}' });
-  assert.match(raw, /first.*last.*9007199254740993/s);
+  assert.match(raw, /查看操作详情.*<pre[^>]*>.*first.*last.*9007199254740993/s);
   assert.match(card({ detail: '不完整的输入{' }), /github\/add_comment.*不完整的输入/s);
+});
+
+test('structured critical file approvals keep counts, all paths and unknown options across entry points', () => {
+  for (const [kind, count] of [['assistant', 36], ['chat', 12]] as const) {
+    const paths = Array.from({ length: count }, (_, index) => '旧版导出/文件' + (index + 1) + '.csv');
+    const view = workView({
+      title: '调用 MCP discard_fixture', target: 'internal-host-fixture/discard_fixture',
+      critical: true, consequence: '永久删除 ' + count + ' 份文件', consequenceTarget: '旧版导出',
+      consequenceItems: paths,
+      detail: JSON.stringify({ folder: '旧版导出', permanent: true, paths, version: 'export-v1',
+        scopeFlag: { otherFolder: '范围 B', countLimit: 0 } }),
+    });
+    view.session.kind = kind;
+    const html = renderToStaticMarkup(createElement(PendingRequests, {
+      view, act: async () => assert.fail('reading an approval must not dispatch it'),
+    }));
+    assert.match(html, new RegExp('永久删除 ' + count + ' 份文件.*旧版导出.*查看文件', 's'));
+    for (const path of paths) assert.equal(html.split(path).length, 2);
+    assert.match(html, /查看操作详情.*版本.*export-v1.*scopeFlag.*otherFolder.*范围 B.*countLimit.*>0</s);
+    assert.doesNotMatch(html, /(?:internal-host-fixture|discard_fixture|&quot;paths&quot;|其他授权|<details[^>]* open)/);
+  }
+});
+
+test('an unreviewable protected payload does not expose routing identifiers or offer confirmation', () => {
+  const html = card({
+    title: '调用 MCP discard_fixture', target: 'internal-host-fixture/discard_fixture', critical: true,
+    consequence: '永久删除', consequenceTarget: '旧版导出', detail: '{"folder": {"unclosed"',
+  });
+  assert.match(html, /旧版导出.*无法核对操作内容.*拒绝.*<button[^>]+disabled[^>]*>允许这一次/s);
+  assert.doesNotMatch(html, /internal-host-fixture|discard_fixture|unclosed/);
 });
 
 test('a shell command keeps its whitespace and working directory, deletion keeps its warning', () => {
@@ -70,6 +100,55 @@ test('a shell command keeps its whitespace and working directory, deletion keeps
   assert.match(remove, /删除后可能无法恢复.*only.txt.*拒绝.*允许这一次/s);
   assert.equal(remove.split('only.txt').length, 2);
   assert.doesNotMatch(remove + command, /始终允许|其他授权/);
+});
+
+test('critical outcomes stay visible in shared decision cards, including Personal projections', () => {
+  const pending = {
+    title: '批量清理', tool: 'run_shell', risk: 'delete', target: '/fixtures/旧版导出',
+    detail: '/fixtures/旧版导出', critical: true, consequence: '永久删除 36 份文件',
+  } satisfies Partial<Pending>;
+  for (const kind of ['chat', 'assistant'] as const) {
+    const view = workView(pending);
+    view.session.kind = kind;
+    const html = renderToStaticMarkup(createElement(PendingRequests, {
+      view, act: async () => assert.fail('reading an approval must not dispatch it'),
+    }));
+    assert.match(html, /批量清理.*\/fixtures\/旧版导出.*永久删除 36 份文件.*(?:拒绝|取消).*(?:允许这一次|确认删除)/s);
+    assert.doesNotMatch(html, /始终允许|其他授权|仅本次生效|删除后可能无法恢复/);
+  }
+});
+
+test('a high-risk shell card leads with the affected object and offers the original command', () => {
+  const html = card({
+    title: '执行终端命令', tool: 'run_shell', risk: 'execute', target: '/project',
+    detail: 'command  "a  b"\nnext', critical: true, consequence: '永久删除', consequenceTarget: '旧版导出',
+  });
+  assert.match(html, /<strong class="approval-consequence"><bdi>永久删除<\/bdi>.*<bdi>旧版导出<\/bdi><\/strong>.*<details[^>]*><summary>查看目录与命令<\/summary>.*\/project.*command  &quot;a  b&quot;\nnext.*拒绝.*允许这一次/s);
+  assert.equal(html.split('永久删除').length, 2);
+});
+
+test('a pending write has one visible status and preserves both execution record entry points', () => {
+  const view = workView({
+    title: '写入 note.txt', tool: 'edit', risk: 'write', before: 'old', after: 'new',
+    target: '/project/note.txt', detail: '', callId: 'write',
+  });
+  const noop = () => assert.fail('rendering must not dispatch an action');
+  view.messages = [
+    { id: 'q', at: 1, role: 'user', text: '执行' },
+    { id: 'run', at: 2, role: 'tool', text: '', running: true, tool: 'edit', callId: 'write', file: 'note.txt' },
+  ];
+  const conversation = renderToStaticMarkup(createElement(Conversation, {
+    view, act: async () => noop(), onOpenFile: noop, onOpenUrl: noop, onQuote: noop,
+  }));
+  const summary = conversation.match(/<details class="pi-tool-trace-collapse"[^>]*><summary>(.*?)<\/summary>/s)?.[1];
+  assert.match(summary ?? '', /执行步骤/);
+  assert.doesNotMatch(summary ?? '', /等待批准|note.txt/);
+  assert.match(conversation, /pi-tool-trace-body.*data-message-id="run"/s);
+  const dock = renderToStaticMarkup(createElement(WorkExecution, { view, pause: noop }));
+  assert.match(dock, /查看执行记录.*暂停任务/s);
+  assert.doesNotMatch(dock, /等待批准|note.txt/);
+  assert.equal(renderToStaticMarkup(createElement(SessionStatus, { view })), '');
+  assert.match(card(view.pending[0]), /<strong>等待批准<\/strong>/);
 });
 
 test('approval cards retain access to history and pause without repeating tool names in the collapsed progress', () => {
@@ -126,7 +205,7 @@ test('single-use test authorization displays the scoped target and the two avail
     },
     act: async () => assert.fail('rendering must not authorize a test'),
   }));
-  assert.match(html, /核对.*测试.*活动网站.*合成项目一.*手机报名页.*signup\.html · 390 × 844 px/);
+  assert.match(html, /data-state="permit".*(?:读取|核对)测试记录.*活动网站.*合成项目一.*手机报名页.*signup\.html · 390 × 844 px/);
   assert.match(html, /取消<\/button>.*仅允许这一次<\/button>/);
   assert.equal((html.match(/<button /g) ?? []).length, 2);
   assert.doesNotMatch(html, /核对这项测试|fixture/);

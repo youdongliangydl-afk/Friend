@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { build } from 'esbuild';
 import { chromium } from 'playwright-core';
-import { DOCUMENT_PREVIEW_NOTICE } from '../src/pi/document-preview';
 import { contrast, themePatch } from '../src/pi/renderer/appearance-palettes';
 
 // Exercise the real Workbench toolbar, including the location and file-tree
@@ -24,7 +23,7 @@ if (executablePath) test('PDF text preview keeps actions horizontal and notices 
       const data = document.createElement('canvas').toDataURL();
       window.friendPi = {
         documentPreview: async () => ({path, name:path, kind:'pdf', label:'PDF', summary:'PDF 正文 · 3 页',
-          hash:'test', notice:${JSON.stringify(DOCUMENT_PREVIEW_NOTICE)},
+          hash:'test', notice:'原始提取说明',
           sections:[1,2,3].map(n => ({id:'page-'+n, title:'第 '+n+' 页', blocks:[{kind:'paragraph',text:'PAGE '+n}]}))}),
         workPdfPage: async (_, {page}) => ({hash:'test', page, pageCount:3, data})
       };
@@ -77,6 +76,7 @@ if (executablePath) test('PDF text preview keeps actions horizontal and notices 
     await page.getByRole('img', {name:'资料.pdf 第 3 页'}).waitFor();
     await page.getByRole('button', {name:'关闭预览'}).click();
     assert.equal(await page.locator('.dp-section').getAttribute('data-document-section'), 'page-2');
-    assert.equal(await notice.innerText(), DOCUMENT_PREVIEW_NOTICE);
+    assert.equal(await notice.innerText(), 'PDF 正文 · 3 页');
+    assert.doesNotMatch(await panel.innerText(), /原始提取说明/);
   }
 });

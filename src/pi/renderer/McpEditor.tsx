@@ -126,13 +126,11 @@ export function McpEditor({ empty, busy, anchor, serial, perform, saved }: Props
             onClick={() => open('添加一个服务')}>
             <Icon name="terminal" size={24} />
             <strong>本机服务</strong>
-            <span>配置本机 ›</span>
           </button>
           <button type="button" disabled={disabled} data-pref-anchor="远程服务"
             onClick={() => open('添加一个服务', true)}>
             <Icon name="globe" size={24} />
             <strong>远程服务</strong>
-            <span>配置远程 ›</span>
           </button>
         </div>
       </div>
@@ -155,9 +153,7 @@ export function McpEditor({ empty, busy, anchor, serial, perform, saved }: Props
         disabled={disabled}
         onClick={() => open('完整 MCP JSON 配置')}
       >
-        <strong>高级设置</strong>
-        <span>编辑完整 JSON</span>
-        <span>替换全局配置需单独确认</span>
+        <strong>编辑全局 MCP JSON</strong>
       </button>
       </>}
       {panel && !review && (
@@ -174,7 +170,6 @@ export function McpEditor({ empty, busy, anchor, serial, perform, saved }: Props
           }}
         >
           <h3>{panel === '添加一个服务' ? http ? '远程服务' : '本机服务' : panel}</h3>
-          <p className="pi-settings-hint">授权前请核对配置和来源。</p>
           {panel === '添加一个服务' ? (
             <>
               <label>
@@ -266,7 +261,7 @@ export function McpEditor({ empty, busy, anchor, serial, perform, saved }: Props
               </label>
               <p className="pi-settings-hint">
                 {replace
-                  ? '未列出的服务将被移除。已保存的私密参数不会回显。清空时填写 {"mcpServers":{}}。'
+                  ? '未列出的服务将被移除。清空时填写 {"mcpServers":{}}。'
                   : '仅添加新服务，跳过同名项。'}
               </p>
             </>
@@ -295,7 +290,7 @@ export function McpEditor({ empty, busy, anchor, serial, perform, saved }: Props
               </li>
             ))}
           </ul>
-          <p>保存后会话可启动命令或连接服务。仅授权你信任的来源。参数和密钥不在摘要中显示。</p>
+          <p>授权后可启动本机命令或连接远程服务。</p>
           {confirm && (
             <p className="pi-settings-danger" role="alert">
               确认替换全局配置？所有未列出的服务及其配置都将被移除。

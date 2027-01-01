@@ -185,7 +185,6 @@ export function ModelSettings({
     origin.current = undefined;
   }, [editor]);
   const formId = useId();
-  const active = settings.profiles.find((profile) => profile.active);
   const needle = query.trim().toLowerCase();
   const matching = new Set(
     settings.profiles
@@ -362,10 +361,6 @@ export function ModelSettings({
         管理模型与代理
       </button>}
       <div className="model-management" hidden={!manage}>
-      {!advancedSettings.modelAccounts && <><h2>模型供应商</h2>
-      <p className="pi-settings-hint">默认模型：{active ? displayName(active, aliases) : '尚未配置'}
-        {active?.unlocking ? ' · 正在恢复连接' : active?.locked ? ' · 连接不可用' : ''}
-      </p></>}
       {serviceQuery === undefined && settings.profiles.length > 0 && (
         <div className="pi-model-library-search">
           <label className="pi-model-search-field">
@@ -401,7 +396,7 @@ export function ModelSettings({
 
       {!advancedSettings.modelAccounts && !settings.profiles.length && (
         <div className="pi-settings-empty pi-model-empty">
-          <strong>连接你的第一个模型</strong>
+          <strong>暂无模型</strong>
           <button className="pi-button pi-primary" data-model-origin="configure" onClick={() => openModel()} disabled={busy}>
             配置模型
           </button>
@@ -524,30 +519,26 @@ export function ModelSettings({
                         上下文 {shortLimit(profile.contextWindow ?? defaultContextWindow)} · 输出 {shortLimit(profile.maxOutputTokens ?? defaultMaxOutputTokens)}
                         {profile.reasoningEffort && ` · ${profile.reasoningEffort[0].toUpperCase()}${profile.reasoningEffort.slice(1)}`}
                       </div>
-                      <div className="pi-settings-profile-status">
-                        {profile.unlocking ? (
-                          <span className="pi-settings-tag" role="status">正在恢复连接</span>
-                        ) : profile.locked && (
-                          <span className="pi-settings-tag is-unavailable">连接不可用</span>
-                        )}
-                        {!profile.unlocking && !profile.locked && testStatus === 'failed' && (
-                          <span className="pi-model-test-status is-failed" title={legacyReason || undefined}>
-                            测试失败
-                          </span>
-                        )}
-                        {rowTesting && <span className="pi-model-probe-running">正在测试…</span>}
-                      </div>
+                      {(profile.active || profile.unlocking || profile.locked || testStatus === 'failed') &&
+                        <div className="pi-settings-profile-status">
+                          {profile.active && <span className="pi-settings-tag">默认模型</span>}
+                          {profile.unlocking ? (
+                            <span className="pi-settings-tag" role="status">正在恢复连接</span>
+                          ) : profile.locked && (
+                            <span className="pi-settings-tag is-unavailable">连接不可用</span>
+                          )}
+                          {!profile.unlocking && !profile.locked && testStatus === 'failed' && (
+                            <span className="pi-model-test-status is-failed">测试失败</span>
+                          )}
+                        </div>}
                     </div>
                     {!profile.unlocking && profile.locked ? (
                       <p className="pi-settings-notice is-error" role="alert">
-                        请点击「测试连接」重试。若仍不可用，{profile.id === 'environment'
-                          ? '请检查环境中的模型配置。'
-                          : '请点击「编辑」检查服务地址和 API Key。'}
+                        {profile.id === 'environment' ? '请检查环境中的模型配置。' : '请检查服务地址或 API Key。'}
                       </p>
                     ) : !profile.unlocking && testStatus === 'failed' && (
                       <p className="pi-settings-notice is-error" role="alert">
-                        {legacyReason || '连接测试失败。'}{' '}
-                        请检查配置和网络后重试。
+                        {legacyReason || '请检查配置和网络。'}
                       </p>
                     )}
                     <div className="model-quick-actions">
@@ -601,10 +592,11 @@ export function ModelSettings({
                         </button>
                       <button
                         aria-label="测试连接"
+                        aria-busy={rowTesting}
                         onClick={() => void testRow(profile)}
                         disabled={busy || profile.unlocking}
                       >
-                        {rowTestingId === profile.id ? '测试中…' : '测试连接'}
+                        {rowTesting ? '测试中…' : '测试连接'}
                       </button>
                       {!profile.active && (
                         <button onClick={() => modelAction('select', profile)} disabled={busy || profile.locked || profile.unlocking}>
@@ -1232,7 +1224,7 @@ export function ModelEditor({
             >
               <span className={`pi-model-chevron${headersOpen ? ' is-expanded' : ''}`} aria-hidden="true" />
               自定义请求头
-              <small>{headerCount ? `已填写 ${headerCount} 条` : '可选'}</small>
+              {!!headerCount && <small>{headerCount} 条</small>}
             </button>
             <label className="me-field" id={`${formId}-headers`} hidden={!headersOpen}>
               <textarea
@@ -1277,7 +1269,6 @@ export function ModelEditor({
                 className="me-discover"
                 disabled={busy || !canConnect}
                 onClick={listModels}
-                title="通过当前连接请求型号列表"
               >
                 {discovered.length ? '重新获取' : '获取模型'}
               </button>
@@ -1334,8 +1325,8 @@ export function ModelEditor({
                   </datalist>
                   <small className="model-discovery" role="status">
                     {discovered.length === 1 && form.model === discovered[0]
-                      ? '已填入唯一型号，请核对或修改'
-                      : `已获取 ${discovered.length} 个型号，可以选择或手动填写`}
+                      ? '已填入唯一型号'
+                      : `已获取 ${discovered.length} 个型号`}
                   </small>
                 </>
               )}

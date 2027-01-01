@@ -110,3 +110,6 @@ pre.file-source[data-wrap='false'] {
   color: var(--pi-muted);
   font-variant-numeric: tabular-nums;
 }
+.file-preview-status:empty {
+  position: absolute;
+}

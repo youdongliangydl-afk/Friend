@@ -222,7 +222,7 @@ function HandoffEditor({ session, act, onClose, onCreated, projects }: Props) {
             {picking && <span role="status">正在打开文件夹选择器…</span>}
             {crossProject && (
               <p className="pi-handoff-target-note" role="note">
-                仅将草稿带入目标项目，权限重置为逐项审批。
+                仅带入交接草稿 · 逐项审批
               </p>
             )}
           </div>
@@ -239,17 +239,16 @@ function HandoffEditor({ session, act, onClose, onCreated, projects }: Props) {
             />
           </label>
           <p className="pi-handoff-scope">
-            当前模型将读取对话文字。
+            当前模型读取对话文字
           </p>
           <div className="pi-handoff-generate">
             <button className="pi-button" onClick={() => void generate()} disabled={!!busy || picking}>
               {busy === 'generate' ? '正在生成…' : hasDraft || error ? '重新生成交接草稿' : '生成交接草稿'}
             </button>
-            {busy === 'generate' && <span role="status">正在提炼对话历史</span>}
           </div>
           {hasDraft && (
             <label className="pi-handoff-label pi-handoff-preview">
-              交接草稿 <span>（可编辑）</span>
+              交接草稿
               <textarea
                 rows={12}
                 value={draft}
@@ -260,13 +259,9 @@ function HandoffEditor({ session, act, onClose, onCreated, projects }: Props) {
               />
             </label>
           )}
-          {error && (
-            <p className="pi-handoff-error" role="alert">
-              {error}
-            </p>
-          )}
         </div>
         <footer className="pi-handoff-footer">
+          {error && <p className="pi-handoff-error" role="alert">{error}</p>}
           <div>
             <button
               className="pi-button"

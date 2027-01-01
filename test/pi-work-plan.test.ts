@@ -126,7 +126,7 @@ test('Work chat presents a summary, opens the exact read-only revision and cache
   assert.doesNotMatch(page(next.id), /批准本次|逐项核对合入编号/);
   assert.match(page(first.id), /逐项核对合入编号/);
   assert.doesNotMatch(page(first.id), /只核对封面/);
-  assert.match(page('missing'), /暂时不可用/);
+  assert.match(page('missing'), /role="status">计划不可用/);
   assert.doesNotMatch(page(next.id), /按计划执行|拒绝|修改计划/);
   const review = (id: string, current = view, session = view.session) => render(h(WorkPlanDecision.Provider,
     { value: { session, act, onRevisePlan: open } }, h(WorkPlanDocument, { view: current, id })));

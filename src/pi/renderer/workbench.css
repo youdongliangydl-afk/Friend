@@ -352,8 +352,6 @@
 .pwb-browser-note {
   font-size: 11px;
   color: var(--pi-muted, #7a8981);
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--pi-line, #e1e8e4);
 }
 .pwb-web-text {
   white-space: pre-wrap;

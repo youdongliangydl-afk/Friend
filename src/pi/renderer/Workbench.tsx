@@ -432,9 +432,6 @@ export function Workbench({
           }
         >
           <ShellJobs key={id + view.session.workspace} id={id} openActivity={() => showTab('activity')} />
-          {runningTerminals.length > 0 && (
-            <p className="pwb-overview-empty">终端任务 {runningTerminals.length} 进行中</p>
-          )}
           {latestSteps.length > 0 ? (
             <ul className="pwb-overview-steps">
               <li>
@@ -449,8 +446,8 @@ export function Workbench({
                 </li>
               ))}
             </ul>
-          ) : !view.teamTasks?.length ? (
-            <p className="pwb-overview-empty">跟踪较长任务的进度</p>
+          ) : !view.teamTasks?.length && !runningTerminals.length ? (
+            <p className="pwb-overview-empty">暂无进度</p>
           ) : null}
           {!!view.teamTasks?.length && <TeamProgress tasks={view.teamTasks} sessions={sessions} />}
         </OverviewGroup>
@@ -548,16 +545,13 @@ export function Workbench({
               ) : priorSnapshot ? (
                 <>
                   <div className="pwb-path">
-                    <span>原项目快照</span>
+                    <span>原项目快照 · 只读</span>
                   </div>
-                  <div className="pwb-section-title">
-                    <span>原项目快照 · {priorSnapshot.file || path}</span>
-                  </div>
-                  <div className="pwb-browser-note">来自切换前的项目，仅保留内容快照，不对应当前项目文件</div>
+                  <div className="pwb-section-title">{priorSnapshot.file || path}</div>
                   {priorSnapshot.after !== undefined || priorSnapshot.before !== undefined ? (
                     <pre className="pwb-output">{priorSnapshot.after ?? priorSnapshot.before}</pre>
                   ) : (
-                    <Empty text="没有保存可预览的内容快照" />
+                    <Empty text="暂无快照内容" />
                   )}
                 </>
               ) : (
@@ -645,7 +639,7 @@ export function Workbench({
               workspace={view.session.workspace!}
               revision={view.session.status + ':' + (changes.at(-1)?.id ?? '')}
             />
-          ) : <Empty text="此会话无法打开 Git 仓库" />)}
+          ) : <Empty text="无法打开 Git 仓库" />)}
           {tab === 'jobs' && (
             <div className="desk-jobs">
               <header><strong>会话终端</strong>
@@ -661,7 +655,7 @@ export function Workbench({
                   {onLocate && <button onClick={() => onLocate(m.id)}>定位会话</button>}
                 </details>)}
               {!activity.some(m => m.tool === 'run_shell' && !m.priorWorkspace) &&
-                <div className="pwb-empty">当前会话没有终端记录</div>}
+                <div className="pwb-empty">暂无终端记录</div>}
             </div>
           )}
           {tab === 'activity' && <ShellJobs key={id + view.session.workspace} id={id} />}
@@ -759,12 +753,10 @@ export function Workbench({
                 </div>
               ) : page ? (
                 <>
-                  <div className="pwb-browser-note">网页正文快照{page.truncated ? ' · 内容已截断' : ''}</div>
-                  <article className="pwb-web-text">{page.text || '网页没有可读取的正文'}</article>
+                  {page.truncated && <small className="pwb-browser-note">正文已截断</small>}
+                  <article className="pwb-web-text">{page.text || '暂无可读正文'}</article>
                 </>
-              ) : (
-                <Empty text="从来源打开网页，或输入公开链接" />
-              )}
+              ) : null}
             </>
           )}
           {error && (
@@ -888,7 +880,7 @@ function Activity({
             </button>
           )}
           <details>
-            <summary>原始工具结果</summary>
+            <summary>输出</summary>
             <pre className="pwb-output">{m.text}</pre>
           </details>
         </>
@@ -907,7 +899,7 @@ function Activity({
           ))}
           {m.text && (
             <details>
-              <summary>技术详情</summary>
+              <summary>输出</summary>
               <pre className="pwb-output">{m.text}</pre>
             </details>
           )}

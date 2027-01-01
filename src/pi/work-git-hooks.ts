@@ -56,9 +56,13 @@ export async function readHooks(root: string) {
   return { directory, hooks };
 }
 
-export function approvedHooks(request: WorkGitWriteRequest, directory: string, hooks: WorkGitHook[]) {
-  const relevant = hooks.filter(hook => hook.operations.includes(request.op) &&
+export function relevantWorkGitHooks(request: WorkGitWriteRequest, hooks: WorkGitHook[]) {
+  return hooks.filter(hook => hook.operations.includes(request.op) &&
     !(request.op === 'branch-create' && !request.switchTo && hook.name !== 'reference-transaction'));
+}
+
+export function approvedHooks(request: WorkGitWriteRequest, directory: string, hooks: WorkGitHook[]) {
+  const relevant = relevantWorkGitHooks(request, hooks);
   if (!relevant.length) return undefined;
   if (request.allowHooks !== true) {
     invalid(`Git hooks require explicit authorization (${relevant.map(hook => hook.name).join(', ')}). Use friend git --allow-hooks or run Git in your terminal.`);

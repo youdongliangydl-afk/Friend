@@ -215,7 +215,8 @@ test('the question owns the active editor, the normal draft remains intact, and 
   assert.match(html, /改为补充下一轮要求/);
   assert.match(html, /data-answering="true" inert=""/);
   assert.match(html, /留给下一轮/);
-  assert.match(html, /等待批准/);
+  assert.match(html, /data-work-approval="true" data-request-id="approval".*?执行命令.*?拒绝.*?批准本次/s);
+  assert.doesNotMatch(html, />等待批准</);
   assert.doesNotMatch(html, /输入你的回答/);
   assert.equal(confirmChoice({ ...answer, kind: 'approval' }, { options: question.options!, value: question.options![0] }), undefined);
 });

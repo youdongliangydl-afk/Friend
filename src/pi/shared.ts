@@ -148,6 +148,7 @@ export interface Pending {
   critical?: boolean;
   consequence?: string;
   consequenceTarget?: string;
+  consequenceItems?: readonly string[];
   executionVersion?: string;
   criticalEffectObserved?: boolean;
   revision?: number;
