@@ -3,12 +3,6 @@ import type { Bridge } from './shared';
 import { widgetURL, widgetLimit, widgetProbe } from './widget';
 const invoke = (name: string, ...args: unknown[]) => ipcRenderer.invoke('pi:' + name, ...args);
 const api: Bridge = {
-  bots: request => invoke('bots', request),
-  botsChanged: cb => {
-    const listener = () => cb();
-    ipcRenderer.on('pi:botsChanged', listener);
-    return () => ipcRenderer.removeListener('pi:botsChanged', listener);
-  },
   answerVisual: request => invoke('answerVisual', request),
   companion: request => invoke('companion',request),
   companionChanged: cb => {

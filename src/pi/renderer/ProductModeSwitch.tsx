@@ -1,8 +1,7 @@
 import { modeLabels, type ProductMode } from './product-workspace-mode';
 import './product-workspace-mode.css';
 
-type EntryMode = ProductMode | 'bots';
-const entries = ['personal', 'work', 'bots'] as const;
+const entries = ['personal', 'work'] as const;
 
 /**
  * The app-wide segmented switch is independent of the session execution mode.
@@ -10,7 +9,6 @@ const entries = ['personal', 'work', 'bots'] as const;
  */
 export function ProductModeSwitch({
   mode,
-  botsAvailable,
   personalDisabled,
   personalHint,
   pendingDecisions = 0,
@@ -18,24 +16,23 @@ export function ProductModeSwitch({
   onOpenDecisions,
   onChange,
 }: {
-  mode: EntryMode;
-  botsAvailable?: boolean;
+  mode: ProductMode;
   personalDisabled?: boolean;
   personalHint?: string;
   pendingDecisions?: number;
   decisionsUnavailable?: boolean;
   onOpenDecisions?: () => void;
-  onChange: (mode: EntryMode) => void;
+  onChange: (mode: ProductMode) => void;
 }) {
   const pendingLabel = decisionsUnavailable
     ? '待办暂不可用'
     : pendingDecisions > 0 ? `待我处理 ${pendingDecisions}` : undefined;
   return (
-    <div className="pi-product-mode" data-selected={mode} data-bots-available={botsAvailable || undefined} role="group" aria-label="Agent mode">
-      {entries.filter(value => value !== 'bots' || botsAvailable).map((value) => {
+    <div className="pi-product-mode" data-selected={mode} role="group" aria-label="Agent mode">
+      {entries.map((value) => {
         const disabled = value === 'personal' && !!personalDisabled;
         const decisionsLabel = value === 'personal' && !disabled ? pendingLabel : undefined;
-        const label = value === 'bots' ? 'Bots' : modeLabels[value];
+        const label = modeLabels[value];
         return (
           <button
             key={value}
@@ -51,7 +48,7 @@ export function ProductModeSwitch({
               else if (decisionsLabel && onOpenDecisions) onOpenDecisions();
             }}
           >
-            {value === 'personal' ? 'Personal' : value === 'work' ? 'Work' : 'Bots'}
+            {value === 'personal' ? 'Personal' : 'Work'}
             {decisionsLabel && <span className="pi-product-mode-count" aria-hidden="true">
               <span className="pi-mode-decision-label">{decisionsLabel}</span>
               <span className="pi-mode-decision-number">{decisionsUnavailable ? '!' : pendingDecisions}</span>

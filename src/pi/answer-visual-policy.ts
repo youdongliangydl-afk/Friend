@@ -1,4 +1,4 @@
-export type AnswerVisualSurface = 'personal' | 'work' | 'bots';
+import { isAnswerVisualSurface, type AnswerVisualSurface } from './answer-visual-contract';
 
 export interface AnswerVisualPolicy {
   diagram: boolean;
@@ -40,6 +40,7 @@ function substantial(line: string): boolean {
 
 // Only existing message text enters this policy. Callers decide when a reply is complete.
 export function chooseAnswerVisuals(text: string, surface: AnswerVisualSurface): AnswerVisualPolicy {
+  if (!isAnswerVisualSurface(surface)) return { diagram: false, video: false, manual: false };
   const source = text.normalize('NFKC').replace(/<!--[^]*?(?:-->|$)/g, '');
   const lines = source.split(/\r?\n/);
   let fence: string | undefined;
@@ -100,10 +101,9 @@ export function chooseAnswerVisuals(text: string, surface: AnswerVisualSurface):
   ];
 
   const minEvidence = surface === 'personal' ? 4 : 3;
-  const eligible = surface !== 'bots' || outcome.test(body);
   return {
-    diagram: eligible && diagramEvidence.reduce((sum, item) => sum + item, 0) >= minEvidence,
-    video: eligible && videoEvidence.reduce((sum, item) => sum + item, 0) >= minEvidence,
+    diagram: diagramEvidence.reduce((sum, item) => sum + item, 0) >= minEvidence,
+    video: videoEvidence.reduce((sum, item) => sum + item, 0) >= minEvidence,
     manual,
   };
 }

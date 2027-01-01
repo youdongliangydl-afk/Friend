@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { DataClass } from '../src/pi/companion-contract';
+import { PiCatalog } from '../src/pi/catalog';
 import { PiHost } from '../src/pi/host';
 import { modelIdentity } from '../src/pi/companion-policy';
 import { ModelTurn } from '../src/pi/model-turn';
@@ -19,8 +20,14 @@ async function until(predicate: () => boolean) {
   }
 }
 
-function fixture(t: TestContext, tool?: string, inputTokens = 0) {
+function fixture(t: TestContext, options: {
+  tool?: string;
+  inputTokens?: number;
+  prepareData?: (root: string) => void;
+} = {}) {
+  const { tool, inputTokens = 0, prepareData } = options;
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'friend-companion-model-')));
+  prepareData?.(root);
   const script = join(root, 'worker.mjs');
   const calls = join(root, 'requests.jsonl');
   const pause = join(root, 'pause');
@@ -178,6 +185,66 @@ test('按类别投影会话、一次性应用上下文和偏好，应用原文�
   assert.doesNotMatch(JSON.stringify(requests()[1]), /legacy-raw-profile|one-use-application-context/);
 });
 
+test('历史讨论组资料原样保留，旧记忆授权不会进入 Personal 或 Work 请求', async t => {
+  const botId = randomUUID(), groupId = randomUUID();
+  const privateText = 'RETIRED_BOTS_PRIVATE_FIXTURE';
+  const profileData = JSON.stringify({
+    bots: [{ id: botId, name: 'Old Bot', duty: 'Review', color: 'blue', created: 1, references: [] }],
+    memories: {
+      items: [{ id: randomUUID(), scope: 'user', owner: 'self', title: 'Old preference',
+        value: privateText, version: 1 }],
+      allowed: { bots: true, personal: true, work: true },
+    },
+  });
+  const roomData = JSON.stringify({
+    group: {
+      id: groupId, name: 'Old room', members: [botId], profileId: 'local-profile',
+      created: 1, updated: 2, revision: 3, status: 'executing',
+      messages: [{ id: randomUUID(), botId, text: privateText, at: 2 }], files: [],
+    },
+    steps: [{ botId, phase: 'execution' }],
+  });
+  const artifact = (root: string) => join(root, 'bots-work', botId, groupId, 'artifact.txt');
+  const { host, personal, allows, settings, requests } = fixture(t, {
+    prepareData(root) {
+      const catalog = new PiCatalog(root);
+      try {
+        catalog.db.exec(`
+          CREATE TABLE bots_profile_v1(
+            singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision INTEGER NOT NULL, data TEXT NOT NULL
+          ) STRICT;
+          CREATE TABLE bots_rooms_v1(id TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT;
+        `);
+        catalog.db.prepare('INSERT INTO bots_profile_v1 VALUES (1, 5, ?)').run(profileData);
+        catalog.db.prepare('INSERT INTO bots_rooms_v1 VALUES (?, ?)').run(groupId, roomData);
+      } finally {
+        catalog.close();
+      }
+      mkdirSync(join(root, 'bots-work', botId, groupId), { recursive: true });
+      writeFileSync(artifact(root), privateText);
+    },
+  });
+  host.enableMemory();
+  allows.add('chat');
+  allows.add('memory');
+  const work = host.catalog.create(settings);
+  for (const [session, input] of [[personal, '个人对话'], [work, '工作对话']] as const) {
+    host.send({ type: 'send', id: session.id, text: input });
+    await until(() => session.status === 'idle' || session.status === 'failed');
+    assert.equal(session.status, 'idle', session.error);
+  }
+  assert.equal(requests().length, 2);
+  for (const request of requests()) {
+    const body = JSON.stringify(request);
+    assert.match(body, /configured-work-instructions/);
+    assert.ok(!body.includes(privateText));
+  }
+  assert.deepEqual(host.catalog.list().map(session => session.id).sort(), [personal.id, work.id].sort());
+  assert.equal(host.catalog.db.prepare('SELECT data FROM bots_profile_v1 WHERE revision = 5').get()?.data, profileData);
+  assert.equal(host.catalog.db.prepare('SELECT data FROM bots_rooms_v1 WHERE id = ?').get(groupId)?.data, roomData);
+  assert.equal(readFileSync(artifact(host.root), 'utf8'), privateText);
+});
+
 test('发送到子进程后撤销感知范围，实际模型请求在发送前被拒绝', async t => {
   const { host, personal, allows, requests, pause, pending } = fixture(t);
   allows.add('chat');
@@ -246,7 +313,7 @@ test('限流恢复不重放上次的一次性感知原文', async t => {
 });
 
 test('工具调用后撤销应用范围，本轮停止向模型发结果且后续聊天不回放原文', async t => {
-  const { host, personal, allows, requests, pause, pending } = fixture(t, 'task_list');
+  const { host, personal, allows, requests, pause, pending } = fixture(t, { tool: 'task_list' });
   allows.add('chat');
   allows.add('apps');
   host.extension.tools = () => [{
@@ -349,7 +416,7 @@ test('Work 发给子进程之后、模型实际请求前来源失效，不发生
 });
 
 test('旧版低阈值既不中断 Personal 授权也不触发下一轮提前压缩', async t => {
-  const { host, settings, profile, personal, allows, pause, pending, requests } = fixture(t, undefined, 5000);
+  const { host, settings, profile, personal, allows, pause, pending, requests } = fixture(t, { inputTokens: 5000 });
   Object.assign(profile, { contextWindow: 32768, maxOutputTokens: 1024 });
   allows.add('chat');
   writeFileSync(pause, '');

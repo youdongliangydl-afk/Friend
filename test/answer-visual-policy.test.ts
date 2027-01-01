@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import type { AnswerVisualSurface } from '../src/pi/answer-visual-contract';
 import { chooseAnswerVisuals } from '../src/pi/answer-visual-policy';
 
 test('receipts and blank replies do not add entries', () => {
@@ -30,7 +31,7 @@ test('an action sequence can show a video without a diagram', () => {
   assert.deepEqual(chooseAnswerVisuals(reply, 'personal'), { diagram: false, video: true, manual: true });
 });
 
-test('a seven-day rollout can show both forms in Work and in a Bots group', () => {
+test('a seven-day rollout can show both forms in Personal and Work', () => {
   const reply = `# 七天发布方案
 ## 架构与风险
 入口网关和后端组件分层部署；旧模块与新模块依赖独立的数据通道。
@@ -43,16 +44,21 @@ test('a seven-day rollout can show both forms in Work and in a Bots group', () =
 第 1 天启动灰度并观察核心指标。
 第 3 天验证稳定性后再扩大覆盖。
 第 7 天发布到全部区域并复核遗留风险。`;
-  for (const surface of ['work', 'bots'] as const) {
+  for (const surface of ['personal', 'work'] as const) {
     assert.deepEqual(chooseAnswerVisuals(reply, surface), { diagram: true, video: true, manual: true });
   }
 });
 
-test('Work accepts moderate structure while Personal and non-outcome Bots replies stay text-first', () => {
+test('Work shows a diagram for moderate structure while Personal offers manual generation', () => {
   const reply = '应用有两个组件，前端负责工作区交互。后端模块处理文件读取并持久化队列。';
   assert.deepEqual(chooseAnswerVisuals(reply, 'work'), { diagram: true, video: false, manual: true });
-  for (const surface of ['personal', 'bots'] as const) {
-    assert.deepEqual(chooseAnswerVisuals(reply, surface), { diagram: false, video: false, manual: true });
+  assert.deepEqual(chooseAnswerVisuals(reply, 'personal'), { diagram: false, video: false, manual: true });
+});
+
+test('legacy and unknown surfaces cannot offer automatic or manual generation', () => {
+  const reply = '应用有两个组件，前端负责工作区交互。后端模块处理文件读取并持久化队列。';
+  for (const surface of ['bots', 'unknown']) {
+    assert.deepEqual(chooseAnswerVisuals(reply, surface as AnswerVisualSurface), { diagram: false, video: false, manual: false });
   }
 });
 

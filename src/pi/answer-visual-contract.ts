@@ -1,7 +1,8 @@
 export type AnswerVisualKind = 'diagram' | 'video';
+export type AnswerVisualSurface = 'personal' | 'work';
 
 export interface AnswerVisualScope {
-  surface: 'personal' | 'work' | 'bots';
+  surface: AnswerVisualSurface;
   profileId: string;
   conversationId: string;
   projectId?: string;
@@ -73,6 +74,10 @@ export function isVisualVersion(value: unknown): value is string {
 
 export function isAnswerVisualKind(value: unknown): value is AnswerVisualKind {
   return value === 'diagram' || value === 'video';
+}
+
+export function isAnswerVisualSurface(value: unknown): value is AnswerVisualSurface {
+  return value === 'personal' || value === 'work';
 }
 
 export function isVisualNodeId(value: unknown): value is string {

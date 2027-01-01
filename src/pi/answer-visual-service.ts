@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import {
   isAnswerVisualKind,
+  isAnswerVisualSurface,
   isVisualNodeId,
   isVisualReference,
   isVisualVersion,
@@ -44,7 +45,7 @@ function digest(text: string): string {
 }
 
 function generationKey(scope: AnswerVisualScope, messageId: string, kind: AnswerVisualKind): string {
-  if (!scope || !['personal', 'work', 'bots'].includes(scope.surface) ||
+  if (!scope || !isAnswerVisualSurface(scope.surface) ||
       !visualText(scope.profileId, 512) || !visualText(scope.conversationId, 512) ||
       (scope.surface === 'work' ? !visualText(scope.projectId, 512) : scope.projectId !== undefined) ||
       !visualText(messageId, 512) || !isAnswerVisualKind(kind)) {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -84,7 +85,6 @@ test('lazy read, duplicate click, kind isolation, durable reload, and historical
   for (const other of [
     { ...scope, profileId: 'local-b' },
     { ...scope, conversationId: 'session-2' },
-    { surface: 'bots', profileId: scope.profileId, conversationId: scope.conversationId } as const,
     { surface: 'personal', profileId: scope.profileId, conversationId: scope.conversationId } as const,
   ]) assert.equal(service.read(other, 'response', 'diagram', diagram.version), null);
 
@@ -93,6 +93,46 @@ test('lazy read, duplicate click, kind isolation, durable reload, and historical
   assert.deepEqual(make().read(scope, 'response', 'diagram', diagram.version), diagram);
   current = undefined;
   assert.equal(make().read(scope, 'response', 'diagram', diagram.version), null);
+});
+
+test('legacy Bots files stay intact and inaccessible across visual operations and supported scopes', async t => {
+  const store = directory(t);
+  const version = createHash('sha256').update(original).digest('hex');
+  const personal: AnswerVisualScope = { surface: 'personal', profileId: scope.profileId, conversationId: scope.conversationId };
+  const key = JSON.stringify(['bots', personal.profileId, null, personal.conversationId, 'response', 'video']);
+  const filename = createHash('sha256').update(JSON.stringify([key, version])).digest('hex') + '.json';
+  const legacy = JSON.stringify({ key, source: original, visual: { ...payload('video'), title: '旧讨论组资料', kind: 'video', version } });
+  const legacyPath = join(store, filename);
+  writeFileSync(legacyPath, legacy);
+  const reference: VisualReference = {
+    messageId: 'response', version, kind: 'video',
+    anchor: { frame: 31, timeMs: visualFrameTimeMs(31), points: [{ x: 0.13, y: 0.8 }] },
+  };
+  let lookups = 0;
+  let providerCalls = 0;
+  const service = new AnswerVisualService({
+    directory: store,
+    resolve: () => { lookups += 1; return source; },
+    generate: async (_source, kind) => { providerCalls += 1; return payload(kind); },
+  });
+  for (const surface of ['bots', 'unknown']) {
+    const unsupported = { ...personal, surface } as AnswerVisualScope;
+    assert.throws(() => service.read(unsupported, 'response', 'video', version), /会话范围无效/);
+    assert.throws(() => service.generate(unsupported, 'response', 'video'), /会话范围无效/);
+    assert.throws(() => service.cancel(unsupported, 'response', 'video'), /会话范围无效/);
+    assert.throws(() => service.resolveReference(unsupported, reference), /会话范围无效/);
+  }
+  assert.equal(lookups, 0);
+  assert.equal(providerCalls, 0);
+  for (const supported of [personal, scope]) {
+    assert.equal(service.read(supported, 'response', 'video', version), null);
+    assert.throws(() => service.resolveReference(supported, reference), /不可访问/);
+    const generated = await service.generate(supported, 'response', 'video');
+    assert.equal(generated.title, '验证后发布');
+    assert.equal(service.resolveReference(supported, reference).title, generated.title);
+  }
+  assert.equal(providerCalls, 2);
+  assert.equal(readFileSync(legacyPath, 'utf8'), legacy);
 });
 
 test('a cancelled or revoked request never publishes its late result and can be retried', async t => {

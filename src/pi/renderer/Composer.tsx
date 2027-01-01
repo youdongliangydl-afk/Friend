@@ -31,7 +31,7 @@ import { personalPauseTarget } from './personal-pause-target';
 import type { KeyboardEvent, DragEvent } from 'react';
 import { Icon } from '../../renderer/Icons';
 import type { Mode, Permission, Session, Settings, View } from '../shared';
-import { attachmentProject, botMentionOptions, mergeDraftPaths, mentionAtCaret, mentionOptions, type MentionOption } from './mention-options';
+import { attachmentProject, mergeDraftPaths, mentionAtCaret, mentionOptions, type MentionOption } from './mention-options';
 import { MentionPicker } from './MentionPicker';
 import { conversationChoices } from './conversation-excerpt';
 import { conversationSubmission } from './conversation-draft';
@@ -123,7 +123,6 @@ type Props = {
   setAttachments: (paths: string[] | ((current: string[]) => string[])) => void;
   onSettings: () => void;
   modelPermissions?: ModelBoundary['personal'];
-  modelDisabled?: boolean;
   onModelOptions?: (section: '顾问') => void;
   onAdopt?: () => void;
   onCommand?: (name: DesktopCommand) => void;
@@ -159,9 +158,7 @@ type Props = {
   codeDraft?: CodeDraft;
   onReselectArea?: (area: DraftArea) => void;
   messageQuote?: MessageQuote;
-  quoteAuthor?: string;
   onQuoteChange: (value?: MessageQuote) => void;
-  botMembers?: readonly Pick<import('../bots-contract').Bot, 'id' | 'name' | 'duty'>[];
   restoredAttachments?: string[];
   draftNotice?: DraftNotice;
   onRestoreDraft?: (item: QueueItem) => Promise<void>;
@@ -195,7 +192,6 @@ export function Composer({
   onSettings,
   onModelOptions,
   modelPermissions,
-  modelDisabled,
   onAdopt,
   onCommand,
   recentProjects,
@@ -221,9 +217,7 @@ export function Composer({
   codeDraft,
   onReselectArea,
   messageQuote,
-  quoteAuthor,
   onQuoteChange,
-  botMembers,
   restoredAttachments = [],
   draftNotice,
   onRestoreDraft,
@@ -237,14 +231,13 @@ export function Composer({
   const composing = useRef(false);
   const caretRef = useRef(0);
   const session = view.session;
-  const botRoom = botMembers !== undefined;
-  const links = useCardDraft(session.id, botRoom ? '' : rawDraft, updateDraft);
+  const links = useCardDraft(session.id, rawDraft, updateDraft);
   const [referenceRevision, refreshReferences] = useState(0);
   const projection = useMemo(() => conversationEditor(session.id, links.body, !!personalMain),
     [session.id, links.body, personalMain, referenceRevision]);
-  const draft = botRoom ? rawDraft : projection.text;
+  const draft = projection.text;
   const setDraft = (text: string, caret?: number, inserted?: string | null) =>
-    botRoom ? updateDraft(text) : links.setBody(projection.write(text, caret, inserted));
+    links.setBody(projection.write(text, caret, inserted));
   const workQuestions = useWorkQuestions(view, isManagedSession(session));
   const answering = workQuestions.answering && !workCall?.review;
   const fileProject = attachmentProject(session);
@@ -470,7 +463,7 @@ export function Composer({
     if (!showPreview) setPreview(false);
   }, [showPreview]);
   const activeModel = settings.profiles.find((p) => p.active);
-  const skills = skillNames ?? (botRoom || session.kind === 'assistant' ? [] : (settings.resources?.skills ?? []));
+  const skills = skillNames ?? (session.kind === 'assistant' ? [] : (settings.resources?.skills ?? []));
   const workMode = session.workMode || 'normal';
   function chooseMode(mode: typeof workMode) {
     setPicker(undefined);
@@ -478,7 +471,7 @@ export function Composer({
     void act({ type: 'update', id: session.id, patch: { workMode: mode } }).catch(e => setError(String(e)));
   }
   const canDelegate =
-    !botRoom && session.kind !== 'assistant' &&
+    session.kind !== 'assistant' &&
     workMode !== 'plan' &&
     (view.tools.includes('spawn_agent') || (!view.tools.length && !session.parentId));
   const references = useConversationReferences({
@@ -503,11 +496,10 @@ export function Composer({
       : undefined
     : undefined;
   const mentionPaths = mention && listing && listing.dir === mentionDir ? listing.paths : [];
-  const mentionLoading = !botRoom && !!mention && (references.loading ||
+  const mentionLoading = !!mention && (references.loading ||
     (!mattersOnly && (!listing || listing.dir !== mentionDir || listing.loading)));
   const mentionOptionsList = useMemo(() => {
     if (!mention) return [];
-    if (botMembers) return botMentionOptions(botMembers, mention.search);
     if (mattersOnly) return [...personalMentions(availableGroups, mention.search), ...references.options];
     const list = mentionOptions({
       query: mention.search,
@@ -542,7 +534,7 @@ export function Composer({
     // Keep the local-file action last, after the referenceable conversations.
     const local = list.findIndex((option) => option.kind === 'local');
     return local < 0 ? [...list, ...extra] : [...list.slice(0, local), ...extra, ...list.slice(local)];
-  }, [mention, botMembers, mattersOnly, mentionPaths, settings, skills, session, canDelegate, activeModel?.id, groups, availableGroups, conversations, references.options]);
+  }, [mention, mattersOnly, mentionPaths, settings, skills, session, canDelegate, activeModel?.id, groups, availableGroups, conversations, references.options]);
   const mentionActive = mentionOptionsList.length ? mentionIndex % mentionOptionsList.length : 0;
   // Assistant references are listed before files and stay stable while files load.
   const assistantMentionReady =
@@ -564,7 +556,7 @@ export function Composer({
     if (waitGrant && waitGrant.scope !== waitScope) setWaitGrant(undefined);
   }, [waitGrant, waitScope]);
   const prepareEligible =
-    !botRoom && !side &&
+    !side &&
     !submitting &&
     !busy &&
     session.status === 'idle' &&
@@ -646,10 +638,7 @@ export function Composer({
       textarea.current?.setSelectionRange(next.length, next.length);
     });
   }
-  const commands: ComposerCommand[] = botRoom ? [
-    { key: 'mention', group: '命令', label: '点名成员', aliases: ['@'], icon: 'agent',
-      execute: text => openReference(text, false) },
-  ] : [
+  const commands: ComposerCommand[] = [
     { key: 'file', group: '添加文件', label: '添加文件', aliases: ['添加本地文件'], icon: 'file',
       execute: () => void pickFiles() },
     { key: 'mention', group: '添加文件', label: '引用资料', aliases: ['@', '引用事项', '引用会话'], icon: 'source',
@@ -686,7 +675,7 @@ export function Composer({
       })),
     );
   }
-  if (!botRoom && session.kind !== 'assistant' && view.messages.length) {
+  if (session.kind !== 'assistant' && view.messages.length) {
     commands.push({
       key: 'compact',
       group: '命令',
@@ -742,7 +731,7 @@ export function Composer({
       });
     }
   }
-  if (!botRoom && session.kind === 'chat') {
+  if (session.kind === 'chat') {
     for (const mode of ['plan', 'goal', 'normal'] as const) {
       commands.push({
         key: mode,
@@ -970,7 +959,7 @@ export function Composer({
     };
   }, [draftEditor, rawDraft, draft]);
   useEffect(() => {
-    if (!mentionOpen || mattersOnly || botRoom) return;
+    if (!mentionOpen || mattersOnly) return;
     let valid = true;
     const dir = mentionDir;
     setListing({ dir, paths: [], loading: true });
@@ -988,7 +977,7 @@ export function Composer({
     return () => {
       valid = false;
     };
-  }, [session.id, fileProject, mentionOpen, mentionDir, mattersOnly, botRoom]);
+  }, [session.id, fileProject, mentionOpen, mentionDir, mattersOnly]);
   useEffect(() => {
     if (!mentionOpen) return;
     function close(event: MouseEvent) {
@@ -1035,7 +1024,6 @@ export function Composer({
       textarea.current?.focus({ preventScroll: true });
   }
   function paste(files: File[]) {
-    if (botRoom) return setError('讨论组可引用本组交付文件。');
     void collect(async () => {
       const inputs = files.map(file => ({file, selected: window.friendPi.filePath(file, session.id)}));
       const selectedPaths = inputs.flatMap(({selected}) => selected ? [selected] : []);
@@ -1102,7 +1090,7 @@ export function Composer({
     if (selectedShortcut && !stagedCommand(text, selectedShortcut.id, commands, selectedShortcut.at)) setSelectedShortcut(undefined);
     setSlashOpen(slashCommandQuery(text, position) !== undefined);
     setSlashIndex(0);
-    const found = mentionAtCaret(botRoom ? prefix.replace(/＠/gu, '@') : prefix);
+    const found = mentionAtCaret(prefix);
     if (found && !mention) setListing(undefined);
     setMention(found ? { ...found, filesOnly: Boolean(filesOnly ?? mention?.filesOnly) } : undefined);
     setMentionIndex(0);
@@ -1124,16 +1112,6 @@ export function Composer({
     };
     setPicker(undefined);
     setSlashOpen(false);
-    if (option.kind === 'bot') {
-      const member = botMembers?.find(bot => bot.id === option.value);
-      if (!member) return;
-      const inserted = (before && !/\s$/u.test(before) ? ' ' : '') + '@' + member.name + ' ';
-      setDraft(before + inserted + after);
-      setMention(undefined);
-      setMentionIndex(0);
-      focusAt(start + inserted.length);
-      return;
-    }
     if (option.kind === 'wholeConversation') {
       setMention(undefined);
       setMentionIndex(0);
@@ -1267,9 +1245,7 @@ export function Composer({
     setSlashOpen(false);
     const mode = workQuestions.following ? 'followUp' : alternate ? (settings.defaultMode === 'steer' ? 'followUp' : 'steer') : settings.defaultMode;
     try {
-      const {text: message, conversationRefs} = botRoom
-        ? {text: rawDraft.trim()}
-        : conversationSubmission(session.id, rawDraft.trim());
+      const {text: message, conversationRefs} = conversationSubmission(session.id, rawDraft.trim());
       const labelNeeded = message && voiceDrafts.current.has(session.id) && !message.includes('【语音转写】');
       const body = labelNeeded ? '【语音转写】' + message : message;
       if (code) {
@@ -1522,9 +1498,9 @@ export function Composer({
       if (item) saveQueueEdit(item);
     }
   }
-  const modelControlDisabled = busy || !!session.quota || !!modelDisabled;
+  const modelControlDisabled = busy || !!session.quota;
   const contextActions = {
-    compact: !botRoom && hasHistory ? () => act({ type: 'compact', id: session.id }) : undefined,
+    compact: hasHistory ? () => act({ type: 'compact', id: session.id }) : undefined,
   };
   const modelControl = <ModelPicker
               key={'model-' + session.id}
@@ -2069,7 +2045,6 @@ export function Composer({
           <MessageQuoteCard
             key={messageQuote.id}
             quote={messageQuote}
-            author={quoteAuthor}
             onRemove={() => {
               onQuoteChange(withoutTextQuote(messageQuote));
               textarea.current?.focus();
@@ -2265,13 +2240,6 @@ export function Composer({
                 return;
               }
               const text = event.clipboardData.getData('text/plain');
-              if (botRoom) {
-                if (/^friend:\/\/conversation\//i.test(text.trim())) {
-                  event.preventDefault();
-                  setError('讨论组只能引用本组消息。');
-                }
-                return;
-              }
               if (references.paste(text)) { event.preventDefault(); return; }
               const decision = longPasteDecision(text);
               if (decision === 'inline') return;
@@ -2307,7 +2275,6 @@ export function Composer({
                     ? taskReference?.following && !messageQuote
                       ? '继续说说「' + taskReference.title + '」…'
                       : '回复…'
-                    : botRoom ? '发送消息，或输入 @ 点名成员…'
                     : side && (session.kind === 'task' || session.taskId)
                       ? '补充给这个任务…'
                       : busy && !personalMain
@@ -2365,8 +2332,8 @@ export function Composer({
             <div className="pi-picker-anchor">
               <button
                 className="pi-icon-button"
-                title={botRoom ? '讨论组选项' : '添加附件与工作模式'}
-                aria-label={botRoom ? '讨论组选项' : '添加附件与工作模式'}
+                title="添加附件与工作模式"
+                aria-label="添加附件与工作模式"
                 aria-expanded={picker === 'files'}
                 onClick={() => {
                   setPreview(false);

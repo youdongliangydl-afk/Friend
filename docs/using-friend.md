@@ -4,15 +4,14 @@
 
 <a id="开发版体验"></a>
 
-## 0.91.0 使用要点
+## 0.92.0 使用要点
 
-在 Apple Silicon Mac 上可直接[下载安装](#下载安装)，也可以[从源码启动](#从源码启动)。[查看 v0.91.0 更新说明](https://github.com/youdongliangydl-afk/Friend/releases/tag/v0.91.0)
+在 Apple Silicon Mac 上可直接[下载安装](#下载安装)，也可以[从源码启动](#从源码启动)。[查看 v0.92.0 更新说明](https://github.com/youdongliangydl-afk/Friend/releases/tag/v0.92.0)
 
-侧栏提供 Work、Personal 和 Bots 三个入口。用 Work 处理项目，用 Personal 协调日常事务，用 Bots 组织讨论和分工。切换后，原会话和草稿会保留。
+侧栏可在 Personal 和 Work 之间切换。用 Personal 协调日常事务，用 Work 处理项目。切换后，原会话和草稿会保留。
 
 - **Work**　打开工作台的「Git」，可以查看当前未提交的文件和提交历史。选择某次提交后，原面板显示这次提交的差异。点左上角的「提交历史」返回原列表。
 - **Personal**　收到改约时，可在同一行看新草稿、换个时间、暂不回复或停止跟进。报名提醒卡显示人数条件、资料来源和截止时间。
-- **Bots**　为成员设置职责，创建讨论组并选择可以使用的资料。点名让成员核对具体问题，选定方案后可在群文件里查看交付版本。
 
 一条回复完成后，有适合图示或演示的内容时，原文上方会出现「图稿」或「视频」。首次点击才开始生成。在图稿或暂停的视频上划线，可以带着引用继续追问。
 
@@ -92,7 +91,7 @@ Work 左栏第一行是「新建会话」。第二行从左到右是搜索、插
 
 ## 下载安装
 
-下载 [Friend-0.91.0-macOS-arm64.zip](https://github.com/youdongliangydl-afk/Friend/releases/download/v0.91.0/Friend-0.91.0-macOS-arm64.zip) 和 [SHA256SUMS.txt](https://github.com/youdongliangydl-afk/Friend/releases/download/v0.91.0/SHA256SUMS.txt)，将它们放在同一目录。在这个目录打开终端，执行下面的命令。
+下载 [Friend-0.92.0-macOS-arm64.zip](https://github.com/youdongliangydl-afk/Friend/releases/download/v0.92.0/Friend-0.92.0-macOS-arm64.zip) 和 [SHA256SUMS.txt](https://github.com/youdongliangydl-afk/Friend/releases/download/v0.92.0/SHA256SUMS.txt)，将它们放在同一目录。在这个目录打开终端，执行下面的命令。
 
 ```sh
 shasum -a 256 -c SHA256SUMS.txt
@@ -163,7 +162,7 @@ Friend 内置 [Freefall 原生操作组件](https://github.com/walidboulanouar/f
 准备 Mac、Git、Node.js 24 或更高版本、npm 和 Apple 命令行工具。若缺少命令行工具，先运行 `xcode-select --install`。
 
 ```sh
-git clone --branch v0.91.0 https://github.com/youdongliangydl-afk/Friend.git
+git clone --branch v0.92.0 https://github.com/youdongliangydl-afk/Friend.git
 cd Friend
 npm ci
 npm start
@@ -172,5 +171,7 @@ npm start
 首次使用请按提示连接对话模型。要在本机打包，运行 `npm run package`，完成后在 `out-pi` 下找到 `Friend.app`。
 
 会话和你选择的项目文件可能位于不同目录。换机或升级前请退出应用并分别备份。详见[数据与升级](development.md#数据与升级)和[开发与测试](development.md)。
+
+从 0.91.0 升级时，旧版 Bots 的本机历史和文件保留在原位置。
 
 从 0.88.0 之前的版本升级时，旧日历授权与监听记录会清理，原会话、普通定时任务和磁盘上的 `.ics` 文件保留。如需使用日历，请重新核对资料来源和系统权限。

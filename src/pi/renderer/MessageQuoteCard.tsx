@@ -5,22 +5,21 @@ import type { ResolvedVisualReference } from '../answer-visual-contract';
 import { answerVisualLocateEvent } from './AnswerVisualReply';
 import './message-quote.css';
 
-export function MessageQuoteCard({ quote, onRemove, onRemoveVisual, author }: {
+export function MessageQuoteCard({ quote, onRemove, onRemoveVisual }: {
   quote: MessageQuote;
   onRemove?: () => void;
   onRemoveVisual?: (index: number) => void;
-  author?: string;
 }) {
   return <>
-    {!quote.visualOnly && <QuoteRow quote={quote} onRemove={onRemove} author={author} />}
+    {!quote.visualOnly && <QuoteRow quote={quote} onRemove={onRemove} />}
     {quote.visuals?.map((visual, index) =>
       <QuoteRow key={index} quote={{ id: visual.messageId, role: 'assistant', text: visual.title }}
         visual={visual} onRemove={onRemoveVisual && (() => onRemoveVisual(index))} />)}
   </>;
 }
 
-function QuoteRow({ quote, onRemove, visual, author }: {
-  quote: MessageQuote; onRemove?: () => void; visual?: ResolvedVisualReference; author?: string;
+function QuoteRow({ quote, onRemove, visual }: {
+  quote: MessageQuote; onRemove?: () => void; visual?: ResolvedVisualReference;
 }) {
   const [missing, setMissing] = useState<string>();
   const timestamp = visual?.kind === 'video' ? (visual.anchor.timeMs / 1000).toFixed(3) + ' 秒' : undefined;
@@ -28,7 +27,7 @@ function QuoteRow({ quote, onRemove, visual, author }: {
     quote.widget ? [quote.text, quote.widget.selection].filter(Boolean).join(' · ') : quote.text;
   const summary = label.replace(/\s+/gu, ' ').trim();
   const authorName = visual ? visual.kind === 'diagram' ? '图稿' : '视频' :
-    author ?? (quote.role === 'user' ? '你' : 'Friend');
+    quote.role === 'user' ? '你' : 'Friend';
   const title = authorName + ' · ' + summary;
   function locate(trigger: HTMLElement) {
     const owner = trigger.closest('.pi-chat-area');

@@ -942,7 +942,6 @@ export class PiEngine {
       this.jobReceipts.clear();
       // Inputs carrying temporary permissions or live context need their own
       // revalidation. An idle notification cannot restore those grants.
-      // Direct Work memory is also rechecked, but is dropped when this turn settles.
       this.jobWakeAllowed = !!input && !input.internal && !input.recheckContext && !input.taskOrigin &&
         !input.noTerminal && !input.mmxInteractive;
       this.plans?.begin(input?.internal ? undefined : this.redact(item?.text ?? ''));
@@ -953,7 +952,7 @@ export class PiEngine {
       this.delivery?.begin(entry.id);
       this.taskContext = undefined;
       this.companionData = input?.companionData ?? [];
-      this.companionContextRequestId = input?.recheckContext || input?.recheckWorkMemory ? input.id : undefined;
+      this.companionContextRequestId = input?.recheckContext ? input.id : undefined;
       if (input) {
         this.applyToolScope(input);
         // A queued follow-up can have arrived before a steer. Never roll the version back.
@@ -1624,8 +1623,7 @@ export class PiEngine {
     this.usage?.bind(input.type === 'send' ? input : undefined);
     this.captureQuota();
     this.companionData = input.type === 'send' ? input.companionData ?? [] : [];
-    this.companionContextRequestId = input.type === 'send' && (input.recheckContext || input.recheckWorkMemory)
-      ? input.id : undefined;
+    this.companionContextRequestId = input.type === 'send' && input.recheckContext ? input.id : undefined;
     this.autoCompacted = false;
     this.settled = false;
     this.failure = undefined;

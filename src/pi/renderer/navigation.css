@@ -121,8 +121,6 @@
     box-shadow: 0 2px 6px #1035660e, 0 1px 2px #10356609;
   }
   &[data-selected=work]::before { transform: translateX(calc(100% + 2px)) }
-  &[data-bots-available]::before { width: calc((100% - 12px) / 3) }
-  &[data-selected=bots]::before { transform: translateX(calc(200% + 4px)) }
   @media (prefers-reduced-motion: no-preference) {
     &::before { transition: transform .23s cubic-bezier(.23,.75,.34,1) }
   }
@@ -158,7 +156,6 @@
   .pi-mode-decision-label { display: none }
   .pi-mode-decision-number { display: inline }
 }
-.pi-app[data-bots] .pi-session-notice button { pointer-events: auto }
 
 .pi-app[data-workspace-mode=work] > .pi-sidebar {
   .pi-section-title {

@@ -1,8 +1,14 @@
 # Friend 开发进度
 
-## 034 · Friend 0.91.0 统一客户端
+## 035 · Friend 0.92.0 双模式
 
-Work 功能基本齐备。Personal 和 Bots 正在开发迭代中。[查看客户端截图](../README.md#work-agent) · [下载 0.91.0](https://github.com/youdongliangydl-afk/Friend/releases/tag/v0.91.0)
+桌面只提供 Personal 和 Work。Bots 的入口、后台执行和专用接口已移除，旧历史和文件留在原位置。
+
+[使用指南](using-friend.md) · [产品设计稿](../spec/产品设计稿.md) · [技术设计稿](../spec/技术设计稿.md) · [产品演进](product-evolution.md)
+
+## 034 · Friend 0.91.0 统一客户端（历史）
+
+[0.91.0 客户端截图](https://github.com/youdongliangydl-afk/Friend/blob/7b92f49b5ec0751281bcba09c69320325755a982/README.md#work-agent) · [下载 0.91.0](https://github.com/youdongliangydl-afk/Friend/releases/tag/v0.91.0)
 
 | 组成 | 统一版本范围 |
 | --- | --- |
@@ -16,10 +22,8 @@ Work 功能基本齐备。Personal 和 Bots 正在开发迭代中。[查看客�
 
 - **独立专项证据**　下方记录各候选的测试条件和结果，覆盖范围随候选而异。
 - **034 首版回看修订**　Git 差异需手动打开，取消 AI 按轮和工具写入后的差异入口及自动跳转。写入前审批、文件访问、历史审计与操作记录按原路径处理。
-- **034 合并后验证**　统一候选使用独立的应用标识和临时资料。桌面回归覆盖 Work 的项目切换、Git 提交详情与返回、终端恢复，Personal 的多人约时间，以及 Bots 的讨论与文件交接。README 使用该客户端截图。模型和搜索使用本机受控服务，外部账号、真实发送与系统权限授权不在本轮验收范围内。
+- **034 合并后验证**　统一候选使用独立的应用标识和临时资料。桌面回归覆盖 Work 的项目切换、Git 提交详情与返回、终端恢复，Personal 的多人约时间，以及 Bots 的讨论与文件交接。模型和搜索使用本机受控服务，外部账号、真实发送与系统权限授权不在本轮验收范围内。
 - **真实使用验证**　真实票务窗口、系统收音、外部渠道送达及联合场景中的真实模型表现未纳入现有验收证据。
-
-[产品设计稿](../spec/产品设计稿.md) · [技术设计稿](../spec/技术设计稿.md) · [产品演进](product-evolution.md)
 
 ## 030 · Personal 独立候选
 
@@ -43,9 +47,11 @@ Work 功能基本齐备。Personal 和 Bots 正在开发迭代中。[查看客�
 
 ## 032 · Bots 内部讨论组与记忆独立候选
 
+以下为 0.91.0 之前的研发与验收记录。
+
 - **批准范围**　Friend 内创建 Bot、组队讨论、点名、拍板、依次交接、预览和续改群文件。第三入口沿用原生会话和输入区。保留 Personal 的主动跟进与 Work 的项目、定时任务和原有操作路径。
 - **开发树实现**　每个 Bot 有独立隐藏 Work 目录，按组隔离资料和执行记录。复用私有 Work / Pi 会话，宿主校验模型返回内容后写入实际文件。成员只接收本组有回执的版本。三层记忆支持查看、新增、编辑、保存、删除及短期撤销。用户记忆按入口授权。
-- **验收边界**　[技术设计稿](../spec/技术设计稿.md#bots-讨论组)对应当前代码。[交接记录](product-evolution.md#032--bots-内部讨论组与记忆)区分设计、代码和候选验收。测试覆盖面见[文件与跨组边界](../test/bots-files.test.ts)、[模型连接与派发](../test/bots-worker.test.ts)和[三层记忆](../test/bots-memory.test.ts)。R5 已在本机签名候选的隐藏窗口上用合成模型跑过[内部讨论与交付](../test/pi-032-bots-desktop.mjs)及[中断、撤权与恢复](../test/pi-032-bots-recovery.mjs)。同场景下 Personal 与 Work 的原生消息、输入框和控件位置保持一致。该候选未实测真实模型、真实账号或真人前台操作。
+- **验收边界**　[0.91.0 技术设计稿](https://github.com/youdongliangydl-afk/Friend/blob/7b92f49b5ec0751281bcba09c69320325755a982/spec/技术设计稿.md#bots-讨论组)记录当时的实现。[交接记录](product-evolution.md#032--bots-内部讨论组与记忆)区分设计、代码和候选验收。测试覆盖面见[文件与跨组边界](https://github.com/youdongliangydl-afk/Friend/blob/7b92f49b5ec0751281bcba09c69320325755a982/test/bots-files.test.ts)、[模型连接与派发](https://github.com/youdongliangydl-afk/Friend/blob/7b92f49b5ec0751281bcba09c69320325755a982/test/bots-worker.test.ts)和[三层记忆](https://github.com/youdongliangydl-afk/Friend/blob/7b92f49b5ec0751281bcba09c69320325755a982/test/bots-memory.test.ts)。R5 已在本机签名候选的隐藏窗口上用合成模型跑过[内部讨论与交付](https://github.com/youdongliangydl-afk/Friend/blob/7b92f49b5ec0751281bcba09c69320325755a982/test/pi-032-bots-desktop.mjs)及[中断、撤权与恢复](https://github.com/youdongliangydl-afk/Friend/blob/7b92f49b5ec0751281bcba09c69320325755a982/test/pi-032-bots-recovery.mjs)。同场景下 Personal 与 Work 的原生消息、输入框和控件位置保持一致。该候选未实测真实模型、真实账号或真人前台操作。
 
 ## 033 · 图稿、视频和媒体引用独立候选
 

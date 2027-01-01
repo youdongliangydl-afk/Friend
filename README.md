@@ -1,10 +1,10 @@
 # <img src="build/icon.svg" width="36" alt=""> Friend
 
-在 Mac 上用语音或文字交办任务。用 [Work](#work-agent) 推进项目，用 [Personal](#personal-agent) 安排日程，或在 [Bots](#bots) 里让多个成员讨论、分工并交付文件。
+在 Mac 上用语音或文字交办任务。用 [Personal](#personal-agent) 协调日程、跟进事项，用 [Work](#work-agent) 处理项目、运行测试和交付文件。
 
-**开发进度**　Work 功能基本齐备。Personal 和 Bots 正在开发迭代中。
+**开发进度**　Work 功能基本齐备。Personal 正在开发迭代中。
 
-**[下载 Friend v0.91.0 · Apple Silicon](https://github.com/youdongliangydl-afk/Friend/releases/download/v0.91.0/Friend-0.91.0-macOS-arm64.zip)** · [SHA-256 校验文件](https://github.com/youdongliangydl-afk/Friend/releases/download/v0.91.0/SHA256SUMS.txt) · [更新说明](https://github.com/youdongliangydl-afk/Friend/releases/tag/v0.91.0)
+**[下载 Friend v0.92.0 · Apple Silicon](https://github.com/youdongliangydl-afk/Friend/releases/download/v0.92.0/Friend-0.92.0-macOS-arm64.zip)** · [SHA-256 校验文件](https://github.com/youdongliangydl-afk/Friend/releases/download/v0.92.0/SHA256SUMS.txt) · [更新说明](https://github.com/youdongliangydl-afk/Friend/releases/tag/v0.92.0)
 
 [快速开始](#快速开始) · [使用指南](docs/using-friend.md) · [产品设计稿](spec/产品设计稿.md) · [技术设计稿](spec/技术设计稿.md)
 
@@ -32,21 +32,11 @@ Git 面板有两个入口。「未提交」列出工作区改动。「提交历�
 - **我的事项**　查看进度、待确认事项和历史交付。
 - **关于你**　调整记忆、偏好与不再学习的内容。
 
-## Bots
-
-> 一起筹备春日读书会。请比较 20 人和 24 人的方案，确认费用，再准备报名页。
-
-[![Bots 讨论组中的分工与交付，包含读书会费用表和报名页](docs/images/bots.png)](docs/images/bots.png)
-
-创建 Bot，写明各自的职责，再把成员加入讨论组。可以点名提问，选定方案后让成员分工执行。前一位交付的费用表可以交给下一位制作报名页，文件和版本留在组内。
-
-每个 Bot 使用独立的 Work 项目。个人偏好、Bot 记忆与讨论组记忆可分别查看、修改和删除。
-
-*以上截图来自 Friend 0.91.0 客户端，使用示例资料和本机模拟回复。*
+*以上截图来自 Friend 0.92.0 客户端，使用示例资料和本机模拟回复。*
 
 ## 图稿与视频
 
-Personal、Work 和 Bots 都先显示完整原文。客户端在本地判断是否显示「图稿」和「视频」按钮，点击后才生成对应内容。在同一条回复中切换视图，在图稿或暂停的视频上划线，就能带着选区追问。点击视频引用可回到对应帧和标记位置。
+Personal 和 Work 都先显示完整原文。客户端在本地判断是否显示「图稿」和「视频」按钮，点击后才生成对应内容。在同一条回复中切换视图，在图稿或暂停的视频上划线，就能带着选区追问。点击视频引用可回到对应帧和标记位置。
 
 ## 快速开始
 
@@ -62,7 +52,7 @@ Personal、Work 和 Bots 都先显示完整原文。客户端在本地判断是�
 从源码运行需要 macOS、Git、Node.js 24 或以上版本、npm 和 Apple 命令行工具。
 
 ```sh
-git clone --branch v0.91.0 https://github.com/youdongliangydl-afk/Friend.git
+git clone --branch v0.92.0 https://github.com/youdongliangydl-afk/Friend.git
 cd Friend
 npm ci
 npm start

@@ -841,8 +841,6 @@ export interface ShellJobOutput extends ShellJob {
 }
 
 export interface Bridge {
-  bots?: import('./bots-contract').BotAct;
-  botsChanged?(cb: () => void): () => void;
   answerVisual(request: import('./answer-visual-contract').AnswerVisualRequest):
     Promise<import('./answer-visual-contract').AnswerVisual | null | void>;
   companion(request: import('./companion-contract').CompanionRequest): Promise<import('./companion-contract').CompanionView>;

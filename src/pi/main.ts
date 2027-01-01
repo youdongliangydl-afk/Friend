@@ -1,8 +1,7 @@
-import { attachBots } from './bots-desktop';
 import { AnswerVisualService, generateAnswerVisual } from './answer-visual-service';
 import { completedVisualMessage } from './answer-visual-message';
 import { chooseAnswerVisuals } from './answer-visual-policy';
-import type { AnswerVisualConversation, AnswerVisualRequest, AnswerVisualScope } from './answer-visual-contract';
+import { isAnswerVisualSurface, type AnswerVisualConversation, type AnswerVisualRequest, type AnswerVisualScope } from './answer-visual-contract';
 import { companionModelRoute } from './companion-model';
 import { sessionMode } from './session-thinking';
 import { desktopPolicyChange, desktopModelChange } from './desktop-grant-change';
@@ -296,7 +295,6 @@ const calls:PersonalVoiceService = new PersonalVoiceService({
   },
   emit:event=>{if(!closing&&win&&!win.isDestroyed()&&!win.webContents.isDestroyed())win.webContents.send('pi:personalVoiceEvent',event)},
 });
-let bots: ReturnType<typeof attachBots> | undefined;
 let win: BrowserWindow | undefined, host: PiHost, settings: ReturnType<typeof createPiSettings>;
 let closing = false,
   done = false,
@@ -1488,18 +1486,10 @@ function register() {
       return fn(...args);
     });
   };
-  on('bots', (request: import('./bots-contract').BotAction) => {
-    if (!bots) throw Error('Bots 资料暂时不可用，请重新打开 Friend。');
-    return bots.handle(request);
-  });
   function visualScope(request: AnswerVisualConversation): AnswerVisualScope {
     if (screenLocked || suspended || closing || quitWait) throw Error('请回到已解锁的 Friend 窗口。');
     if (!request || typeof request.conversationId !== 'string' ||
-        !['personal', 'work', 'bots'].includes(request.surface)) throw Error('回复位置无效。');
-    if (request.surface === 'bots') {
-      if (!bots) throw Error('讨论组暂时不可用。');
-      return { surface: 'bots', conversationId: request.conversationId, profileId: 'root' };
-    }
+        !isAnswerVisualSurface(request.surface)) throw Error('回复位置无效。');
     const session = host.catalog.get(userSession(request.conversationId));
     if (switching.has(session.id) || session.archived ||
         (request.surface === 'personal' ? session.id !== liveOwner() || session.kind !== 'assistant'
@@ -1515,14 +1505,6 @@ function register() {
     resolve(scope, messageId, _version, generation) {
       const current = visualScope(scope);
       if (scope.projectId !== current.projectId || scope.profileId !== current.profileId) return null;
-      if (scope.surface === 'bots') {
-        const room = bots?.visualSource(scope.conversationId, messageId, generation);
-        if (!room || (!chooseAnswerVisuals(room.text, 'bots').manual && !_version)) return null;
-        if (!generation) return { text: room.text };
-        if (!room.profileId || !room.consentKey) return null;
-        const model = sessionMode(host.config.model(room.profileId), room.thinkingChoice);
-        return { text: room.text, model, consentKey: room.consentKey + companionModelRoute(model, room.profileId) };
-      }
       const view = host.view(scope.conversationId);
       const message = view.messages.find(item => item.id === messageId);
       if (!message || !completedVisualMessage(message, view.messages, view.session.status) ||
@@ -2721,7 +2703,6 @@ async function setup() {
       if(!host||closing)return;
       // Cancel only work using the rejected connection; a different company's
       // worker and a staged replacement retain their original scopes.
-      bots?.interrupt(profiles);
       for (const session of host.busyWithProfiles(profiles)) host.stop(session.id);
       void host.invalidate({profiles}).catch(()=>{});
       suggestions.clear();
@@ -2735,12 +2716,6 @@ async function setup() {
     },
   });
   host = new PiHost(root, join(__dirname, 'worker.mjs'), settings, changed, true, catalog);
-  try {
-    bots = attachBots(host, () => win, () => !closing && !quitWait && !screenLocked && !suspended,
-      (groupId, references) => references.map(reference => answerVisuals.resolveReference({
-        surface: 'bots', conversationId: groupId, profileId: 'root',
-      }, reference)));
-  } catch { console.warn('未能载入 Bots 资料，保留原有数据。'); }
   host.checkWidget = (html,signal) => testCard(win?.webContents,html,signal);
   captures = new CaptureCache(root, host.catalog.db);
   draftAttachments = new DraftAttachmentStore(join(root, 'draft-attachments.json'),
@@ -2777,21 +2752,21 @@ async function setup() {
       companionChanged();
       return overlayMuted||callMuted;
     });
-  powerMonitor.on('lock-screen',()=>{screenLocked=true;bots?.interrupt();answerVisuals?.cancelAll();endOverlay();companion.invalidate();companionChanged();workCalls.close();calls.close('锁屏已结束通话');doroVoice.cancel()});
+  powerMonitor.on('lock-screen',()=>{screenLocked=true;answerVisuals?.cancelAll();endOverlay();companion.invalidate();companionChanged();workCalls.close();calls.close('锁屏已结束通话');doroVoice.cancel()});
   powerMonitor.on('lock-screen', () => {
     const owner = liveOwner();
     if (owner) workDesk?.lookup.invalidate(owner);
     coordinator.manager.mac.setSessionUnavailable(true);
   });
-  powerMonitor.on('unlock-screen',()=>{screenLocked=false;bots?.refresh();coordinator.manager.mac.setSessionUnavailable(suspended);companionChanged()});
-  powerMonitor.on('suspend',()=>{suspended=true;bots?.interrupt();answerVisuals?.cancelAll();endOverlay();companion.invalidate();coordinator.suspend();});
+  powerMonitor.on('unlock-screen',()=>{screenLocked=false;coordinator.manager.mac.setSessionUnavailable(suspended);companionChanged()});
+  powerMonitor.on('suspend',()=>{suspended=true;answerVisuals?.cancelAll();endOverlay();companion.invalidate();coordinator.suspend();});
   powerMonitor.on('suspend', () => {
     workCalls.close();
     calls.close();
     doroVoice.cancel();
     coordinator.manager.mac.setSessionUnavailable(true);
   });
-  powerMonitor.on('resume',()=>{suspended=false;bots?.refresh();coordinator.manager.mac.setSessionUnavailable(screenLocked);coordinator.resume();companionChanged();});
+  powerMonitor.on('resume',()=>{suspended=false;coordinator.manager.mac.setSessionUnavailable(screenLocked);coordinator.resume();companionChanged();});
   powerMonitor.on('resume', () => { host.curation?.resume(); projectFollowup?.wake(); });
   // Recover any interrupted reset before exposing data. Allow browsing and drafting while
   // the OS restores saved models, and do not run startup jobs with incomplete credentials.
@@ -2867,7 +2842,7 @@ else {
     }
     closing = true;
     overlay?.dispose();
-    const drained=Promise.allSettled([companion?.close(),bots?.close()]);
+    const drained = Promise.allSettled([companion?.close()]);
     workDesk?.close();
     projectFollowup?.close();
     suggestions?.clear();
@@ -2879,7 +2854,7 @@ else {
     finishQuitWait();
     interactive.dispose();
     browser.close();
-    void Promise.allSettled([Promise.resolve(drained).finally(()=>host?.close()), terminals.dispose()])
+    void Promise.allSettled([drained.finally(()=>host?.close()), terminals.dispose()])
       .then(async (results) => {
         await settings?.close();
         if (results.some((r) => r.status === 'rejected')) console.error('Friend 退出时部分资源未释放');

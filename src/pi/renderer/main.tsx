@@ -139,8 +139,6 @@ import { StartProjectPicker, WorkProjectLabel } from './WorkProjectLabel';
 import { newChatWorkspace } from './sidebar-row';
 import { NavigationGlyph } from './SidebarChrome';
 import { ProductModeSwitch } from './ProductModeSwitch';
-import { BotsEntry, botsEntryKey, restoreBotsEntry } from './BotsEntry';
-import { BotsWorkspace } from './BotsWorkspace';
 import {
   enterableWorkSessions,
   isTaskProgressEntry,
@@ -229,7 +227,6 @@ import './work-quote-card.css';
 import './quote-watch.css';
 
 const bridge = window.friendPi;
-const botsAvailable = !!bridge?.bots && !!bridge?.botsChanged;
 // On small windows the workbench is modal. Entering the chat should leave the
 // composer reachable. Opening a particular task, file or matter is explicit.
 const dockAssistantOnEntry = () => !window.matchMedia('(max-width: 950px)').matches;
@@ -669,10 +666,6 @@ function App() {
   const [rawSnapshot, setSnapshot] = useState<Snapshot>();
   const savedMode = useRef(parseSavedProductMode(savedRecord(productModeKey, null)));
   const [mode, setMode] = useState<ProductMode>(savedMode.current.mode ?? 'work');
-  const [botsOpen, setBotsOpen] = useState(false);
-  const botsOpenRef = useRef(false);
-  const [botsCollapsed, setBotsCollapsed] = useState(false);
-  const toggleBotsSidebar = useCallback(() => setBotsCollapsed(previous => !previous), []);
   const assistantWork = useAssistantWork(mode === 'work' ? rawSnapshot : undefined);
   const closeAssistantWork = assistantWork.close;
   const assistantWorkTargetRef = useRef(assistantWork.target);
@@ -722,7 +715,7 @@ function App() {
   const [capSession, setCapSession] = useState<string>();
   const [traceSession, setTraceSession] = useState<{id: string; messageId?: string}>();
   const [views, setViews] = useState<Record<string, View>>({});
-  const [workPdf, openWorkPdf] = useWorkPdf(!botsOpen && mode === 'work' ? selectedId : undefined,
+  const [workPdf, openWorkPdf] = useWorkPdf(mode === 'work' ? selectedId : undefined,
     selectedId ? views[selectedId]?.session.workspace : undefined);
   // A cached conversation is enough to start reading chat history. Waits require a current lookup.
   const [waitOwner, setWaitOwner] = useState<string>();
@@ -886,7 +879,7 @@ function App() {
     ? personalMatterGroups(groupTasksByMatter(snapshot.tasks, snapshot.matters)) : [],
     [mode, snapshot, ownerId]);
   const matterIndex = useMemo(() => indexMatters(railGroups), [railGroups]);
-  const decisionFeed = usePersonalDecisionFeed(prefs.assistantEnabled ? ownerId : undefined, !botsOpen && mode === 'personal');
+  const decisionFeed = usePersonalDecisionFeed(prefs.assistantEnabled ? ownerId : undefined, mode === 'personal');
   const replying = usePersonalReply(ownerId);
   const [followupId, setFollowupId] = useState<string>();
   const [railOpen,setRailOpen] = useState(false);
@@ -915,7 +908,7 @@ function App() {
       observer.disconnect();
       window.removeEventListener('resize', resize);
     };
-  }, [!!snapshot, connectionOpen, inAssistantProject, mode, botsOpen]);
+  }, [!!snapshot, connectionOpen, inAssistantProject, mode]);
   useEffect(() => {
     const personal = window.matchMedia('(max-width: 950px)');
     const onRailResize = () => { if (personal.matches) setRailOpen(false); };
@@ -1060,7 +1053,7 @@ function App() {
   const pendingProjectVisit = useRef<string | undefined>(undefined);
   const [searchFile, setSearchFile] = useState<WorkFile>();
   useLayoutEffect(() => {
-    if (botsOpenRef.current || mode !== 'work' || !selected) return;
+    if (mode !== 'work' || !selected) return;
     if (pendingProjectVisit.current === selected.id) {
       pendingProjectVisit.current = undefined;
       workVisits.rememberProject(selected);
@@ -1073,7 +1066,7 @@ function App() {
       lastWorkSession.current = selected.id;
       persistMode();
     }
-  }, [mode, selected?.id, selected?.archived, workVisits, botsOpen]);
+  }, [mode, selected?.id, selected?.archived, workVisits]);
   const visitedPath = ordinaryDeck && workbenchOpen && !terminalOpen && workbenchSessionId === selected?.id &&
     fileSelection?.tab === 'files' && !fileSelection.messageId ? fileSelection.path : undefined;
   useLayoutEffect(() => {
@@ -1090,7 +1083,7 @@ function App() {
   }, [searchFile]);
 
   function visit(tab: WorkspaceTab, replace = false) {
-    if (!selectedId || botsOpenRef.current || inAssistantProjectRef.current) return;
+    if (!selectedId || inAssistantProjectRef.current) return;
     if (modeRef.current === 'personal' &&
       (tab.sessionId !== rawSnapshotRef.current?.assistantId || tab.type !== 'work' || tab.selection?.tab !== 'browser')) return;
     setStudioLanding(false);
@@ -1246,7 +1239,6 @@ function App() {
   });
   policy.current = { mode, workIds, knownIds, assistantId: rawSnapshot?.assistantId };
   const canSelect = useCallback((id: string) => {
-    if (botsOpenRef.current) return false;
     const current = policy.current;
     return selectionAllowed({
       mode: current.mode,
@@ -1257,7 +1249,6 @@ function App() {
     });
   }, []);
   const select = useCallback((id: string, keepSettings = false, force = false, fromUser = true) => {
-    if (botsOpenRef.current) return;
     const current = policy.current;
     // A delayed create or link must not displace the sole Personal conversation.
     if (!force && modeRef.current === 'personal' && id !== rawSnapshotRef.current?.assistantId) return;
@@ -1342,7 +1333,7 @@ function App() {
     };
   }
   const refreshView = useCallback(async (id: string) => {
-    if (botsOpenRef.current || invalidSessions.current.has(id)) return;
+    if (invalidSessions.current.has(id)) return;
     const source = rawSnapshotRef.current;
     const token = modeToken.current;
     const inWork = modeRef.current === 'work';
@@ -1353,7 +1344,7 @@ function App() {
     const seq = (viewSequences.current[id] || 0) + 1;
     viewSequences.current[id] = seq;
     const current = () => {
-      if (botsOpenRef.current || token !== modeToken.current || invalidSessions.current.has(id) || viewSequences.current[id] !== seq) return false;
+      if (token !== modeToken.current || invalidSessions.current.has(id) || viewSequences.current[id] !== seq) return false;
       const live = rawSnapshotRef.current;
       return inWork ? !inAssistantProjectRef.current && !!scopeSnapshot(live, 'work')?.sessions.some(session => session.id === id)
         : live?.assistantId === id;
@@ -1437,11 +1428,6 @@ function App() {
         });
         modeRef.current = initial;
         setMode(initial);
-        const savedBots = savedRecord(botsEntryKey, false);
-        if (restoreBotsEntry(savedBots, result.settings.desktop?.startupView, botsAvailable)) {
-          botsOpenRef.current = true;
-          setBotsOpen(true);
-        } else if (savedBots && botsAvailable) saveRecord(botsEntryKey, false);
       }
       const scoped = scopeSnapshot(result, modeRef.current) ?? result;
       let id = selectedRef.current;
@@ -1472,7 +1458,7 @@ function App() {
           saveRecord('friend:panes', legacy);
         }
       }
-      if (!botsOpenRef.current && !creationOpen.current && !resettingAssistant.current && !inAssistantProjectRef.current && (!id || !scoped.sessions.some((s) => s.id === id && !isSideChat(s)))) {
+      if (!creationOpen.current && !resettingAssistant.current && !inAssistantProjectRef.current && (!id || !scoped.sessions.some((s) => s.id === id && !isSideChat(s)))) {
         id =
           modeRef.current === 'personal'
             ? result.assistantId
@@ -1510,7 +1496,6 @@ function App() {
         setTaskRefs(refs);
         saveRecord(TASK_REF_CACHE, refs);
         setConnectionOpen(needsFirstConnection(result.settings));
-        if (botsOpenRef.current) return;
         const landing = desktopPrefs(result.settings).startupView;
         if (modeRef.current === 'personal') {
           const token = modeToken.current;
@@ -1555,7 +1540,7 @@ function App() {
     void refresh();
     const stopNotification = bridge.openSession((id) => {
       // Tray entries stay inside the current mode instead of moving the shell.
-      if (botsOpenRef.current || !policy.current.knownIds.has(id) || !canSelect(id) || inAssistantProjectRef.current) return;
+      if (!policy.current.knownIds.has(id) || !canSelect(id) || inAssistantProjectRef.current) return;
       select(id);
       void refresh();
     });
@@ -1576,13 +1561,12 @@ function App() {
     };
   }, [refresh, refreshView]);
   useEffect(() => {
-    if (!botsOpen && selectedId && !inAssistantProject) void refreshView(selectedId);
-  }, [selectedId, refreshView, inAssistantProject, botsOpen]);
+    if (selectedId && !inAssistantProject) void refreshView(selectedId);
+  }, [selectedId, refreshView, inAssistantProject]);
   useEffect(() => {
-    if (botsOpen) return;
     if (secondarySession) void refreshView(secondarySession);
     if (workbenchSessionId && workbenchSessionId !== selectedId) void refreshView(workbenchSessionId);
-  }, [secondarySession, workbenchSessionId, selectedId, refreshView, botsOpen]);
+  }, [secondarySession, workbenchSessionId, selectedId, refreshView]);
   function forgetLocalSession(id: string) {
     invalidSessions.current.add(id);
     delete draftValues.current[id];
@@ -1742,7 +1726,7 @@ function App() {
     [refresh],
   );
   function beginCreation(workspace?: string, project = false) {
-    if (botsOpenRef.current || modeRef.current !== 'work') enterWork();
+    if (modeRef.current !== 'work') enterWork();
     if (project) { setProjectModal(true); return; }
     selectionSequence.current++;
     closeAssistantWork();
@@ -1777,7 +1761,7 @@ function App() {
     try {
       closeAssistantWork();
       // Ordinary sessions belong to Work, so an explicit create also leaves Personal.
-      if (botsOpenRef.current || modeRef.current !== 'work') enterWork();
+      if (modeRef.current !== 'work') enterWork();
       const token = modeToken.current;
       const request = ++selectionSequence.current;
       const result = await act({ type: 'new', workspace, choose, agentId, fromWork: true });
@@ -1799,39 +1783,13 @@ function App() {
     });
   }
 
-  function leaveBots() {
-    if (!botsOpenRef.current) return;
-    ++modeToken.current;
-    botsOpenRef.current = false;
-    setBotsOpen(false);
-    saveRecord(botsEntryKey, false);
-  }
-
-  function enterBots() {
-    if (!botsAvailable || botsOpenRef.current) return;
-    ++modeToken.current;
-    ++selectionSequence.current;
-    botsOpenRef.current = true;
-    setBotsOpen(true);
-    setSessionMenuOpen(false);
-    setSessionNotice('');
-    saveRecord(botsEntryKey, true);
-  }
-
-  function changeEntry(next: ProductMode | 'bots') {
-    if (next === 'bots') enterBots();
-    else if (botsOpenRef.current && next === modeRef.current &&
-      (next === 'work' || selectedRef.current === rawSnapshotRef.current?.assistantId)) {
-      // Keep the existing selection and draft, including an unsent new Work conversation.
-      leaveBots();
-      void refresh();
-    } else if (next === 'work') enterWork();
+  function changeEntry(next: ProductMode) {
+    if (next === 'work') enterWork();
     else void enterPersonal(true);
   }
 
   /** Work returns to the requested or last visible session, preserving its existing drafts. */
   function enterWork(sessionId?: string) {
-    leaveBots();
     closeAssistantWork();
     setPalette(undefined);
     setError('');
@@ -1867,7 +1825,6 @@ function App() {
       setSessionNotice('个人助理已在设置中停用');
       return;
     }
-    leaveBots();
     leaveCreation();
     closeAssistantWork();
     const token = ++modeToken.current;
@@ -1904,8 +1861,8 @@ function App() {
   }
 
   useEffect(() => {
-    if (!botsOpen && mode === 'personal' && !prefs.assistantEnabled) enterWork();
-  }, [mode, prefs.assistantEnabled, botsOpen]);
+    if (mode === 'personal' && !prefs.assistantEnabled) enterWork();
+  }, [mode, prefs.assistantEnabled]);
 
   function updateTaskRef(id: string, taskId?: string) {
     const refs = { ...taskRefsLive.current };
@@ -2137,7 +2094,6 @@ function App() {
   }, [attachments, restoredAttachments, replying.active?.owner, replying.active?.paths, cacheMembership]);
   async function send(id: string, text: string, mode: Mode, paths: string[], waitSummary?: true,
     conversationRefs?: ConversationRef[], codeProject?: string) {
-    if (botsOpenRef.current) throw Error('当前会话已切换，请返回原对话后再发送。');
     if (codeProject !== undefined && (modeRef.current !== 'work' || selectedRef.current !== id ||
         rawSnapshotRef.current?.sessions.find(s => s.id === id)?.workspace !== codeProject ||
         views[id]?.session.workspace !== codeProject || !workStudio))
@@ -2495,7 +2451,7 @@ function App() {
   function leaveSettings() {
     // A docked inspector becomes an overlay in a compact window. Preserve intentional drawer navigation.
     if (
-      !botsOpenRef.current && settingsOpenedWide.current &&
+      settingsOpenedWide.current &&
       !dockAssistantOnEntry() &&
       !returnFocus.current?.closest('.pi-right-panel') &&
       !maximized
@@ -2711,14 +2667,6 @@ function App() {
         return;
       }
       if (!action) return;
-      if (botsOpenRef.current) {
-        if (action === 'leftPanel') toggleBotsSidebar();
-        else if (action === 'settings' || action === 'shortcuts') openSettings(action === 'shortcuts' ? 'keys' : undefined);
-        else if (action === 'assistant') void enterPersonal();
-        else return;
-        event.preventDefault();
-        return;
-      }
       const terminalTarget = event.target instanceof Element && event.target.closest('.xterm');
       if (terminalTarget && (!event.metaKey || action !== 'terminal')) return;
       const session = creationOpen.current ? undefined :
@@ -2784,7 +2732,7 @@ function App() {
   const sideSnapshotReply = snapshotReply(visibleSideId);
   useEffect(() => {
     function acknowledge() {
-      if (botsOpenRef.current || inAssistantProject || settingsOpen || connectionOpen || document.hidden || !document.hasFocus() ||
+      if (inAssistantProject || settingsOpen || connectionOpen || document.hidden || !document.hasFocus() ||
         (mode === 'personal' && (personalPage !== 'chat' || personalSearchOpen || welcomeStep === 'questionnaire'))) return;
       setSeen((prev) => {
         const mainReply = selectedSnapshotReply ?? visibleReply;
@@ -2819,7 +2767,6 @@ function App() {
     inAssistantProject,
     settingsOpen,
     connectionOpen,
-    botsOpen,
     mode,
     personalPage,
     personalSearchOpen,
@@ -2833,7 +2780,7 @@ function App() {
       pendingEntry.current = selectedId;
     }
     const id = pendingEntry.current;
-    if (!id || botsOpenRef.current || inAssistantProject) return;
+    if (!id || inAssistantProject) return;
     const replyId = snapshotReply(id) ?? views[id]?.session.lastReplyId;
     if (!replyId) return;
     pendingEntry.current = undefined;
@@ -2841,7 +2788,7 @@ function App() {
       if (!isManualUnreadMark(previous[id])) return previous;
       return { ...previous, [id]: replyId };
     });
-  }, [selectedId, snapshot, views, inAssistantProject, botsOpen]);
+  }, [selectedId, snapshot, views, inAssistantProject]);
   const personalMessages = mode === 'personal' && selected?.kind === 'assistant' ? views[selected.id]?.messages : undefined;
   const outgoingByReply = useMemo(() => outgoingCards(personalMessages, companion.view), [personalMessages, companion.view]);
   const reportTasks = snapshot?.tasks;
@@ -2930,7 +2877,7 @@ function App() {
   useEffect(() => {
     function openAbout() {
       if (settingsOpen) leaveSettings();
-      if (!botsOpenRef.current && modeRef.current === 'personal' && rawSnapshotRef.current?.assistantId === selectedRef.current) showPersonalPage('about');
+      if (modeRef.current === 'personal' && rawSnapshotRef.current?.assistantId === selectedRef.current) showPersonalPage('about');
       else void enterPersonal().then(id => { if (id) showPersonalPage('about'); });
     }
     window.addEventListener('friend:about', openAbout);
@@ -2944,11 +2891,11 @@ function App() {
     if (!task || !matterIndex.byTask.has(task.id) || !deliveryReader.current.onFile(task, pendingPersonalFile.file, pendingPersonalFile.report))
       setSessionNotice('暂时无法查看这版交付文件。');
   }, [pendingPersonalFile, ownerId, selectedId, mode, personalPage, snapshot?.tasks, matterIndex, welcomeStep]);
-  const voiceOwner=!botsOpen && mode==='personal' && personalPage === 'chat' && welcomeStep !== 'questionnaire' &&
+  const voiceOwner=mode==='personal' && personalPage === 'chat' && welcomeStep !== 'questionnaire' &&
     ownerId && selected?.id===ownerId && !selected.archived &&
     !settingsOpen && !connectionOpen && !inAssistantProject && prefs.assistantEnabled ? ownerId : undefined;
   const voiceRef=replying.active?replyReference(replying.active):voiceOwner?taskRefs[voiceOwner]:undefined;
-  const workOwner=!botsOpen && mode==='work' && selected && workIds.has(selected.id) &&
+  const workOwner=mode==='work' && selected && workIds.has(selected.id) &&
     !settingsOpen && !connectionOpen && !inAssistantProject && workVoiceSession(selected) &&
     views[selected.id]?.session.workspace===selected.workspace && workVoiceSession(views[selected.id]?.session)
     ? selected : undefined;
@@ -2961,13 +2908,13 @@ function App() {
     owner:voiceOwner,scopeKey:voiceRef,reader:deliveryReader,
     privateStep:snapshot?.freefallActivity?.phase === 'private' || snapshot?.freefallActivity?.phase === 'checking',
     scope:()=>{
-      if(!voiceOwner||botsOpenRef.current||modeRef.current!=='personal'||selectedRef.current!==voiceOwner)
+      if(!voiceOwner||modeRef.current!=='personal'||selectedRef.current!==voiceOwner)
         throw Error('请返回主对话。');
       const {matterId,taskId,fileRef}=personalSendContext(scopeSnapshot(rawSnapshotRef.current,'personal'),voiceOwner,voiceRef);
       return {matterId,taskId,fileRef};
     },
     toDraft:text=>{
-      if(!voiceOwner||botsOpenRef.current||modeRef.current!=='personal'||selectedRef.current!==voiceOwner||
+      if(!voiceOwner||modeRef.current!=='personal'||selectedRef.current!==voiceOwner||
           replying.live.current||draftValues.current[voiceOwner]?.trim()||attachments[voiceOwner]?.length||
           draftBuffers.current.get(voiceOwner)?.restoring||quotesLive.current[voiceOwner])return false;
       deliveryReader.current?.close();
@@ -3050,7 +2997,7 @@ function App() {
       </>
     );
   async function insertSkillDraft(text: string) {
-    let session = !botsOpen && mode === 'work' ? selected : undefined;
+    let session = mode === 'work' ? selected : undefined;
     if (session && (session.id !== selectedRef.current || !workSkillSession(session)))
       throw Error('请先选择一个普通 Work 会话。');
     if (!session) {
@@ -3068,7 +3015,7 @@ function App() {
   }
   const preferences = settingsOpen && (
     <SettingsPanel
-      currentSession={botsOpen ? undefined : selected}
+      currentSession={selected}
       key={JSON.stringify([settingsTarget, settingsModelRequest])}
       toolOwner={assistantToolOwner(personalScope, rawSnapshot?.sessions ?? [])}
       companionAvailable={!!ownerId && prefs.assistantEnabled}
@@ -3078,7 +3025,7 @@ function App() {
       companion={companionProps && { ...companionProps, onChat: item => {
         if (!item) setEditingPreferenceFor(ownerId);
         leaveSettings();
-        if (!botsOpenRef.current && modeRef.current === 'personal' && ownerId === selectedRef.current) {
+        if (modeRef.current === 'personal' && ownerId === selectedRef.current) {
           if (item) openCompanionChat(item);
           else showPersonalPage('chat');
         } else void enterPersonal();
@@ -3095,7 +3042,7 @@ function App() {
       onStartAgent={(agentId, workspace) => void create(workspace ?? (workProject(selected) && !selected?.temporary ? selected?.workspace : undefined), false, agentId)}
       target={settingsTarget}
       settings={snapshot.settings}
-      sessions={botsOpen ? [] : snapshot.sessions}
+      sessions={snapshot.sessions}
       onOpenSession={select}
       act={async (action) => {
         // Settings displays its own inline errors. Do not leave a second stale banner over chat.
@@ -3251,8 +3198,7 @@ function App() {
   // The full rail can collapse without changing either product mode.
   const modeSwitch = (
     <ProductModeSwitch
-      mode={botsOpen ? 'bots' : mode}
-      botsAvailable={botsAvailable}
+      mode={mode}
       personalDisabled={!prefs.assistantEnabled}
       personalHint="个人助理已在设置中停用"
       pendingDecisions={decisionFeed.status === 'unavailable' ? undefined :
@@ -4336,7 +4282,7 @@ function App() {
         {preferences}
       </AppearancePreview>
       <WorkTerminals sessions={workScope?.sessions ?? []} layouts={terminalLayouts} slot={terminalSlot}
-        current={!botsOpen && workStudio && terminalState !== 'closed' ? view.session : undefined}
+        current={workStudio && terminalState !== 'closed' ? view.session : undefined}
         shortcut={keyHint('terminal')} codeFont={prefs.codeFont} codeSize={prefs.codeSize}
         focusRequest={terminalOwner && terminalFocus?.key === terminalOwnerKey(terminalOwner) ? terminalFocus : undefined}
         hidden={terminalBottom ? !bottomOpen : !studioTerminal || !workbenchOpen}
@@ -4348,17 +4294,6 @@ function App() {
           setTerminalFocus(undefined);
           if (!terminalBottom && !deck.tabs.length) setWorkbenchOpen(false);
         }} />
-      {botsOpen ? (
-        <div className={'pi-app' + (botsCollapsed ? ' pi-sidebar-hidden' : '')}
-          data-mode={prefs.displayMode} data-workspace-mode="work" data-bots inert={settingsOpen}>
-          <BotsEntry call={bridge.bots!} subscribe={bridge.botsChanged!} modeSwitch={modeSwitch}
-            collapsed={botsCollapsed} onCollapse={toggleBotsSidebar}>
-            {(state, botAct) => <BotsWorkspace state={state} act={botAct} settings={snapshot.settings}
-              modeSwitch={modeSwitch} collapsed={botsCollapsed} onCollapse={toggleBotsSidebar}
-              onSettings={() => openSettings()} />}
-          </BotsEntry>
-        </div>
-      ) : <>
       {projectModal && <NewProjectDialog close={()=>setProjectModal(false)} created={workspace=>{
         setProjectModal(false);
         if (creationOpen.current) setCreation(old=>({...old,workspace}));
@@ -4536,7 +4471,7 @@ function App() {
             </span>
             <div className="pi-spacer" />
             <div className="pi-toolbar">
-              {botsAvailable && collapsed && !view && (!personalMode || personalPage === 'chat') && modeSwitch}
+              {collapsed && !view && (!personalMode || personalPage === 'chat') && modeSwitch}
               {(personalMode || view) && (
                 <button className="pi-icon-button pi-header-search" aria-expanded={personalMode ? personalSearchOpen : finder?.id === selectedId}
                   aria-label={personalMode ? '搜索主对话' : '在会话内查找'}
@@ -5186,7 +5121,6 @@ function App() {
           />
         )}
       </div>
-      </>}
     </BrowserLinkContext.Provider>
   );
 }

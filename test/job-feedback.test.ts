@@ -125,6 +125,25 @@ test('idle failure wakes only the initiating Work request with an ephemeral boun
   assert.ok(requests[3].tools?.some(t => t.function.name === 'start_job'));
 });
 
+test('a Work turn with a live conversation reference cannot wake the model after it settles', async t => {
+  const { host, s, requests, actions, approve, idle, release, current } = await fixture(t);
+  host.conversationContext = () => ({ text: 'SYNTHETIC_CONVERSATION_REFERENCE', current: () => true });
+  actions.push(job(wait + 'printf scoped-failure; exit 19'), 'started');
+  host.send({ type: 'send', id: s.id, text: 'Inspect the quoted conversation',
+    conversationRefs: [{ id: 'other', version: '1' }] });
+  await approve('start_job');
+  await idle();
+  assert.equal(requests.length, 2);
+  assert.match(JSON.stringify(requests[0]), /SYNTHETIC_CONVERSATION_REFERENCE/);
+  release();
+  await until(() => current().status === 'failed');
+  await delay(400);
+  assert.equal(current().exitCode, 19);
+  assert.equal(s.status, 'idle');
+  assert.equal(requests.length, 2);
+  assert.equal(requests.filter(receipt).length, 0);
+});
+
 test('a pending failure is visible on the next agent request once, without interrupting current work', async t => {
   const { host, s, requests, actions, send, approve, idle, release, current } = await fixture(t);
   actions.push(job(wait + 'printf live-error; exit 7'), async () => {
