@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="626" viewBox="0 0 1200 626" role="img" aria-labelledby="title description" data-scene="comparison" font-family="Inter, -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" fill="#172d4b">
+  <title id="title">一场读书会，两种协作方式</title>
+  <desc id="description">Personal 跟进三个人的回复，找出周六下午两点到四点的共同空档。Work 修改报名页，读者向下滚动后仍能点到报名按钮。两幅插图均为示例。</desc>
+  <rect width="1200" height="626" rx="28" fill="#f2f6fc"/>
+  <g id="heading" data-node-role="annotation" data-bbox="42,30,1116,73">
+    <text x="43" y="67" font-size="38" font-weight="700">一场读书会，两种协作方式</text>
+    <text x="1156" y="62" text-anchor="end" font-size="21" font-weight="600" fill="#3b6093">01　产品设计</text>
+    <text x="44" y="107" font-size="23" fill="#466181">把需要跟进的事交给助理，在项目里一起打磨作品。</text>
+  </g>
+  <g id="personal" data-region-id="personal" data-region-order="1">
+    <rect x="36" y="142" width="552" height="448" rx="22" fill="#fff" stroke="#dae4f2" stroke-width="1.5"/>
+    <g id="personal-example" data-node-role="example" data-region="personal" data-bbox="60,165,504,402">
+      <g transform="translate(67 176)" stroke="#2865df" fill="none" stroke-width="5" stroke-linecap="round">
+        <path d="M1 14v6m9-13v20m9-26v32m9-24v16m9-12v8"/>
+      </g>
+      <text x="120" y="204" font-size="32" font-weight="700">Personal</text>
+      <text x="66" y="252" font-size="25" font-weight="500">“帮我约个三个人都有空的时间。”</text>
+      <rect x="66" y="286" width="492" height="210" rx="16" fill="#f6f9fd"/>
+      <g fill="#536b89" font-size="19" text-anchor="middle">
+        <text x="186" y="323">12:00</text>
+        <text x="294" y="323">14:00</text>
+        <text x="402" y="323">16:00</text>
+        <text x="510" y="323">18:00</text>
+      </g>
+      <rect x="294" y="336" width="108" height="143" rx="9" fill="#d4f5e8"/>
+      <path d="M186 337v141M510 337v141" stroke="#cfdaeb" stroke-width="1.5" stroke-dasharray="4 5"/>
+      <g fill="#364f6e" font-size="21" font-weight="500">
+        <text x="86" y="369">林岚</text>
+        <text x="86" y="416">周宁</text>
+        <text x="86" y="463">陈禾</text>
+      </g>
+      <g fill="#aecafb">
+        <rect x="186" y="350" width="216" height="22" rx="7"/>
+        <rect x="294" y="397" width="216" height="22" rx="7"/>
+        <rect x="240" y="444" width="216" height="22" rx="7"/>
+      </g>
+      <g fill="#168666">
+        <rect x="294" y="350" width="108" height="22" rx="6"/>
+        <rect x="294" y="397" width="108" height="22" rx="6"/>
+        <rect x="294" y="444" width="108" height="22" rx="6"/>
+      </g>
+      <circle cx="79" cy="541" r="14" fill="#158061"/>
+      <path d="M72 541l5 5 9-10" fill="none" stroke="white" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="106" y="549" font-size="24" font-weight="600" fill="#12694f">周六 14:00 – 16:00，三人都有空</text>
+    </g>
+  </g>
+  <g id="work" data-region-id="work" data-region-order="2">
+    <rect x="612" y="142" width="552" height="448" rx="22" fill="#fff" stroke="#dae4f2" stroke-width="1.5"/>
+    <g id="work-example" data-node-role="example" data-region="work" data-bbox="636,165,504,402">
+      <g transform="translate(640 175)" stroke="#2865df" fill="none" stroke-width="3.7" stroke-linejoin="round" stroke-linecap="round">
+        <path d="M3 7Q3 4 6 4H17L23 10H37Q40 10 40 13V30Q40 33 37 33H6Q3 33 3 30ZM4 16H39"/>
+      </g>
+      <text x="696" y="204" font-size="32" font-weight="700">Work</text>
+      <text x="642" y="252" font-size="25" font-weight="500">“让手机上的报名按钮一直可见。”</text>
+      <rect x="642" y="286" width="492" height="210" rx="16" fill="#f6f9fd"/>
+      <g stroke="#a8bbd3" stroke-width="2" fill="#fff">
+        <rect x="680" y="298" width="152" height="186" rx="19"/>
+        <rect x="944" y="298" width="152" height="186" rx="19"/>
+      </g>
+      <g fill="#b8c7dc">
+        <rect x="741" y="307" width="30" height="5" rx="2.5"/>
+        <rect x="1005" y="307" width="30" height="5" rx="2.5"/>
+      </g>
+      <rect x="692" y="322" width="128" height="59" rx="8" fill="#e8f0ff"/>
+      <g transform="translate(731 332)" fill="white" stroke="#376ed6" stroke-width="2.7" stroke-linejoin="round">
+        <path d="M1 3Q13 1 25 8Q37 1 49 3V35Q37 33 25 40Q13 33 1 35Z"/>
+        <path d="M25 8V40"/>
+      </g>
+      <text x="756" y="411" font-size="20" font-weight="600" text-anchor="middle">青禾读书会</text>
+      <text x="959" y="350" font-size="20" font-weight="600">活动安排</text>
+      <path d="M961 369H1073M961 387H1055M961 405H1067" stroke="#d0dced" stroke-width="7" stroke-linecap="round"/>
+      <path d="M1089 369v33" stroke="#7693bb" stroke-width="3" stroke-linecap="round"/>
+      <g fill="#2e64de">
+        <rect x="692" y="427" width="128" height="43" rx="10"/>
+        <rect x="956" y="427" width="128" height="43" rx="10"/>
+      </g>
+      <g fill="#fff" font-size="19" font-weight="600" text-anchor="middle">
+        <text x="756" y="456">报名</text>
+        <text x="1020" y="456">报名</text>
+      </g>
+      <text x="888" y="382" text-anchor="middle" font-size="19" fill="#486382">向下滚动</text>
+      <path d="M850 448H926" stroke="#4979d4" stroke-width="2.2" stroke-dasharray="5 5"/>
+      <g stroke="#4979d4" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="3.5">
+        <path d="M881 397L888 404L895 397M881 410L888 417L895 410"/>
+      </g>
+      <circle cx="655" cy="541" r="14" fill="#158061"/>
+      <path d="M648 541l5 5 9-10" fill="none" stroke="white" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="682" y="549" font-size="24" font-weight="600" fill="#12694f">翻到活动详情，底部仍能报名</text>
+    </g>
+  </g>
+</svg>

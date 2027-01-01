@@ -121,6 +121,15 @@ Friend 给每个个人助理分配独立的「个人助理」项目，输入框�
 
 ## 语音和电脑操作
 
+### 最新源码中的语音交互
+
+`main` 分支使用本机识别的完整转写，由当前模型结合上下文理解意图、选择工具。以下改进尚未包含在 v0.93.0 安装包中。
+
+- **Personal**　主窗和悬浮窗共用同一笔确认。比如，助理读完待删除清单后，你说“只删上个月的”，原请求就会撤销。助理重新核对范围，等你明确同意后才执行。转述他人的同意不会批准操作。
+- **Work**　连续通话中可以口述修改、确认或取消调整稿。先说“标题改成红色，副标题不要动”，再说“颜色换蓝的”，调整稿会保留对副标题的要求。
+
+使用外部文件库时，建议说出已启用的插件名。只说“文件库”时，模型可能找不到对应工具。
+
 ### 说话前先选用途
 
 - **听写** 把本机识别的文字放进草稿，检查后再发送。
@@ -166,11 +175,13 @@ Friend 内置 [Freefall 原生操作组件](https://github.com/walidboulanouar/f
 准备 Mac、Git、Node.js 24 或更高版本、npm 和 Apple 命令行工具。若缺少命令行工具，先运行 `xcode-select --install`。
 
 ```sh
-git clone --branch v0.93.0 https://github.com/youdongliangydl-afk/Friend.git
+git clone --branch main https://github.com/youdongliangydl-afk/Friend.git
 cd Friend
 npm ci
 npm start
 ```
+
+如需运行与安装包相同的版本，将第一行的 `--branch main` 换成 `--branch v0.93.0`。
 
 首次使用请按提示连接对话模型。要在本机打包，运行 `npm run package`，完成后在 `out-pi` 下找到 `Friend.app`。
 

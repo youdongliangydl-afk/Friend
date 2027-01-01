@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="588" viewBox="0 0 1200 588" data-scene="architecture" role="img" aria-labelledby="title description" font-family="Inter, -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" fill="#172d4b">
+  <title id="title">两个入口，共用一套执行机制</title>
+  <desc id="description">Personal 和 Work 共用 Friend 本地宿主。宿主管理任务与授权，通过基于官方 Pi SDK 的会话进程调用模型。模型提出工具请求，获准的操作由工具执行，结果回到宿主核验。</desc>
+  <defs>
+    <marker id="blue" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" viewBox="0 0 14 14" refX="14" refY="7" orient="auto"><path d="M0 0L14 7L0 14L3 7Z" fill="#376fd7"/></marker>
+    <marker id="amber" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" viewBox="0 0 14 14" refX="14" refY="7" orient="auto"><path d="M0 0L14 7L0 14L3 7Z" fill="#c87a1b"/></marker>
+    <marker id="green" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" viewBox="0 0 14 14" refX="14" refY="7" orient="auto"><path d="M0 0L14 7L0 14L3 7Z" fill="#158061"/></marker>
+  </defs>
+  <rect width="1200" height="588" rx="28" fill="#f2f6fc"/>
+  <g id="heading" data-node-role="annotation" data-bbox="42,30,1116,85">
+    <text x="43" y="67" font-size="38" font-weight="700">两个入口，共用一套执行机制</text>
+    <text x="1156" y="62" text-anchor="end" font-size="21" font-weight="600" fill="#3b6093">02　技术设计</text>
+    <text x="44" y="107" font-size="23" fill="#466181">模型理解意图并选择工具，Friend 在本机核对权限和执行结果。</text>
+  </g>
+  <g fill="none" stroke-width="3.2" stroke="#376fd7">
+    <path id="c-personal" data-source="personal" data-target="host" data-kind="control" d="M292 239H386" marker-end="url(#blue)"/>
+    <path id="c-work" data-source="work" data-target="host" data-kind="control" d="M292 457H386" marker-end="url(#blue)"/>
+    <path id="c-context" data-source="host" data-target="worker" data-kind="control" d="M714 212H904" marker-end="url(#blue)"/>
+    <path id="c-request" data-source="worker" data-target="host" data-kind="control" d="M904 287H714" marker-end="url(#blue)"/>
+    <path id="c-action" data-source="host" data-target="tools" data-kind="effect" d="M714 430H904" stroke="#c87a1b" marker-end="url(#amber)"/>
+    <path id="c-receipt" data-source="tools" data-target="host" data-kind="state" d="M904 505H714" stroke="#158061" marker-end="url(#green)"/>
+  </g>
+  <g id="interface" data-region-id="clients" data-region-order="1" text-anchor="middle">
+    <g id="personal" data-node-role="flow" data-region="clients" data-bbox="36,144,256,190">
+      <rect x="36" y="144" width="256" height="190" rx="22" fill="#fff" stroke="#d5e1f0" stroke-width="1.5"/>
+      <path d="M142 198v8m11-17v26m11-35v44m11-33v22m11-14v6" stroke="#2865df" stroke-width="6" stroke-linecap="round"/>
+      <text x="164" y="267" font-size="32" font-weight="700">Personal</text>
+      <text x="164" y="306" font-size="22" fill="#466181">主对话与悬浮窗</text>
+    </g>
+    <g id="work" data-node-role="flow" data-region="clients" data-bbox="36,362,256,190">
+      <rect x="36" y="362" width="256" height="190" rx="22" fill="#fff" stroke="#d5e1f0" stroke-width="1.5"/>
+      <path d="M141 404Q141 400 145 400H159L166 407H183Q187 407 187 411V434Q187 438 183 438H145Q141 438 141 434ZM141 416H187" stroke="#2865df" stroke-width="4" fill="none" stroke-linejoin="round"/>
+      <text x="164" y="485" font-size="32" font-weight="700">Work</text>
+      <text x="164" y="524" font-size="22" fill="#466181">项目会话与工作台</text>
+    </g>
+  </g>
+  <g id="local" data-region-id="local-host" data-region-order="2">
+    <g id="host" data-node-role="flow" data-region="local-host" data-bbox="386,144,328,408">
+      <rect x="386" y="144" width="328" height="408" rx="22" fill="#e4eeff" stroke="#5885d6" stroke-width="2.5"/>
+      <text x="550" y="208" text-anchor="middle" font-size="31" font-weight="700" fill="#153e86">Friend 本地宿主</text>
+      <text x="550" y="248" text-anchor="middle" font-size="22" fill="#3b6093">Electron 主进程</text>
+      <path d="M421 281H679" stroke="#bccfee" stroke-width="2"/>
+      <g fill="none" stroke="#2a60bb" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round">
+        <path d="M435 329h7v7h-7zM451 332h14M435 346h7v7h-7zM451 349h14"/>
+        <path d="M450 394l14 5v9q0 10-14 18-14-8-14-18v-9zM444 409l5 5 8-10"/>
+        <ellipse cx="450" cy="469" rx="14" ry="5.5"/>
+        <path d="M436 469v21c0 8 28 8 28 0v-21M436 479c0 8 28 8 28 0"/>
+      </g>
+      <g font-size="24" font-weight="550" fill="#203f72">
+        <text x="488" y="349">调度任务</text>
+        <text x="488" y="418">校验操作权限</text>
+        <text x="488" y="487">保存会话记录</text>
+      </g>
+    </g>
+  </g>
+  <g id="execution" data-region-id="services" data-region-order="3" text-anchor="middle">
+    <g id="worker" data-node-role="flow" data-region="services" data-bbox="904,144,260,190">
+      <rect x="904" y="144" width="260" height="190" rx="22" fill="#fff" stroke="#d5e1f0" stroke-width="1.5"/>
+      <text x="1034" y="204" font-size="29" font-weight="700">会话进程</text>
+      <text x="1034" y="251" font-size="24" font-weight="600" fill="#245ac1">官方 Pi SDK</text>
+      <text x="1034" y="293" font-size="22" fill="#466181">调用所选模型</text>
+    </g>
+    <g id="tools" data-node-role="flow" data-region="services" data-bbox="904,362,260,190">
+      <rect x="904" y="362" width="260" height="190" rx="22" fill="#fff" stroke="#d5e1f0" stroke-width="1.5"/>
+      <text x="1034" y="422" font-size="29" font-weight="700">工具</text>
+      <text x="1034" y="469" font-size="22" fill="#466181">项目文件 · 终端</text>
+      <text x="1034" y="510" font-size="22" fill="#466181">浏览器 · macOS</text>
+    </g>
+  </g>
+  <g id="labels" data-node-role="legend" data-bbox="736,170,146,322" font-size="21" font-weight="550" fill="#295dbb" text-anchor="middle">
+    <text x="809" y="197">任务上下文</text>
+    <text x="809" y="272">工具请求</text>
+    <text x="809" y="415" fill="#a75a08">获准的操作</text>
+    <text x="809" y="490" fill="#12694f">执行回执</text>
+  </g>
+</svg>
