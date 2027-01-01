@@ -33,6 +33,7 @@ test('one-line overlay expands, transcribes on release and hides private content
           resolve({text:'本机合成转写'});return {};
         },
         async personalVoice(a){
+          if(a.op==='start'&&window.rejectStart)throw Error('请在当前窗口重试');
           events.push(a.op==='approval'?['decision',a.approvalId,a.decision]:'call:'+a.op);
           const mode=({start:'listening',mute:'muted',resume:'listening',finish:'ended',close:'ended'})[a.op];
           if(mode)window.signal(window.last={ownerId:a.ownerId,token:a.token,type:'state',mode,label:'测试通话'});
@@ -52,7 +53,8 @@ test('one-line overlay expands, transcribes on release and hides private content
     const errors:string[]=[];
     page.on('pageerror',error=>errors.push(error.message));
     const styles=['doro-voice','overlay-reference','companion-window','voice-prompt'].map(name=>readFileSync(renderer+'/'+name+'.css','utf8')).join('\n');
-    await page.setContent('<style>'+styles+'</style><div id="root"></div>');
+    await page.route('https://overlay.test/friend.svg',route=>route.fulfill({path:'build/icon.svg',contentType:'image/svg+xml'}));
+    await page.setContent('<base href="https://overlay.test/"><style>'+styles+'</style><div id="root"></div>');
     await page.evaluate("Object.defineProperty(window,'localStorage',{value:{getItem:()=>null,setItem:()=>{},removeItem:()=>{}}});void 0");
     await page.addScriptTag({content:outputFiles[0].text});
     const button=(name:string)=>page.getByRole('button',{name,exact:true});
@@ -60,9 +62,55 @@ test('one-line overlay expands, transcribes on release and hides private content
     const panel=page.locator('main');
     await text.waitFor();
     await page.waitForFunction('window.bounds?.height>0');
+    await page.locator('.pi-brand-mark').evaluate(n=>(n as HTMLImageElement).decode());
     const height=await page.evaluate<number>('bounds.height');
     assert(height <= 76);
     assert.doesNotMatch(await panel.innerText(),/历史消息/);
+    const grip=panel.locator('.companion-overlay-grip');
+    async function checkEditorDrag(width:number,hasAlert:boolean) {
+      await page.setViewportSize({width,height:650});
+      const row=panel.locator('.companion-overlay-line');
+      const rect=await grip.boundingBox();
+      assert.ok(rect);
+      assert.deepEqual(rect,{x:0,y:0,width,height:hasAlert?40:13});
+      assert.equal((await row.boundingBox())!.y,rect.height);
+      assert.equal((await panel.boundingBox())!.height,hasAlert?95:68);
+      assert.equal(await grip.locator('button,textarea,input,a,summary,[tabindex]').count(),0);
+      assert(await grip.evaluate(n=>{
+        const points=[[innerWidth/2,2],[12,10],[innerWidth-12,10]];
+        if(n.firstElementChild)points.push([4,23],[39,22],[innerWidth-4,23],[innerWidth/2,36]);
+        return points.every(([x,y])=>{
+          const el=document.elementFromPoint(x,y);
+          return el&&n.contains(el)&&getComputedStyle(el).getPropertyValue('-webkit-app-region')==='drag';
+        });
+      }));
+      const hits=await row.locator('textarea,button').evaluateAll(nodes=>nodes.map(n=>{
+        const r=n.getBoundingClientRect();
+        return getComputedStyle(n).getPropertyValue('-webkit-app-region')!=='drag'&&
+          n.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))&&n.getAttribute('aria-label');
+      }));
+      assert.deepEqual(hits,['打开主窗口','添加资料或选择工作方式','悬浮窗草稿','语音输入','发给个人助理','在主窗口继续编辑','收起悬浮窗']);
+    }
+    for(const width of [720,395])await checkEditorDrag(width,false);
+    await page.evaluate('window.rejectStart=true');
+    await button('添加资料或选择工作方式').click();
+    await button('持续通话…').click();
+    assert.equal(await grip.count(),0);
+    await button('开始通话').click();
+    await grip.getByRole('alert').filter({hasText:'请在当前窗口重试'}).waitFor();
+    for(const width of [395,720])await checkEditorDrag(width,true);
+    await text.fill('可以拖选这行文字');
+    const input=await text.boundingBox();
+    assert.ok(input);
+    await page.mouse.move(input.x+1,input.y+12);
+    await page.mouse.down();
+    await page.mouse.move(input.x+84,input.y+12,{steps:5});
+    await page.mouse.up();
+    assert(await text.evaluate(n=>n instanceof HTMLTextAreaElement&&n.selectionEnd>n.selectionStart));
+    await page.evaluate('window.rejectStart=false');
+    await button('打开主窗口').click();
+    await page.waitForFunction("events.includes('openMain')");
+    await checkEditorDrag(720,false);
     await text.fill('起草一份\n内部周报');
     await page.waitForFunction('bounds.height>'+height);
     await page.evaluate("state.reference={id:'ref',title:'文稿',kind:'window',excerpt:'第一句。展开才看得到。'};refresh()");
@@ -93,6 +141,7 @@ test('one-line overlay expands, transcribes on release and hides private content
     await button('开始通话').click();
     const call=page.getByRole('region',{name:'持续语音'});
     await call.waitFor();
+    assert.equal(await grip.count(),0);
     const checkPanel=async(width:number,height:number)=>{
       await page.setViewportSize({width,height});
       await page.waitForFunction("bounds.layout==='voice' && bounds.height === document.querySelector('.companion-overlay-call').getBoundingClientRect().height");

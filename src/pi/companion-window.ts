@@ -62,7 +62,11 @@ export type CompanionWindowOptions = {
   pickFiles: (owner: string, parent: BrowserWindow) => Promise<string[]>;
 };
 
-type Scope = { owner: string; generation: number; presented: boolean; abort: AbortController; sending?: boolean; ticketDecision?: boolean };
+type Scope = {
+  owner: string; generation: number; presented: boolean; abort: AbortController; sending?: boolean; ticketDecision?: boolean;
+  editorBounds?: Electron.Rectangle;
+  editorAnchor?: Electron.Rectangle;
+};
 type Choice = { view: CompanionWindowChoice } & (
   | { kind: 'window'; target: SenseWindow }
   | { kind: ExternalChoiceKind; key: string }
@@ -326,7 +330,9 @@ export class CompanionWindow {
       await this.loaded;
       this.check(scope, false);
       this.area = this.runtime.screen.getDisplayNearestPoint(this.runtime.screen.getCursorScreenPoint()).workArea;
-      win.setBounds(overlayBounds(this.area, passive ? 'compact' : 'editor', 68));
+      const bounds = overlayBounds(this.area, passive ? 'compact' : 'editor', 68);
+      if (!passive) scope.editorBounds = bounds;
+      win.setBounds(bounds);
       if (passive) win.showInactive();
       else win.show();
       this.check(scope, false);
@@ -661,15 +667,23 @@ export class CompanionWindow {
     this.check(scope, true);
     if (this.restricted(scope.owner) && !['close','resize','stopOperation'].includes(action.op)) throw expired();
     switch (action.op) {
-      case 'resize':
-        if (action.layout === 'voice') {
-          const current = win.getBounds();
-          const area = this.runtime.screen.getDisplayMatching(current).workArea;
-          const bounds = overlayBounds(area, action.layout, action.height, current, win.webContents.getZoomFactor());
+      case 'resize': {
+        const current = win.getBounds();
+        // Only a move outside our own editor layout changes the anchor. Keep
+        // it through temporary prompts, but never adopt a dragged call's bounds.
+        const last = scope.editorBounds;
+        if (last && (last.x !== current.x || last.y !== current.y)) scope.editorAnchor = current;
+        const anchor = action.layout === 'voice' ? current : action.layout === 'compact' ? undefined : scope.editorAnchor;
+        const area = anchor ? this.runtime.screen.getDisplayMatching(anchor).workArea : this.area;
+        if (area) {
+          const zoom = action.layout === 'voice' ? win.webContents.getZoomFactor() : 1;
+          const bounds = overlayBounds(area, action.layout, action.height, anchor, zoom);
+          scope.editorBounds = action.layout === 'editor' ? bounds : undefined;
           if (bounds.width !== current.width || bounds.height !== current.height ||
               bounds.x !== current.x || bounds.y !== current.y) win.setBounds(bounds);
-        } else if (this.area) win.setBounds(overlayBounds(this.area, action.layout, action.height));
+        }
         return {view:this.view(false)};
+      }
       case 'stopOperation': {
         const operation = this.options.operation?.(scope.owner);
         if (!operation || action.token !== operation.token || !this.options.stopOperation ||

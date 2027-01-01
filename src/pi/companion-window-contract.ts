@@ -71,9 +71,9 @@ const widths = { editor: 720, call: 568, voice: 535, compact: 400 };
 /** Keep the bottom edge stationary as new lines and references expand above it. */
 export function overlayBounds(area: Rect, layout: OverlayLayout, height: number, current?: Rect, zoom = 1) {
   const width = Math.min(widths[layout], Math.max(1, area.width - 32));
-  if (layout === 'voice') {
+  if (layout === 'voice' || current) {
     // BrowserWindow uses DIP. Round only after converting the CSS measurement.
-    const h = Math.min(Math.max(1, Math.ceil(height * zoom)), area.height);
+    const h = Math.min(Math.max(layout === 'voice' ? 1 : 60, Math.ceil(height * zoom)), area.height);
     const x = current ? current.x + Math.round((current.width - width) / 2) : area.x + Math.round((area.width - width) / 2);
     const bottom = current ? current.y + current.height : area.y + area.height - Math.round(area.height * .18);
     return {

@@ -58,6 +58,15 @@ html[data-companion-overlay] #root {
   gap: 9px;
   padding: 12px 14px 12px 17px;
 }
+/* Reuse the editor's top inset. Keep the input and all actions outside the native drag region. */
+.companion-overlay-grip {
+  margin: -1px -1px 0;
+  padding: 13px 1px 0;
+  -webkit-app-region: drag;
+  user-select: none;
+}
+.companion-overlay-grip > .companion-overlay-error { padding: 0 14px 9px 17px; -webkit-app-region: drag; }
+.companion-overlay-grip + .companion-overlay-body { padding-top: 0; }
 .companion-overlay-line { display: flex; align-items: center; gap: 5px; min-height: 42px; }
 .companion-overlay-line > button { flex: none; }
 .companion-overlay-line > i { flex: none; width: 1px; height: 19px; margin: 0 4px 0 9px; background: var(--pi-line); }
@@ -260,7 +269,7 @@ html[data-companion-overlay] #root {
 .companion-overlay-error { margin: 0; color: var(--pi-danger); font-size: 12px; }
 
 @media (max-width: 440px) {
-  .companion-overlay-body { padding-right: 10px; padding-left: 10px; }
+  .companion-overlay-body, .companion-overlay-grip > .companion-overlay-error { padding-right: 10px; padding-left: 10px; }
   .companion-overlay-picker { padding-right: 10px; padding-left: 10px; }
   .companion-overlay .companion-overlay-tabs button { padding-inline: 6px; }
   .companion-overlay-line { gap: 1px; }
