@@ -28,7 +28,7 @@ export type VoiceSignal = {ownerId:string;token:string} & (
   | {type:'approval';settledId?:string;approval?:{id:string;label:string;target:string;detail?:string;confirmLabel?:string;pendingId?:string;targets?:readonly string[]}}
   | {type:'accepted';requestId:string}
 );
-export type VoiceControlsResult = {draft?:string};
+export type VoiceControlsResult = {draft?:string;approvalBusy?:true};
 export const voicePrefix='【语音转写】';
 export const voiceTurnId=(request?:string)=>!!request && /^voice-[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(request);
 

@@ -16,7 +16,7 @@ const { VoiceBar, personalComposerView } = await import('../src/pi/renderer/Pers
 function call(overrides: Partial<CallModel> = {}): CallModel {
   return {
     state: { type: 'state', ownerId: 'personal', token: 'fixture', mode: 'speaking', label: '助理在说', subtitle: '核对完成。' },
-    manual: '', error: '', retry: '', seconds: 10, focus: false, active: true, notice: false, privateStep: false, approval:undefined,
+    manual: '', error: '', retry: '', startAt: Date.now()-10_000, focus: false, active: true, notice: false, privateStep: false, approval:undefined,
     decideApproval:async()=>{},
     level: {current: 0}, call: async () => ({}), draft: async () => {}, setFocus() {}, setReader() {},
     begin: async () => {}, start() {}, startInvitation() {}, invitation: undefined, dismiss() {}, settings() {}, revealChat() {}, reader: undefined, ...overrides,
