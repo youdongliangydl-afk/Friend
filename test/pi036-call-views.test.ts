@@ -2,6 +2,8 @@ import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import test, { type TestContext } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
+import { reportMessage } from '../src/pi/personal-delivery';
+import type { Message } from '../src/pi/shared';
 import { PersonalCallViews } from '../src/pi/personal-call-views';
 import type { ContinuousAudioEvent } from '../src/pi/continuous-audio';
 import type { VoiceApproval } from '../src/pi/execution-approval';
@@ -17,12 +19,12 @@ function fixture(t:TestContext, approval=false) {
   let locked=false,work=false;
   let audio!:(event:ContinuousAudioEvent)=>void;
   const count={created:0,muted:0,resumed:0,closed:0,ended:0};
-  const sent:string[]=[];
+  const sent:string[]=[],spoken:string[]=[],messages:Message[]=[];
   const calls=new PersonalCallViews({
     allowed:id=>!locked&&id===owner,
     blocked:()=>work,
     ended:()=>count.ended++,
-    messages:()=>[],
+    messages:()=>messages,
     send:turn=>{
       sent.push(turn.text);
       if(approval)pending={pendingId:'one-review',actionId:'one-action',requestId:turn.requestId,
@@ -42,7 +44,9 @@ function fixture(t:TestContext, approval=false) {
     device:emit=>{
       audio=emit;count.created++;
       return {async start(){},async finish(){},async resume(){count.resumed++;},
-        mute(){count.muted++;},close(){count.closed++;},stopSpeaking(){},speak(text,review){if(review)prompts.push(text);}};
+        mute(){count.muted++;},close(){count.closed++;},stopSpeaking(){},speak(text,review){
+          if(review)prompts.push(text);else spoken.push(text);
+        }};
     },
   },approval?undefined:4);
   t.after(()=>calls.service.close());
@@ -62,7 +66,7 @@ function fixture(t:TestContext, approval=false) {
       state:()=>signals.findLast(event=>event.type==='state'),
     };
   }
-  return {calls,count,sent,view,decisions,prompts,applied,revise:(replace=false)=>{
+  return {calls,count,sent,view,decisions,prompts,applied,spoken,messages,revise:(replace=false)=>{
       pending={...pending!,version:'v12',count:12,...(replace&&{pendingId:'second-review',actionId:'second-action'})};
     },input:(event:ContinuousAudioEvent)=>audio(event),
     work:(value:boolean)=>{work=value;},
@@ -95,6 +99,72 @@ for(const first of ['main','overlay'] as const){
     assert.deepEqual(f.count,{created:1,muted:1,resumed:1,closed:1,ended:1});
   });
 }
+
+function delivery(delegationId:string,summary:string) {
+  return reportMessage({id:randomUUID(),delegationId,at:Date.now(),items:[{
+    title:'旧版导出',sessionId:'work',runId:'report',taskId:'export',matterId:'files',summary,status:'done',files:[],readSources:[],
+  }]});
+}
+
+for(const first of ['main','overlay'] as const){
+  test('036-V a short delivery stays visible after playback from '+first+' without a second read',async t=>{
+    const f=fixture(t), main=f.view('main'), overlay=f.view('overlay');
+    await main.observe();await overlay.observe();
+    await (first==='main'?main:overlay).start();
+    const result='已永久删除 12 份旧版导出。';
+    f.input({type:'speech'});
+    f.input({type:'final',id:'revised',text:'请核对上月的处理结果。'});
+    await wait(25);
+    const id=main.signals.findLast(e=>e.type==='accepted')!.requestId;
+    f.messages.push(delivery(id,result),delivery('unrelated','另一个任务'));
+    f.calls.service.changed();
+    await wait(140);
+    assert.deepEqual(f.spoken,[result]);
+    f.input({type:'speaking',active:true});
+    for(const v of [main,overlay])assert.equal(v.state()?.mode,'speaking');
+    f.input({type:'speaking',active:false,completed:true});
+    for(const v of [main,overlay]){
+      assert.equal(v.state()?.mode,'listening');
+      assert.equal(v.state()?.subtitle,result);
+    }
+    await overlay.detach();
+    const reopened=f.view('overlay');
+    await reopened.observe();
+    f.calls.service.changed();
+    await wait(130);
+    assert.equal(reopened.joined()?.token,main.joined()?.token);
+    assert.equal(reopened.state()?.subtitle,result);
+    assert.equal(main.state()?.subtitle,result);
+    assert.deepEqual(f.spoken,[result]);
+    assert.equal(f.count.created,1);
+    assert.equal(f.sent.length,1);
+    if(first==='main')f.input({type:'speech'});
+    else await reopened.control('mute');
+    for(const v of [main,reopened])assert.notEqual(v.state()?.subtitle,result);
+  });
+}
+
+test('036-V an ordinary answer arriving with an earlier delivery clears after playback',async t=>{
+  const f=fixture(t), main=f.view('main');
+  await main.observe();await main.start();
+  for(const id of ['first','second']){
+    f.input({type:'speech'});
+    f.input({type:'final',id,text:'请查上个月的库存。'});
+    await wait(25);
+  }
+  const turns=main.signals.filter(e=>e.type==='accepted');
+  assert.equal(turns.length,2);
+  f.messages.push(delivery(turns[0].requestId,'上次已处理。'),
+    {id:'second',role:'user',at:Date.now(),text:'库存',personalTurn:{kind:'user',requestId:turns[1].requestId}},
+    {id:'reply',role:'assistant',at:Date.now(),text:'还有 504 件。',finalAnswer:true});
+  f.calls.service.changed();
+  await wait(140);
+  assert.deepEqual(f.spoken,['还有 504 件。']);
+  f.input({type:'speaking',active:true});
+  f.input({type:'speaking',active:false,completed:true});
+  assert.equal(main.state()?.mode,'listening');
+  assert.equal(main.state()?.subtitle,undefined);
+});
 
 test('036-V a view mounted mid-utterance gets the partial and leaves one final request',async t=>{
   const f=fixture(t), main=f.view('main'), overlay=f.view('overlay');

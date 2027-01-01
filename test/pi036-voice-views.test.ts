@@ -98,6 +98,8 @@ test('036 Personal views observe the same live call and separate hiding from han
     await signal(overlay,{...joined,observer:mainTicket});
     await signal(overlay,interim);
     await overlay.getByLabel('悬浮窗草稿').waitFor();
+    await overlay.getByRole('button',{name:'打开主窗口'}).click();
+    await overlay.waitForFunction("requests.some(r=>r.command==='openMain')");
     await signal(overlay,{...joined,observer:overlayTicket});
     await signal(overlay,interim);
     await overlay.getByText('这是前半句').waitFor();
@@ -111,9 +113,11 @@ test('036 Personal views observe the same live call and separate hiding from han
       await signal(page,{...interim,mode:'muted',label:'静音',subtitle:undefined});
       await page.getByRole('button',{name:'恢复通话'}).waitFor();
     }
-    await overlay.getByRole('button',{name:'打开主窗口'}).click();
-    await overlay.waitForFunction("requests.some(r=>r.command==='openMain')");
+    assert.equal(await overlay.getByRole('button',{name:/打开主窗口|收起悬浮窗|挂断并打字/}).count(),0);
+    await main.bringToFront();
+    await main.getByRole('button',{name:'恢复通话'}).waitFor();
     await overlay.getByRole('button',{name:'恢复通话'}).waitFor();
+    assert.equal(await overlay.evaluate("requests.filter(r=>r.command==='openMain').length"),1);
     assert.equal(await overlay.evaluate("requests.some(r=>r.op==='detach')"),false);
     await overlay.evaluate("overlayView.privacyRevision=1;overlayView.operation={phase:'private',token:'private'};refresh()");
     await overlay.getByText('已暂停 · 私密场景').waitFor();
@@ -243,6 +247,19 @@ test('036 Personal views observe the same live call and separate hiding from han
       await signal(page,{...interim,mode:'listening',label:'我在听',subtitle:'操作已变化'});
       await caption.filter({hasText:'操作已变化'}).waitFor();
       await signal(page,{...interim,mode:'listening',label:'我在听',subtitle:undefined});
+    }
+    // A short receipt may finish before the next compositor frame. Both views
+    // must still render the shared readback when the call is listening again.
+    const receipt='已永久删除 12 份旧版导出。';
+    await Promise.all([main,overlay].map(async page=>{
+      await signal(page,{...interim,mode:'speaking',label:'助理在说',subtitle:receipt});
+      await signal(page,{...interim,mode:'listening',label:'我在听',subtitle:receipt});
+    }));
+    for(const page of [main,overlay]){
+      const caption=page.locator('.pv-caption').filter({hasText:receipt});
+      await caption.waitFor();
+      assert.equal(await caption.innerText(),receipt);
+      assert.equal(await page.locator('.voice-approval').count(),0);
     }
     // QA14: BrowserWindow hides and restores, but Chromium reports visible
     // throughout. A previous registration must not survive either cycle.

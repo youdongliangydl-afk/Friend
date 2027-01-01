@@ -91,6 +91,54 @@ test('one-line overlay expands, transcribes on release and hides private content
     await button('持续通话…').click();
     assert.equal(await page.evaluate("events.includes('call:start')"),false);
     await button('开始通话').click();
+    const call=page.getByRole('region',{name:'持续语音'});
+    await call.waitFor();
+    const checkPanel=async(width:number,height:number)=>{
+      await page.setViewportSize({width,height});
+      await page.waitForFunction("bounds.layout==='voice' && bounds.height === document.querySelector('.companion-overlay-call').getBoundingClientRect().height");
+      const rect=await call.boundingBox();
+      assert.ok(rect);
+      assert.deepEqual(rect,await panel.boundingBox());
+      assert.deepEqual([rect.x,rect.y,rect.width],[0,0,width]);
+      const controls=call.locator('.companion-overlay-call-controls');
+      assert.equal(await controls.evaluate(n=>getComputedStyle(n).getPropertyValue('-webkit-app-region')),'drag');
+      assert(await controls.evaluate(n=>n.scrollWidth<=n.clientWidth));
+      assert(await controls.locator('time').isVisible());
+      assert(await controls.locator('.companion-overlay-meter').isVisible());
+      assert.deepEqual(await controls.locator('button').evaluateAll(nodes=>nodes.map(n=>
+        getComputedStyle(n).getPropertyValue('-webkit-app-region'))),['no-drag','no-drag']);
+      assert.equal(await panel.getByRole('button',{name:/挂断并打字|打开主窗口|收起悬浮窗|打断播报/}).count(),0);
+      assert.equal(await panel.locator('.companion-overlay-held-draft').count(),0);
+      assert.equal(await panel.evaluate(n=>n.scrollWidth>n.clientWidth),false);
+    };
+    await checkPanel(535,580);
+    assert((await panel.boundingBox())!.height<60);
+    assert.equal(await panel.locator('button').count(),2);
+    await page.evaluate("signal({...last,mode:'speaking',label:'助理在说',subtitle:'已核对 12 份文件。'})");
+    await call.getByText('已核对 12 份文件。').waitFor();
+    await checkPanel(320,300);
+    assert.equal(await panel.locator('button').count(),2);
+    await page.evaluate("signal({...last,mode:'transcribing',label:'正在听你说',subtitle:'确认。'})");
+    await page.evaluate(`signal({...last,type:'approval',approval:{id:'long',label:'永久删除 36 份文件？',
+      target:'旧版导出',confirmLabel:'永久删除',targets:Array.from({length:36},(_,i)=>'旧版导出/'+'季度'.repeat(18)+(i+1)+'.csv')}})`);
+    const details=call.locator('summary');
+    await details.click();
+    for(const width of [535,428,356,320,267]){
+      await checkPanel(width,248);
+      const list=call.locator('ul');
+      assert.equal(await list.locator('li').count(),36);
+      assert(await list.evaluate(n=>n.scrollWidth<=n.clientWidth&&n.scrollHeight>n.clientHeight));
+      await list.locator('li').last().scrollIntoViewIfNeeded();
+      await button('永久删除').scrollIntoViewIfNeeded();
+      for(const action of ['永久删除','取消']){
+        assert(await button(action).evaluate(n=>{
+          const r=n.getBoundingClientRect();
+          return r.top>=0&&r.right<=innerWidth&&r.bottom<=innerHeight&&n.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+        }));
+      }
+    }
+    await details.click();
+    await page.evaluate("signal({...last,type:'approval'});signal(last)");
     await page.setViewportSize({width:360,height:580});
     await page.evaluate("window.approve=(id, n)=>signal({...last,type:'approval',approval:{id,label:'永久删除 '+n+' 份文件？',target:'旧版导出',detail:'不能恢复',confirmLabel:'永久删除'}});approve('r36',36)");
     await page.getByText('永久删除 36 份文件？').waitFor();
@@ -123,6 +171,9 @@ test('one-line overlay expands, transcribes on release and hides private content
     await button('挂断').click();
     assert.equal(await page.evaluate("events.filter(e=>e==='call:finish').length"),1);
     await text.waitFor();
+    await button('打开主窗口').waitFor();
+    await button('收起悬浮窗').waitFor();
+    await page.waitForFunction("bounds.layout==='editor'");
     assert.match(await text.inputValue(),/本机合成转写/);
     await page.evaluate("state.operation={phase:'active',app:'文稿',title:'详细内容',token:'active'};refresh()");
     const status=page.getByRole('button',{name:/正在操作/});

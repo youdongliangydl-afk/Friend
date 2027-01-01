@@ -101,7 +101,7 @@ function commandInput(raw: unknown): CompanionWindowCommand {
   if (Object.keys(request).length !== keys.length + Number(extra) + Number(attachments) + Number(rememberTicket) ||
       !keys.every(key => Object.hasOwn(request, key)) || (rememberTicket && request.rememberTicket !== true) ||
       (op !== 'view' && !Number.isSafeInteger(request.generation)) ||
-      (op === 'resize' && (!Number.isFinite(request.height) || !['editor','call','compact'].includes(String(request.layout)))) ||
+      (op === 'resize' && (!Number.isFinite(request.height) || !['editor','call','voice','compact'].includes(String(request.layout)))) ||
       ('token' in request && (typeof request.token !== 'string' || !request.token)) ||
       (op === 'detach' && typeof request.id !== 'string') ||
       (op === 'pasteImage' && (!(request.data instanceof Uint8Array) || typeof request.mime !== 'string')) ||
@@ -662,7 +662,13 @@ export class CompanionWindow {
     if (this.restricted(scope.owner) && !['close','resize','stopOperation'].includes(action.op)) throw expired();
     switch (action.op) {
       case 'resize':
-        if (this.area) win.setBounds(overlayBounds(this.area, action.layout, action.height));
+        if (action.layout === 'voice') {
+          const current = win.getBounds();
+          const area = this.runtime.screen.getDisplayMatching(current).workArea;
+          const bounds = overlayBounds(area, action.layout, action.height, current, win.webContents.getZoomFactor());
+          if (bounds.width !== current.width || bounds.height !== current.height ||
+              bounds.x !== current.x || bounds.y !== current.y) win.setBounds(bounds);
+        } else if (this.area) win.setBounds(overlayBounds(this.area, action.layout, action.height));
         return {view:this.view(false)};
       case 'stopOperation': {
         const operation = this.options.operation?.(scope.owner);

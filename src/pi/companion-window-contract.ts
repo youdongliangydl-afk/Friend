@@ -34,10 +34,11 @@ export type CompanionWindowView = {
   ticketPermission?: FreefallTicketPermission;
 };
 
+export type OverlayLayout = 'editor' | 'call' | 'voice' | 'compact';
 export type CompanionWindowCommand = { op: 'view' } | ({ generation: number } & (
   | { op: 'draft'; text: string }
   | { op: 'send'; text: string; referenceId?: string; attachmentIds?: string[] }
-  | { op: 'resize'; height: number; layout: 'editor'|'call'|'compact' }
+  | { op: 'resize'; height: number; layout: OverlayLayout }
   | { op: 'stopOperation' | 'reviewOperation' | 'allowPerception' | 'revokeSession' | 'revokeTicketPermission' | 'dismissTicket'; token: string }
   | { op: 'allowOperation'; token: string; rememberTicket?: true }
   | { op: 'chooseTicket'; token: string; choiceId: string }
@@ -64,10 +65,23 @@ export interface CompanionWindowBridge {
 export const companionShortcut = 'Alt+Space';
 export const companionDraftLimit = 180_000;
 
+type Rect = { x:number; y:number; width:number; height:number };
+const widths = { editor: 720, call: 568, voice: 535, compact: 400 };
+
 /** Keep the bottom edge stationary as new lines and references expand above it. */
-export function overlayBounds(area: { x:number; y:number; width:number; height:number },
-    layout: 'editor'|'call'|'compact', height: number) {
-  const width = Math.min(layout === 'compact' ? 400 : layout === 'call' ? 568 : 720, Math.max(1, area.width - 32));
+export function overlayBounds(area: Rect, layout: OverlayLayout, height: number, current?: Rect, zoom = 1) {
+  const width = Math.min(widths[layout], Math.max(1, area.width - 32));
+  if (layout === 'voice') {
+    // BrowserWindow uses DIP. Round only after converting the CSS measurement.
+    const h = Math.min(Math.max(1, Math.ceil(height * zoom)), area.height);
+    const x = current ? current.x + Math.round((current.width - width) / 2) : area.x + Math.round((area.width - width) / 2);
+    const bottom = current ? current.y + current.height : area.y + area.height - Math.round(area.height * .18);
+    return {
+      x: Math.max(area.x, Math.min(x, area.x + area.width - width)),
+      y: Math.max(area.y, Math.min(bottom - h, area.y + area.height - h)),
+      width, height: h,
+    };
+  }
   const space = Math.round(Math.min(185, area.height * (layout === 'compact' ? .07 : .18)));
   const h = Math.min(Math.max(60, Math.ceil(height)), Math.max(1, area.height - space - 12));
   return {x: area.x + Math.round((area.width - width) / 2), y: area.y + area.height - space - h, width, height:h};
