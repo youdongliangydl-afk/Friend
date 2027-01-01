@@ -1,3 +1,4 @@
+import { watchCallClock } from './voice-clock';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
@@ -357,9 +358,8 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
     node.style.height = Math.min(node.scrollHeight, 158) + 'px';
   }, [draft, picker, mode, active, compact, notice, view.open]);
   useEffect(() => {
-    if (!active) return;
-    const timer = window.setInterval(() => setSeconds(Math.floor((Date.now() - startAt) / 1000)), 1000);
-    return () => window.clearInterval(timer);
+    if (!active || !startAt) return;
+    return watchCallClock(startAt, setSeconds);
   }, [active, startAt]);
   useLayoutEffect(() => {
     if (!view.open || active || notice || picker || mode || compact) return;

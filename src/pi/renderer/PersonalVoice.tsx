@@ -1,3 +1,4 @@
+import { watchCallClock } from './voice-clock';
 import type { View } from '../shared';
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { VoiceActionRequest,VoiceSignal,VoiceReference,VoiceControlsResult,VoiceInvitationTarget } from '../personal-voice-contract';
@@ -175,8 +176,7 @@ export function usePersonalVoice(opts:Options) {
   },[opts.scopeKey,reader]);
   useEffect(()=>{
     if(!active||!startAt)return;
-    const timer=setInterval(()=>elapsed(Math.floor((Date.now()-startAt)/1000)),1000);
-    return ()=>clearInterval(timer);
+    return watchCallClock(startAt,elapsed);
   },[active,startAt]);
   useEffect(()=>{
     if(!focus)return;
