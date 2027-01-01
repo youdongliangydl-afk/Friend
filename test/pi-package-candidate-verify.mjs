@@ -92,6 +92,15 @@ for (const [name, hash] of Object.entries(build.files)) {
   assert.ok(name.split('/').every((segment) => segment && segment !== '..'));
   assert.equal(sha256(await readFile(join(dist, name))), hash, name);
 }
+assert.ok(Object.hasOwn(build.files, 'launch.node'));
+for (const source of ['src/pi/native/launch.mm', 'src/pi/renderer/index.html', 'scripts/pi-launch-build.mjs']) {
+  assert.match(build.sources[source], /^[0-9a-f]{64}$/, source);
+}
+const launch = join(dist, 'launch.node');
+assert.equal(execFileSync('/usr/bin/lipo', ['-archs', launch], { encoding: 'utf8' }).trim(),
+  process.arch === 'arm64' ? 'arm64' : 'x86_64');
+verify(launch, bundleId + '.launch.node');
+assert.match(inspectSignature(launch), /^Signature=adhoc$/m);
 for (const name of ['doro-voice', 'doro-ocr']) {
   const file = join(dist, name);
   const id = bundleId + '.' + name;

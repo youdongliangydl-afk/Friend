@@ -1,14 +1,9 @@
-// The clock starts on the first native show, never while the window is hidden.
-export const launchTiming = { contact: 286, release: 350, rebound: 446, shrink: 480, dock: 896, duration: 960 };
-const { contact, release, rebound, shrink, dock, duration } = launchTiming;
+import { launchPose, launchSampleTimes, launchTiming } from '../launch-plan';
+
+export { launchTiming };
+const { shrink, dock, duration } = launchTiming;
 // Do not spend an entire motion phase on a single delayed display frame.
 const maxFrameStep = 40;
-const mix = (a: number, b: number, t: number) => a + (b - a) * t;
-const unit = (a: number, b: number, ms: number) => Math.min(1, Math.max(0, (ms - a) / (b - a)));
-function ease(start: number, end: number, time: number) {
-  const t = unit(start, end, time);
-  return t * t * (3 - 2 * t);
-}
 
 // Use the real F and d bearings, not the text node's advance width. The word
 // has its own inline typography so this also works before renderer.css loads.
@@ -28,62 +23,22 @@ function artwork(stage: HTMLElement, reduced: boolean) {
   const small = stage.querySelector<SVGPathElement>('#splash-small')!;
   const tall = stage.querySelector<SVGPathElement>('#splash-tall')!;
   const ink = wordMetrics(word);
-  // In the 1024-unit original the handle starts at x=118.1. Leaning the cup
-  // 26.2 degrees places the foam's outer edge at (935.3, 512), on the axis.
-  const handle = (512 - 118.1) / 1024;
-  const rim = (935.3 - 512) / 1024;
   function landing() {
     if (stage.matches(':popover-open')) return null;
     const target = document.querySelector<SVGSVGElement>('.pi-sidebar .pa-brand svg')?.getBoundingClientRect();
     return target && target.width > 0 && target.left >= 0 ? target : null;
   }
   function pose(ms: number, rail: DOMRect | null) {
-    const w = innerWidth, h = innerHeight;
-    const edge = 2;
-    // Two thirds of each original linear dimension. Leave room for the
-    // recoil as well as the entire word on the right of the collision point.
-    const size = Math.min(.435 * w, .57 * h) * 2 / 3;
-    const kick = Math.min(24, size * .08);
-    const scale = Math.min(
-      Math.min(.58 * w, 1.06 * h) * 2 / 3 / ink.width,
-      (w / 2 - edge - kick / 2) / (ink.right - ink.left),
-    );
-    const t = unit(0, contact, ms);
-    const approach = t * t * (2 - t);
-    const recoil = ease(release, rebound, ms);
-    const tilt = ease(84, contact, ms) - recoil;
-    const hit = 26.2 * tilt - 2.8 * (recoil - ease(rebound, 532, ms));
-    const progress = ease(shrink, dock, ms);
-    const centre = w / 2;
-    const baseY = h / 2;
-    const endY = rail ? rail.top + rail.height / 2 : baseY;
-    const endX = rail ? rail.left : centre - (40 + ink.width) / 2;
-    const landingSize = rail?.width ?? 33;
-    const side = mix(size, landingSize, progress);
-    const textScale = mix(scale, 1, progress);
-    const cupX = mix(edge + size * handle, centre - size * rim, approach) - kick * recoil;
-    // Keep the antialiased F edge on its own side of the contact pixel.
-    const fEdge = centre + .125 / devicePixelRatio;
-    const labelX = mix(w - edge - ink.right * scale, fEdge - ink.left * scale, approach) + kick / 2 * recoil;
-    const x = mix(cupX, endX + landingSize / 2, progress);
-    const tx = mix(labelX, endX + landingSize + 7, progress);
-    // Centre the ink, including the handle and the dot over i. In the
-    // upright logo the body is 4.76 SVG units below its rotation centre.
-    const y = mix(baseY - size * (4.76 / 1024) * (1 - tilt), endY, progress);
-    const ty = mix(baseY + .3 * scale, endY, progress);
-    const start = (w - size * .77 - ink.width * scale) / 2;
-    const fade = stage.dataset.ready && !rail ? 1 - ease(635, 857, ms) : 1;
+    const p = launchPose(ms, {
+      width: innerWidth, height: innerHeight, dpr: devicePixelRatio, ink, rail, ready: !!stage.dataset.ready,
+    }, reduced);
+    const rotation = reduced ? '' : ` rotate(${p.hit}deg)`;
     return [
-      { transform: reduced
-        ? `translate(${start + size * handle - 16.5}px,${baseY - 16.5}px) scale(${size / 33})`
-        : `translate(${x - 16.5}px,${y - 16.5}px) rotate(${hit}deg) scale(${side / 33})`, opacity: fade },
-      { transform: reduced
-        ? `translate(${start + size * .77}px,${ty - 16.5}px) scale(${scale})`
-        : `translate(${tx}px,${ty - 16.5}px) scale(${textScale})`, opacity: fade },
-      // Lift both drops clear of the letter as the rim makes contact.
-      { transform: `translate(${112 * tilt}px,${-9 * tilt}px)` },
-      { transform: `translate(${110 * tilt}px,${-32 * tilt}px)` },
-      { opacity: rail ? 1 - ease(871, duration, ms) : fade },
+      { transform: `translate(${p.x - 16.5}px,${p.y - 16.5}px)${rotation} scale(${p.side / 33})`, opacity: p.fade },
+      { transform: `translate(${p.tx}px,${p.ty - 16.5}px) scale(${p.textScale})`, opacity: p.fade },
+      { transform: `translate(${p.smallX}px,${p.smallY}px)` },
+      { transform: `translate(${p.tallX}px,${p.tallY}px)` },
+      { opacity: p.paper },
     ];
   }
 
@@ -99,9 +54,7 @@ function artwork(stage: HTMLElement, reduced: boolean) {
   // transforms and opacity even while React or a synchronous task occupies JS.
   function animate(existing: Animation[]) {
     const rail = landing();
-    const times = new Set<number>(Object.values(launchTiming));
-    for (let ms = 0; ms < duration; ms += 12) times.add(ms);
-    const samples = [...times].sort((a, b) => a - b).map(ms => ({ offset: ms / duration, styles: pose(ms, rail) }));
+    const samples = launchSampleTimes.map(ms => ({ offset: ms / duration, styles: pose(ms, rail) }));
     return parts.map((part, i) => {
       const keys = samples.map(({ offset, styles }) => ({ offset, ...styles[i] }));
       const player = existing[i];
@@ -227,7 +180,7 @@ export function prepareLaunch(theme: string, onFinish?: () => void) {
 export function finishLaunch(error = false) {
   const stage = document.getElementById('friend-launch');
   if (!stage) return;
-  if (stage.hidden) return stage.remove();
+  if (stage.hidden && !stage.hasAttribute('data-native-launch')) return stage.remove();
   if (!stage.dataset.ready) performance.mark('friend-launch-ready');
   stage.dataset.ready = 'true';
   stage.dispatchEvent(new Event(error ? 'launch-error' : 'launch-ready'));

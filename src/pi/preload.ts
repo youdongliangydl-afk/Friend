@@ -1,10 +1,14 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { Bridge } from './shared';
 import { prepareLaunch, playLaunch } from './renderer/launch';
+import { installNativeLaunch } from './renderer/native-launch-client';
 import { widgetURL, widgetLimit, widgetProbe } from './widget';
 // The standalone overlay shares index.html but never receives the main-window flag.
 const launchTheme = process.argv.find(arg => arg.startsWith('--friend-launch='))?.split('=')[1];
-if (launchTheme && window === window.top && !location.search) {
+const coldDocument = window === window.top && !location.search && !process.argv.includes('--friend-companion=overlay');
+if (launchTheme && coldDocument && process.argv.includes('--friend-native-launch')) {
+  installNativeLaunch(ipcRenderer, launchTheme);
+} else if (launchTheme && coldDocument) {
   let shown = false;
   const visibility = (_event: unknown, visible = true) => {
     shown = visible;
