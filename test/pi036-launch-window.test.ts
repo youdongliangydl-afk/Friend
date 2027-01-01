@@ -8,7 +8,7 @@ function coldWindow() {
   const delivered: boolean[] = [];
   let listening = false;
   const contents = Object.assign(new EventEmitter(), {
-    ipc: new EventEmitter(),
+    ipc: new EventEmitter(), mainFrame: {},
     destroyed: false,
     isDestroyed() { return this.destroyed; },
     send(channel: string, value: boolean) {
@@ -89,7 +89,7 @@ test('early completion is scoped to one window and cancels its pending DOM repla
   const first = coldWindow();
   const other = coldWindow();
   first.win.show();
-  first.contents.ipc.emit('pi:launchFinished');
+  first.contents.ipc.emit('pi:launchFinished', { sender: first.contents, senderFrame: first.contents.mainFrame });
   first.win.ready();
   first.win.hide();
   first.win.show();
@@ -117,7 +117,11 @@ for (const reason of ['finish', 'reload', 'crash', 'destroy', 'close'] as const)
     navigate(false);
     navigate(true, true);
     win.show();
-    if (reason === 'finish') contents.ipc.emit('pi:launchFinished');
+    if (reason === 'finish') {
+      contents.ipc.emit('pi:launchFinished', { sender: contents, senderFrame: {} });
+      assert.equal(contents.ipc.listenerCount('pi:launchFinished'), 1);
+      contents.ipc.emit('pi:launchFinished', { sender: contents, senderFrame: contents.mainFrame });
+    }
     if (reason === 'reload') navigate();
     if (reason === 'crash') contents.emit('render-process-gone');
     if (reason === 'destroy') { contents.destroyed = true; contents.emit('destroyed'); }

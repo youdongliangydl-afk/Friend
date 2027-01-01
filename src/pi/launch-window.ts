@@ -1,8 +1,8 @@
-import type { BrowserWindow } from 'electron';
+import type { BrowserWindow, IpcMainEvent } from 'electron';
 
 // Only the first main document owns the launch. Native visibility matters even
 // with backgroundThrottling disabled, when a hidden page can keep receiving rAF.
-export function trackLaunchWindow(win: BrowserWindow) {
+export function trackLaunchWindow(win: BrowserWindow, native?: { visibility(show: boolean): void; dispose(reason?: unknown, input?: unknown): void }) {
   const contents = win.webContents;
   const ipc = contents.ipc;
   let visible = false;
@@ -12,6 +12,7 @@ export function trackLaunchWindow(win: BrowserWindow) {
     if (win.isDestroyed() || contents.isDestroyed()) return dispose();
     if (next === visible && !replay) return;
     visible = next;
+    native?.visibility(visible);
     contents.send('pi:playLaunch', visible);
   }
   function show() {
@@ -29,7 +30,16 @@ export function trackLaunchWindow(win: BrowserWindow) {
     if (initialNavigationSeen) return dispose();
     initialNavigationSeen = true;
   }
+  function finished(event: IpcMainEvent, reason?: unknown, input?: unknown) {
+    if (contents.isDestroyed() || event.sender !== contents || event.senderFrame !== contents.mainFrame) return;
+    native?.dispose(reason, input);
+    unbind();
+  }
   function dispose() {
+    native?.dispose();
+    unbind();
+  }
+  function unbind() {
     win.off('show', show);
     win.off('restore', show);
     win.off('hide', pause);
@@ -39,7 +49,7 @@ export function trackLaunchWindow(win: BrowserWindow) {
     contents.off('did-start-navigation', navigation);
     contents.off('render-process-gone', dispose);
     contents.off('destroyed', dispose);
-    ipc.off('pi:launchFinished', dispose);
+    ipc.off('pi:launchFinished', finished);
   }
 
   win.on('show', show);
@@ -51,5 +61,5 @@ export function trackLaunchWindow(win: BrowserWindow) {
   contents.on('did-start-navigation', navigation);
   contents.once('render-process-gone', dispose);
   contents.once('destroyed', dispose);
-  ipc.once('pi:launchFinished', dispose);
+  ipc.on('pi:launchFinished', finished);
 }

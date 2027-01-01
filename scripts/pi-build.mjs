@@ -16,6 +16,7 @@ import {
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { buildNativeLaunch } from './pi-launch-build.mjs';
 import { packageIdentity } from './pi-package-config.mjs';
 import {
   copyMacPty,
@@ -402,6 +403,7 @@ if (process.platform === 'darwin') {
   outputs.set('Freefall-LICENSE.txt', await readFile(join(root, 'src/pi/native/Freefall/LICENSE.txt')));
   const nativeTemp = await mkdtemp(join(tmpdir(), 'friend-native-'));
   try {
+    outputs.set('launch.node', await buildNativeLaunch(root, nativeTemp, html));
     for (const target of ['Window', 'Voice','Ocr']) {
       const name = 'doro-' + target.toLowerCase();
       const binary = join(nativeTemp, name);

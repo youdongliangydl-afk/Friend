@@ -65,6 +65,7 @@ try {
     'capability-worker.mjs',
     'voice-worker.mjs',
     'delivery-pdf-worker.mjs',
+    'launch.node',
     'doro-window',
     'Freefall-LICENSE.txt',
     'doro-voice',
@@ -124,14 +125,14 @@ try {
   // Both the release and isolated candidates need a verifiable identity.
   build.bundleId = bundleId;
   build.signingMode = signing.mode ?? 'local-certificate';
-  if (candidate) {
-    for (const name of ['doro-voice', 'doro-ocr']) {
-      const file = join(distStage, name);
-      const identifier = bundleId + '.' + name;
-      signAdHoc(file, identifier);
-      execFileSync('/usr/bin/codesign', ['--verify', '--strict', '-R', `=identifier "${identifier}"`, file]);
-      build.files[name] = sha256(await readFile(file));
-    }
+  // Unlike Swift helpers, the addon has no embedded Info.plist. Seal it under
+  // the actual bundle identity for both builds before freezing file hashes.
+  for (const name of ['launch.node', ...(candidate ? ['doro-voice', 'doro-ocr'] : [])]) {
+    const file = join(distStage, name);
+    const identifier = bundleId + '.' + name;
+    signAdHoc(file, identifier);
+    execFileSync('/usr/bin/codesign', ['--verify', '--strict', '-R', `=identifier "${identifier}"`, file]);
+    build.files[name] = sha256(await readFile(file));
   }
   build.runtimePackages = Object.fromEntries(
     [...closure].map(([location, info]) => [location, info.version]),

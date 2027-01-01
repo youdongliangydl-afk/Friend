@@ -53,6 +53,8 @@ import {
   ipcMain,
   nativeImage,
   nativeTheme,
+  screen,
+  systemPreferences,
   clipboard,
   shell,
   session,
@@ -77,6 +79,7 @@ import { wakeConflict } from './shortcut-conflicts';
 import { validateShortcutBindings } from './shortcuts';
 import { createAppPresence } from './app-presence';
 import { trackLaunchWindow } from './launch-window';
+import { attachNativeLaunch, loadNativeLaunch } from './native-launch';
 import { createPiBrowser } from './browser';
 import { createBrowserSettings, validateBrowserClearOptions } from './browser-settings';
 import { buildSessionMarkdown, sessionExportFilename } from './session-export';
@@ -717,6 +720,7 @@ function show() {
       const { theme } = desktopPrefs({ desktop: settings.desktop() });
       if (theme !== 'system') dark = theme === 'dark';
     } catch { /* Let the normal snapshot error surface handle unreadable preferences. */ }
+    const player = coldLaunch ? loadNativeLaunch(() => systemPreferences.getAnimationSettings().prefersReducedMotion) : undefined;
     win = new BrowserWindow({
       title: 'Friend',
       width: 1312,
@@ -729,7 +733,8 @@ function show() {
       show: false,
       webPreferences: {
         preload: join(__dirname, 'preload.cjs'),
-        additionalArguments: coldLaunch ? ['--friend-launch=' + (dark ? 'dark' : 'light')] : [],
+        additionalArguments: coldLaunch ? ['--friend-launch=' + (dark ? 'dark' : 'light'),
+          ...(player ? ['--friend-native-launch'] : [])] : [],
         sandbox: true,
         nodeIntegration: false,
         contextIsolation: true,
@@ -739,7 +744,10 @@ function show() {
       },
     });
     if (coldLaunch) {
-      trackLaunchWindow(win);
+      const first = win;
+      const native = player && attachNativeLaunch(first, player, trusted, dark,
+        () => screen.getDisplayMatching(first.getBounds()).scaleFactor, markStartup);
+      trackLaunchWindow(first, native);
       coldLaunch = false;
     }
     markStartup('created');

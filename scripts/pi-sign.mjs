@@ -136,14 +136,19 @@ export async function signBundle(bundle, {
     'prebuilds',
     'darwin-' + process.arch,
   );
-  const nativeBinaries = computer ? [] : [join(pty, 'pty.node'), join(pty, 'spawn-helper')];
+  const launch = join(bundle, 'Contents', 'Resources', 'app', 'dist-pi', 'launch.node');
+  const nativeBinaries = computer ? [] : [join(pty, 'pty.node'), join(pty, 'spawn-helper'), launch];
+  const verifyNative = (binary) => execFileSync('/usr/bin/codesign', [
+    '--verify', '--strict', ...(binary === launch ? ['-R', `=identifier "${identifier}.launch.node"`] : []), binary,
+  ], { stdio: 'pipe' });
   if (!computer) await access(nativeBinaries[1], constants.X_OK);
   for (const binary of nativeBinaries) {
     // Preserve a valid N-API prebuild signature. Sign unsigned native payloads before
     // sealing the enclosing app, without changing the installed npm dependency.
     try {
-      execFileSync('/usr/bin/codesign', ['--verify', '--strict', binary], { stdio: 'pipe' });
-    } catch {
+      verifyNative(binary);
+    } catch (error) {
+      if (binary === launch) throw error; // Already sealed and hashed. Never repair it here.
       signAdHoc(binary);
     }
   }
@@ -151,6 +156,7 @@ export async function signBundle(bundle, {
     signAdHoc(bundle, undefined, true);
     execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', '-R',
       `=identifier "${identifier}"`, bundle], { stdio: 'inherit' });
+    nativeBinaries.forEach(verifyNative);
     return;
   }
   if (mode !== 'local-certificate') throw new Error('Unknown Friend signing mode.');
@@ -187,9 +193,7 @@ export async function signBundle(bundle, {
     execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', '-R', requirement, bundle], {
       stdio: 'inherit',
     });
-    for (const binary of nativeBinaries) {
-      execFileSync('/usr/bin/codesign', ['--verify', '--strict', binary], { stdio: 'inherit' });
-    }
+    nativeBinaries.forEach(verifyNative);
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
