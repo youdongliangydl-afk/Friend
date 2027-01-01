@@ -149,7 +149,11 @@ test('a conflicting deletion and a cancelled command leave recoverable candidate
   const controller = new AbortController();
   const working = coding.call('run_shell', { command: 'printf partial > pending.txt; sleep 10' }, controller.signal);
   const root = coding.projectExecution!.recoveryRoot;
-  await until(() => readdirSync(root).find((name) => existsSync(join(root, name, 'draft', 'pending.txt'))));
+  // Shell redirection creates the file before printf has written the recoverable bytes.
+  await until(() => readdirSync(root).find((name) => {
+    const pending = join(root, name, 'draft', 'pending.txt');
+    return existsSync(pending) && readFileSync(pending, 'utf8') === 'partial';
+  }));
   controller.abort();
   const stopped = await working;
   assert.equal(stopped.details.status, 'cancelled');
