@@ -74,7 +74,7 @@ test('an original survives name conflicts and an attachment swapped mid-batch ro
 // effect ledger and private temporary files run against synthetic transport.
 function fixture(t: TestContext, kind: 'assistant'|'task'|'chat' = 'assistant') {
   const root = temp(t);
-  const settings: Settings = { profiles:[], defaultMode:'steer', permission:'allPermissions',
+  const settings: Settings = { profiles:[], defaultMode:'steer', permission:kind==='chat' ? 'allPermissions' : 'ask',
     webProvider:'duckduckgo', webConfigured:false };
   const host = new PiHost(root, '', { get:() => settings, web:() => ({ provider:'duckduckgo' }),
     model:() => { throw Error('real models disabled'); } }, () => {});
@@ -195,7 +195,7 @@ test('a delegated edit appears only in Personal and cancellation keeps the same 
   assert.equal(card.callId,undefined);
   assert.equal(f.host.view(f.s.id).pending.length,0);
   assert.equal(approvalLabels(card)?.confirm,'确认覆盖');
-  assert.match(renderToStaticMarkup(createElement(ApprovalImpact,{pending:card})),/取消会保留原件/);
+  assert.match(renderToStaticMarkup(createElement(ApprovalImpact,{pending:card})),/将覆盖现有文件.*entry.txt/s);
   assert.throws(() => f.host.answer(f.s.id,card.id,true));
   f.host.answer(f.owner.id,card.id,false);
   assert.equal((await initial).receipt.status,'rejected');

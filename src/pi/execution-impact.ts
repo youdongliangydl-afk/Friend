@@ -67,7 +67,8 @@ function objectReferences(input: unknown): string[] {
 function objectReference(input: unknown): string | undefined {
   const record = object(input);
   if (!record) return Array.isArray(input) ? undefined : labels(input)[0];
-  return pick(fields(record), ['path', 'filePath', 'id', 'fileId', 'documentId', 'recordId', 'resourceId', 'name'])[0];
+  return pick(fields(record), ['path', 'filePath', 'id', 'fileId', 'documentId', 'recordId', 'resourceId',
+    'accountId', 'email', 'address', 'name'])[0];
 }
 
 /** One identity per actual object. A path and its parent folder or metadata do not add another object. */
@@ -133,7 +134,7 @@ function moneyParts(current: Fields, connectorCurrency: string | undefined) {
 /** Work in decimal digits: no division or rounding can lose the authorised minor amount. */
 function formatMoney(value: unknown, unit: MoneyUnit, precision: number | undefined): {label: string; decimal?: string} {
   const raw = typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
-  const fallback = [raw, unit === 'minor' ? '最小单位' : unit === 'cents' ? 'cents' : ''].filter(Boolean).join(' ');
+  const fallback = raw ? [raw, unit === 'minor' ? '最小单位' : unit === 'cents' ? 'cents' : ''].filter(Boolean).join(' ') : '';
   if (!/^\d+(?:\.\d+)?$/.test(raw) || !/[1-9]/.test(raw) || precision === undefined) return { label: fallback };
   const [major, fraction = ''] = raw.split('.');
   const integer = major.replace(/^0+(?=\d)/, '');
@@ -209,6 +210,8 @@ function mutationEffects(current: Fields, tool: Set<string>, connector: string):
   const selector = values(current, ['filter', 'selection']).map(object).find(value => value !== undefined);
   const allSelected = !!selector && flagged(fields(selector), ['all', 'allItems', 'allResources']);
   const objects = affectedTargets(current);
+  const realObject = [...objects, ...pick(current, ['folder', 'folderId', 'directory', 'project', 'workspaceId',
+    'workspace', 'repository', 'organization', 'org', 'team', 'bucket'])].some(value => voiceLabel(value) && !equals([value], broadTargets));
   const target = [...new Set([...resources, ...audience, ...scope, ...(allSelected ? ['全部'] : [])])].join('、') || connector;
   const resource = objects.length > 0 || resources.length > 0 || scope.length > 0 || allSelected;
   const broad = equals([...objects, ...scope], broadTargets) ||
@@ -221,11 +224,11 @@ function mutationEffects(current: Fields, tool: Set<string>, connector: string):
   const accountPair = destinationAccounts.length > 0 && sourceAccounts.some(source => !destinationAccounts.includes(source));
   const transfer = is(['transfer', 'wire', 'pay', 'charge', 'capture', 'payout', 'withdraw', 'refund', 'disburse']) ||
     is(['payment']) && is(['execute', 'submit', 'send']);
-  const payment = moneyAmount(current);
+  const payment = accountPair || transfer ? moneyAmount(current) : undefined;
   const paymentReference = pick(current, ['paymentId', 'invoiceId', 'orderId']).length > 0;
   const financialConnector = has(words(connector.split('/')[0]), ['payment', 'payments', 'billing', 'finance', 'bank', 'banking', 'wallet']);
-  if (accountPair && payment.available || transfer && (payment.available || paymentReference ||
-      financialConnector && (resource || to.length > 0 || from.length > 0))) {
+  if (payment && (accountPair && payment.available || transfer && (payment.available || paymentReference ||
+      financialConnector && (resource || to.length > 0 || from.length > 0)))) {
     const recipients = to.length ? to.join('、') : '收款对象待核对';
     const route = from.length ? `${from.join('、')} → ${recipients}` : recipients;
     const unsafe = !payment.safe || to.length !== 1 || !voiceLabel(to[0]) || from.length > 1 || from.some(value => !voiceLabel(value));
@@ -268,7 +271,8 @@ function mutationEffects(current: Fields, tool: Set<string>, connector: string):
       effects.push({ kind: 'publish', target, public: true, sensitive });
   }
 
-  return effects.map(effect => effect.target === connector || !voiceLabel(effect.target) ? { ...effect, voiceUnsafe: true } : effect);
+  return effects.map(effect => effect.target === connector || !voiceLabel(effect.target) ||
+    (effect.kind !== 'transfer' && !realObject) ? { ...effect, voiceUnsafe: true } : effect);
 }
 
 function distinctEffects(effects: ActionEffect[]): ActionEffect[] {
@@ -336,7 +340,8 @@ export function requestEffects(req: Pending, workspace: string): ActionEffect[] 
   const target = req.target || workspace;
   if (shellTools.has(req.tool ?? '')) return inspectShell(req.detail, resolve(workspace, target), { workspace }).effects;
   if (req.tool === 'mcp_call') return mcpEffects(req, target);
-  if (req.risk === 'delete') return [{ kind: 'remove', target, irreversible: true }];
+  if (req.risk === 'delete') return [{ kind: 'remove', target, irreversible: true,
+    ...((!req.target || !voiceLabel(req.target)) && { voiceUnsafe: true }) }];
   if (req.tool === 'browser_fill') return [{ kind: 'write', target }];
   if (browserReads.has(req.tool ?? '')) return [{ kind: 'read', target }];
   // project_publish integrates a private draft into Work with a separate

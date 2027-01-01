@@ -42,7 +42,7 @@ test('a mixed MCP batch identifies the actual funds and permissions', () => {
   const effects = critical(call('business/batch', payload));
   assert.equal(effects.length, 2);
   assert.deepEqual(effects.find(effect => effect.kind === 'transfer'), {
-    kind: 'transfer', money: true, target: 'A → B · 28.50 · CNY',
+    kind: 'transfer', money: true, target: 'A → B · 28.50 CNY',
   });
   assert.match(effects.find(effect => effect.kind === 'permission')!.target, /生产项目.*maintainer@example.org/);
   assert.equal(mcpActionEffects('business', 'batch', payload).filter(criticalEffect).length, 2);
@@ -53,10 +53,57 @@ test('permanent old export removal keeps each path and trash remains reversible'
   const effects = critical(call('files/delete_files', args));
   assert.deepEqual(effects.map(({ kind, target, irreversible }) => [kind, target, irreversible]),
     [['remove', args.paths[0], true], ['remove', args.paths[1], true]]);
+  assert.ok(effects.every(effect => effect.unit === '份文件' && effect.voiceUnsafe !== true));
   const recycled = call('files/move_to_trash', { folder: args.folder, paths: args.paths });
   assert.equal(critical(recycled).length, 0);
   assert.ok(requestEffects(recycled, workspace).every(effect => effect.kind === 'remove' && !effect.irreversible));
   assert.equal(critical(call('files/delete_files', { folder: args.folder, paths: args.paths, mode: 'trash' })).length, 0);
+});
+
+test('record deletion preserves each exact record target with the record count unit', () => {
+  const recordIds = ['一', '二', '三', '四'];
+  const effects = critical(call('files/delete_records', { recordIds, permanent: true }));
+  assert.deepEqual(effects.map(({ target, unit }) => [target, unit]), recordIds.map(id => [id, '项']));
+  assert.ok(effects.every(effect => effect.voiceUnsafe !== true));
+  const [unknown] = critical(call('files/delete_records', { filter: { all: true }, permanent: true }));
+  assert.equal(unknown.voiceUnsafe, true);
+  const [truncated] = critical(call('files/delete_records', { recordIds: ['合同…'], permanent: true }));
+  assert.equal(truncated.voiceUnsafe, true);
+});
+
+test('cent and minor amounts retain exact denomination and precision', () => {
+  const payment = (args: Record<string, unknown>) => critical(call('payments/pay', { to: 'TEST PAYEE', ...args }))[0];
+  assert.deepEqual(payment({ amountCents: 1234, currency: 'USD' }), {
+    kind: 'transfer', target: 'TEST PAYEE · 12.34 USD', money: true,
+  });
+  assert.equal(payment({ amountCents: 1230, currency: 'USD' }).target, 'TEST PAYEE · 12.30 USD');
+  assert.equal(payment({ amountMinor: '1234', currency: 'KWD' }).target, 'TEST PAYEE · 1.234 KWD');
+  assert.equal(payment({ amountMinor: 1234, currency: 'JPY' }).target, 'TEST PAYEE · 1234 JPY');
+  assert.equal(payment({ amountMinor: '90071992547409931234', currency: 'USD' }).target,
+    'TEST PAYEE · 900719925474099312.34 USD');
+  assert.equal(payment({ amount: { minorUnits: 1234, currency: 'USD' } }).target, 'TEST PAYEE · 12.34 USD');
+  const unknown = payment({ amountMinor: 1234, currency: 'XZZ' });
+  assert.equal(unknown.target, 'TEST PAYEE · 1234 最小单位 XZZ');
+  assert.equal(unknown.voiceUnsafe, true);
+  assert.equal(payment({ amountMinor: 1234 }).target, 'TEST PAYEE · 1234 最小单位');
+  assert.equal(payment({ amountMinor: 1234 }).voiceUnsafe, true);
+  assert.equal(payment({ amountCents: 1234, amount: 30, currency: 'USD' }).voiceUnsafe, true);
+});
+
+test('incomplete or shared-total payment keeps the critical decision and disables voice approval', () => {
+  const affects = (args: Record<string, unknown>) => critical(call('payments/pay', args));
+  assert.equal(affects({ amount: 12.34, currency: 'USD' })[0].voiceUnsafe, true);
+  assert.equal(affects({ to: '支付方', currency: 'USD' })[0].voiceUnsafe, true);
+  assert.equal(affects({ to: '支付…', amount: 12.34, currency: 'USD' })[0].voiceUnsafe, true);
+  const [shared, next] = affects({ recipients: ['A', 'B'], amountCents: 1234, currency: 'USD' });
+  assert.equal(next, undefined);
+  assert.equal(shared.target, 'A、B · 12.34 USD');
+  assert.equal(shared.voiceUnsafe, true);
+  const distinct = affects({ operations: [
+    { action: 'pay', to: 'A', amountCents: 1234, currency: 'USD' },
+    { action: 'pay', to: 'B', amountCents: 2345, currency: 'USD' },
+  ] });
+  assert.deepEqual(distinct.map(effect => effect.target), ['A · 12.34 USD', 'B · 23.45 USD']);
 });
 
 test('public sensitive content requires confirmation; private and non-sensitive sharing do not', () => {

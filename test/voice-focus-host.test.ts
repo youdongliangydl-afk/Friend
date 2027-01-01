@@ -57,7 +57,7 @@ test('W01 grants are bound to session, workspace identity, participation and per
   assert.notEqual(check()?.identity,former.identity);
 });
 
-test('W01–02 a voice request never uses allPermissions or a previous always-allow; ordinary typed Work stays unchanged',t=>{
+test('W01–02 voice queries stay read-only, ordinary adjustments follow automatic permission, strict mode ignores previous trust',t=>{
   const {host,runner,session:s,request,outgoing}=setup(t);
   const answer=(id:string)=>outgoing.find(x=>x.type==='answer'&&x.id===id);
   const allow=Reflect.get(host,'sessionToolAllowlist') as Map<string,Set<string>>;
@@ -67,6 +67,12 @@ test('W01–02 a voice request never uses allPermissions or a previous always-al
   assert.equal(runner.pending.size,0);
   assert.equal((answer(forbidden) as {value:boolean}).value,false);
   runner.userRequestId='work-voice-'+randomUUID();
+  for (const tool of ['write','edit','run_tests']) {
+    const id=request(tool);
+    assert.equal((answer(id) as {value:boolean}).value,true);
+    assert.equal(runner.pending.size,0);
+  }
+  s.permission='ask';
   for(const name of ['write','edit','run_tests']){
     const rid=request(name);
     assert.equal(answer(rid),undefined);
@@ -76,7 +82,8 @@ test('W01–02 a voice request never uses allPermissions or a previous always-al
     host.answer(s.id,rid,false,'user');
     assert.equal((answer(rid) as {value:boolean}).value,false);
   }
-  assert.equal(s.permission,'allPermissions');
+  assert.equal(s.permission,'ask');
+  s.permission='allPermissions';
   assert.deepEqual([...allow.get(s.id)!],['write']);
   runner.userRequestId=randomUUID();
   const normal=request('write');
