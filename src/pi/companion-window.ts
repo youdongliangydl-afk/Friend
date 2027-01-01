@@ -62,7 +62,7 @@ export type CompanionWindowOptions = {
   pickFiles: (owner: string, parent: BrowserWindow) => Promise<string[]>;
 };
 
-type Scope = { owner: string; generation: number; abort: AbortController; sending?: boolean; ticketDecision?: boolean };
+type Scope = { owner: string; generation: number; presented: boolean; abort: AbortController; sending?: boolean; ticketDecision?: boolean };
 type Choice = { view: CompanionWindowChoice } & (
   | { kind: 'window'; target: SenseWindow }
   | { kind: ExternalChoiceKind; key: string }
@@ -213,7 +213,7 @@ export class CompanionWindow {
 
   private visibleOwner() {
     const owner = this.owner;
-    if (owner && this.scope?.owner === owner && this.win && !this.win.isDestroyed() && this.win.isVisible()) return owner;
+    if (owner && this.scope?.presented && this.scope.owner === owner && this.win && !this.win.isDestroyed() && this.win.isVisible()) return owner;
   }
 
   private check(scope: Scope, requireVisible: boolean) {
@@ -273,8 +273,16 @@ export class CompanionWindow {
       event.preventDefault();
       this.close();
     });
-    win.on('hide', () => { this.deactivate(); this.emit('pi:companionWindowChanged'); });
-    win.on('blur', () => this.cancelDictation());
+    win.on('hide', () => {
+      // Native notifications can trail a close/reopen. Only the current,
+      // already presented window can lose its visible registration.
+      if (win !== this.win || win.isDestroyed() || !this.scope?.presented || win.isVisible()) return;
+      this.deactivate();
+      this.emit('pi:companionWindowChanged');
+    });
+    win.on('blur', () => {
+      if (win === this.win && !win.isDestroyed() && !win.isFocused()) this.cancelDictation();
+    });
     win.on('closed', () => {
       if (this.win !== win) return;
       this.win = undefined;
@@ -292,7 +300,7 @@ export class CompanionWindow {
       if (this.visibleOwner() === owner) this.win?.focus();
       return;
     }
-    const scope = this.scope = { owner, generation: ++this.generation, abort: new AbortController() };
+    const scope: Scope = this.scope = { owner, generation: ++this.generation, presented: false, abort: new AbortController() };
     this.transfer = undefined;
     this.passive = passive;
     if (this.draft?.owner !== owner) this.draft = { owner, text: '', generation: scope.generation, files: [] };
@@ -320,7 +328,10 @@ export class CompanionWindow {
       this.area = this.runtime.screen.getDisplayNearestPoint(this.runtime.screen.getCursorScreenPoint()).workArea;
       win.setBounds(overlayBounds(this.area, passive ? 'compact' : 'editor', 68));
       if (passive) win.showInactive();
-      else { win.show(); win.focus(); }
+      else win.show();
+      this.check(scope, false);
+      scope.presented = true;
+      if (!passive) win.focus();
       this.emit('pi:companionWindowChanged');
     } catch {
       if (scope === this.scope) {

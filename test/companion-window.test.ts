@@ -42,6 +42,7 @@ function fixture(overrides: Partial<CompanionWindowOptions> & {
   let audio: ((event: ContinuousAudioEvent) => void) | undefined;
   let closes = 0, mutes=0;
   const controls = {
+    window: () => win!,
     closes: () => closes, mutes:()=>mutes,
     audio: (event: ContinuousAudioEvent) => audio?.(event),
     focus: (focused:boolean) => { win!.focused = focused; },
@@ -883,3 +884,112 @@ for (const from of ['overlay','main','both'] as const) {
     assert.equal(f.popup.isVoiceActive,false);
   });
 }
+
+for (const origin of ['overlay','main'] as const) {
+  test('036-V late native hide after reopening cannot detach the muted '+origin+' call', async t=>{
+    const f=fixture();
+    t.after(()=>{f.calls.service.close();f.popup.dispose()});
+    await f.popup.open();
+    let generation=(await f.view()).generation;
+    await f.request({op:'draft',generation,text:'留在草稿里'});
+    const win=f.controls.window(), token=randomUUID(), observer=randomUUID();
+    const mainEvents:VoiceSignal[]=[];
+    const main={visible:()=>true,focused:()=>true,emit:(event:VoiceSignal)=>mainEvents.push(event)};
+    const keys={ownerId:firstOwner,token,observer};
+    const overlay=(op:'start'|'resume'|'finish')=>f.popup.voiceCommand(f.sender(),{...keys,generation,observer:f.observer,op});
+    await f.calls.command('main',{...keys,op:'observe',token:observer},main);
+    if(origin==='main')await f.calls.command('main',{...keys,op:'start'},main);
+    else await overlay('start');
+    const start=mainEvents.find(e=>e.type==='joined')!;
+    f.controls.audio({type:'speech'});
+    f.controls.audio({type:'partial',text:'先看这份'});
+    for(let i=0;i<3;i++){
+      f.popup.close();
+      const opening=f.popup.open();
+      // A preceding notification can also arrive while open() awaits its renderer.
+      if(i===1&&origin==='main')win.emit('hide');
+      await opening;
+      const view=await f.view();
+      assert.ok(view.open);
+      assert.equal(view.draft,'留在草稿里');
+      generation=view.generation;
+      assert.equal(f.signals.findLast(e=>e.type==='joined')?.startedAt,start.startedAt);
+      assert.equal(f.signals.findLast(e=>e.type==='state')?.subtitle,'先看这份');
+    }
+    assert.equal(generation,4);
+    f.controls.focus(false);
+    win.emit('blur');
+    await f.calls.command('main',{...keys,op:'mute'},main);
+    const before=f.signals.length;
+    assert.equal(f.signals.at(-1)?.type,'state');
+    assert.equal(f.signals.findLast(e=>e.type==='state')?.mode,'muted');
+    // QA13 h9555c60f: hide(visible=true), show(visible=true) after mute.
+    assert.equal(win.isVisible(),true);
+    win.emit('hide');
+    win.emit('show');
+    const current=(await f.request({op:'view'})).view;
+    assert.equal(current.open,true);
+    assert.equal(current.generation,generation);
+    assert.equal(current.draft,'留在草稿里');
+    assert.equal(f.calls.visible('overlay',firstOwner),true);
+    assert.equal(f.signals.length,before);
+    assert.equal(f.controls.mutes(),1);
+    assert.equal(f.controls.closes(),0);
+    assert.equal(f.submissions.length,0);
+    f.controls.focus(true);
+    await overlay('resume');
+    for(const events of [f.signals,mainEvents]){
+      assert.equal(events.findLast(e=>e.type==='state')?.mode,'listening');
+      assert.deepEqual([...new Set(events.map(e=>e.token))],[token]);
+    }
+    if(origin==='overlay')await f.calls.command('main',{...keys,op:'finish'},main);
+    else await overlay('finish');
+    assert.equal(f.controls.closes(),1);
+    assert.equal(f.calls.service.active,false);
+    for(const events of [f.signals,mainEvents])assert.equal(events.findLast(e=>e.type==='state')?.mode,'ended');
+  });
+}
+
+test('036-V real native hide of the last visible view detaches and mutes only once',async t=>{
+  const f=fixture();
+  t.after(()=>{f.calls.service.close();f.popup.dispose()});
+  await f.popup.open();
+  const {generation}=await f.view();
+  const keys={generation,observer:f.observer,token:randomUUID(),ownerId:firstOwner};
+  await f.popup.voiceCommand(f.sender(),{...keys,op:'start'});
+  const win=f.controls.window();
+  win.hide();
+  win.emit('hide');
+  assert.equal((await f.request({op:'view'})).view.open,false);
+  assert.equal(f.controls.mutes(),1);
+  assert.equal(f.calls.visible('overlay',firstOwner),false);
+  await assert.rejects(f.popup.voiceCommand(f.sender(),{...keys,op:'resume'}));
+  await f.popup.open();
+  const next=await f.view();
+  assert.ok(next.generation>generation);
+  assert.equal(f.signals.findLast(e=>e.type==='state')?.mode,'muted');
+  await assert.rejects(f.popup.voiceCommand(f.sender(),{...keys,op:'resume'}));
+});
+
+test('036-V stale blur cannot cancel new dictation, actual loss of focus cancels it',async t=>{
+  let complete!:(result:{text:string})=>void;
+  const actions:string[]=[];
+  const f=fixture({dictate:async action=>{
+    actions.push(action.action);
+    if(action.action==='start')return new Promise(resolve=>{complete=resolve});
+    return {};
+  }});
+  t.after(()=>f.popup.dispose());
+  await f.popup.open();
+  const generation=(await f.view()).generation;
+  const run=f.popup.dictate(f.sender(),{generation,ownerId:firstOwner,token:randomUUID(),action:'start'});
+  const win=f.controls.window();
+  win.emit('blur');
+  assert.equal(f.popup.isDictating,true);
+  f.controls.focus(false);
+  win.emit('blur');
+  assert.equal(f.popup.isDictating,false);
+  complete({text:'已经失焦'});
+  assert.deepEqual(await run,{});
+  assert.deepEqual(actions,['start','cancel']);
+});
