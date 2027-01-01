@@ -4,11 +4,17 @@
 
 <a id="开发版体验"></a>
 
-## 0.90.0 使用要点
+## 0.91.0 使用要点
 
-在 Apple Silicon Mac 上可直接[下载安装](#下载安装)，也可以[从源码启动](#从源码启动)。[查看 v0.90.0 更新说明](https://github.com/youdongliangydl-afk/Friend/releases/tag/v0.90.0)
+在 Apple Silicon Mac 上可直接[下载安装](#下载安装)，也可以[从源码启动](#从源码启动)。[查看 v0.91.0 更新说明](https://github.com/youdongliangydl-afk/Friend/releases/tag/v0.91.0)
 
-在侧栏切换 Personal 与 Work。切换模式时，原会话、草稿和阅读位置会保留，运行中的任务继续执行。
+侧栏提供 Work、Personal 和 Bots 三个入口。用 Work 处理项目，用 Personal 协调日常事务，用 Bots 组织讨论和分工。切换后，原会话和草稿会保留。
+
+- **Work**　打开工作台的「Git」，可以查看当前未提交的文件和提交历史。选择某次提交后，原面板显示这次提交的差异。点左上角的「提交历史」返回原列表。
+- **Personal**　收到改约时，可在同一行看新草稿、换个时间、暂不回复或停止跟进。报名提醒卡显示人数条件、资料来源和截止时间。
+- **Bots**　为成员设置职责，创建讨论组并选择可以使用的资料。点名让成员核对具体问题，选定方案后可在群文件里查看交付版本。
+
+一条回复完成后，有适合图示或演示的内容时，原文上方会出现「图稿」或「视频」。首次点击才开始生成。在图稿或暂停的视频上划线，可以带着引用继续追问。
 
 ### 连接模型
 
@@ -86,7 +92,7 @@ Work 左栏第一行是「新建会话」。第二行从左到右是搜索、插
 
 ## 下载安装
 
-下载 [Friend-0.90.0-macOS-arm64.zip](https://github.com/youdongliangydl-afk/Friend/releases/download/v0.90.0/Friend-0.90.0-macOS-arm64.zip) 和 [SHA256SUMS.txt](https://github.com/youdongliangydl-afk/Friend/releases/download/v0.90.0/SHA256SUMS.txt)，将它们放在同一目录。在这个目录打开终端，执行下面的命令。
+下载 [Friend-0.91.0-macOS-arm64.zip](https://github.com/youdongliangydl-afk/Friend/releases/download/v0.91.0/Friend-0.91.0-macOS-arm64.zip) 和 [SHA256SUMS.txt](https://github.com/youdongliangydl-afk/Friend/releases/download/v0.91.0/SHA256SUMS.txt)，将它们放在同一目录。在这个目录打开终端，执行下面的命令。
 
 ```sh
 shasum -a 256 -c SHA256SUMS.txt
@@ -144,7 +150,7 @@ Friend 内置 [Freefall 原生操作组件](https://github.com/walidboulanouar/f
 | 输入框的加号 | 默认直接沟通。选「规划」后直接描述任务，点摘要在右侧阅读 Markdown 计划。选「目标」可写明验收条件。计划确认和具体工具审批分别生效。 |
 | 运行中的输入框 | 在「设置 → 输入与快捷键」选择引导或排队。默认 Enter 按设置发送，⌘ ⇧ Enter 用另一种方式，⇧ Enter 换行。三者均可更改。停止按钮和发送按钮会随输入内容切换。 |
 | 会话标题旁的「···」 | 在允许切换时选择会话模式或主助理。标准模式直接使用工具，PTC 还可在 Pi 沙箱中编排工具调用，例如合并多份库存表再去重。 |
-| 「工作台 → Git」 | 查看当前工作树的暂存、未暂存和新增文件。提交历史按页浏览，手动点选一笔查看文件与差异。 |
+| 「工作台 → Git」 | 查看当前工作树的暂存、未暂存和新增文件。在「提交历史」中向下浏览更早的记录。选中一笔提交后可在同一面板查看文件与差异。 |
 | 「对话 → 检查记录」 | 查看已有测试或命令的结果。记录有文件位置时可以跳转，有视口和区域坐标时才会显示位置示意。需要核实时先确认实际结果，避免重复操作。 |
 | 「网页」 | 先在「文件」打开 HTML。静态预览只展示内联内容，不运行脚本或加载外部资源。可以切换预览宽度查看不同屏幕下的布局。 |
 | 「工作台」 | 可以打开网页、终端、文件、Git 和侧边对话。指针停在标签行时可滚动查看更多，聚焦后可用左右方向键移动。点右上角放大按钮让工作台占用对话区，点还原回到原分栏。通过当前会话菜单打开终端或网页。 |
@@ -157,7 +163,7 @@ Friend 内置 [Freefall 原生操作组件](https://github.com/walidboulanouar/f
 准备 Mac、Git、Node.js 24 或更高版本、npm 和 Apple 命令行工具。若缺少命令行工具，先运行 `xcode-select --install`。
 
 ```sh
-git clone --branch v0.90.0 https://github.com/youdongliangydl-afk/Friend.git
+git clone --branch v0.91.0 https://github.com/youdongliangydl-afk/Friend.git
 cd Friend
 npm ci
 npm start

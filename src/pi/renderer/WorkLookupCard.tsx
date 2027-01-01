@@ -62,7 +62,7 @@ export function WorkLookupCard({ row, act }: {
       </div><div className="work-lookup-actions">{action('cancel', '取消')}</div></>;
       break;
     case 'permit':
-      body = <><strong>授权核对测试</strong><Target target={card.target} />
+      body = <><strong>核对{card.target.subject ? card.target.subject + '的' : '项目'}测试</strong><Target target={card.target} />
         <small>{card.file}{card.viewport && ' · ' + card.viewport.join(' × ') + ' px'}</small>
         <div className="work-lookup-actions">{action('cancel', '取消')}{action('permit', '仅允许这一次', true)}</div></>;
       break;
@@ -95,7 +95,7 @@ export function WorkLookupCard({ row, act }: {
       break;
   }
 
-  return <section className="work-lookup-card">
+  return <section className="work-lookup-card" data-state={card.state}>
     {body}{token && errorToken === token && <p role="status">操作失败，请重试</p>}
   </section>;
 }

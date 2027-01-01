@@ -72,6 +72,8 @@ function Followup({ item, view, run }: Omit<Props, 'receiptId'> & { item: ReplyW
     });
   }
   const isAgreed = state === 'agreed';
+  const showActions = canCorrect && !editing;
+  const stop = open && <button type="button" className={plain} disabled={busy} onClick={() => act('stop')}>停止跟进</button>;
   const reason = item.reason && (pauseReason.get(item.reason) ?? item.reason);
   return <section className="personal-reply-watch" aria-label="邀约跟进" aria-busy={busy}>
     {state === 'offer' ? <>
@@ -91,22 +93,30 @@ function Followup({ item, view, run }: Omit<Props, 'receiptId'> & { item: ReplyW
         <button type="button" className={plain} disabled={busy} onClick={() => act('decline')}>不用了</button>
       </div>
     </> : state === 'declined' ? <p>未开启跟进</p> : <>
-      <h3>{state === 'expired' ? item.title + ' · 尚未约好' : state === 'stopped' ? '已停止跟进' :
+      <header className="personal-reply-watch__header"><h3>{state === 'expired' ? item.title + ' · 尚未约好' : state === 'stopped' ? '已停止跟进' :
         state === 'paused' ? '已暂停跟进' : state === 'reschedule' && correction ? '改约 ' + correction.time :
         isAgreed ? '已约好' : state === 'received' ? '已回复 · 待确认' : '等' + recipient + '确认'}</h3>
+        {state === 'reschedule' && cutoff && <span>{cutoff.label} {cutoff.action}</span>}
+      </header>
       {isAgreed && item.appointment && <p role="status">{item.appointment}</p>}
       {state === 'expired' && deadline && <p>{time.format(deadline)} 截止</p>}
       {state === 'paused' && reason && <p>{reason}</p>}
-      {state === 'reschedule' && cutoff && <p>{cutoff.action} {cutoff.label} · {
-        cutoff.gap > 0 ? '只剩 ' + cutoff.gap + ' 分钟' : cutoff.gap === 0 ? '没有余量' : '晚 ' + Math.abs(cutoff.gap) + ' 分钟'
-      }</p>}
-      {item.quote && state !== 'paused' && <blockquote>{item.quote}</blockquote>}
-      {(obsolete || item.oldDraftStopped) && <p role="status">旧稿已失效</p>}
+      {state === 'reschedule' && (cutoff || item.quote) && <div className="personal-reply-watch__facts">
+        {cutoff && <strong>{cutoff.gap > 0 ? '间隔 ' + cutoff.gap + ' 分钟' :
+          cutoff.gap === 0 ? '没有余量' : '晚 ' + Math.abs(cutoff.gap) + ' 分钟'}</strong>}
+        {item.quote && <details className="personal-reply-watch__quote">
+          <summary>对方原话</summary>
+          <blockquote>{item.quote}</blockquote>
+        </details>}
+      </div>}
+      {item.quote && state !== 'paused' && state !== 'reschedule' && <blockquote>{item.quote}</blockquote>}
+      {(obsolete || item.oldDraftStopped) && (!showActions || !correction) && <p role="status">旧稿已失效</p>}
       {open && state !== 'paused' && !item.quote && deadline && <time dateTime={new Date(deadline).toISOString()}>{time.format(deadline)} 截止</time>}
-      {canCorrect && !editing && <div className="personal-reply-watch__actions">
-        <button type="button" className={primary} disabled={busy} onClick={() => showDraft(false)}>查看新稿</button>
+      {showActions && <div className="personal-reply-watch__actions personal-reply-watch__actions--reschedule">
+        <button type="button" className={primary} disabled={busy} onClick={() => showDraft(false)}>看新草稿</button>
         <button type="button" className={button} disabled={busy} onClick={() => showDraft(true)}>换个时间</button>
         <button type="button" className={plain} disabled={busy} onClick={() => act('skip')}>暂不回复</button>
+        {stop}
       </div>}
       {canCorrect && editing && <div className="personal-reply-watch__draft">
         <strong>给{recipient} · 未发送</strong>
@@ -125,7 +135,7 @@ function Followup({ item, view, run }: Omit<Props, 'receiptId'> & { item: ReplyW
         onCancel={() => setDraft(undefined)}/>}
       <div className="personal-reply-watch__actions">
         {state === 'paused' && <button type="button" className={primary} disabled={busy} onClick={() => act('resume')}>恢复跟进</button>}
-        {open && <button type="button" className={plain} disabled={busy} onClick={() => act('stop')}>停止跟进</button>}
+        {!showActions && stop}
         {state === 'expired' && <button type="button" className={button} disabled={busy} onClick={() => act('renew')}>重新核对范围</button>}
       </div>
     </>}

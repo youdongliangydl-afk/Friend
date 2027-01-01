@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import './FreefallTicket.css';
 import type { OverlayOperation } from '../companion-window-contract';
 import type { FreefallTicketPermission } from '../doro-mac-types';
 import { permissionDeadline, usePermissionExpired } from './DesktopScope';
@@ -27,25 +28,23 @@ export function TicketReview({ operation, allow, cancel }: {
     try { await action(); } finally { setBusy(false); }
   }
   return <section className="companion-operation-review companion-ticket" aria-label="核对票务详情">
-    <div className="companion-ticket-copy">
+    <header className="companion-ticket-heading">
       <strong><bdi>{ticket.label}</bdi></strong>
-      <small><bdi>{operation.app}</bdi>{operation.title && <> · <bdi>{operation.title}</bdi></>}</small>
-    </div>
-    <dl className="companion-ticket-scope">
-      {operation.action && <><dt>操作</dt><dd><bdi>{operation.action}</bdi></dd></>}
-      {operation.scopeLabel && <><dt>范围</dt><dd><bdi>{operation.scopeLabel}</bdi></dd></>}
-      {operation.modelLabel && <><dt>去向</dt><dd><bdi>{operation.modelLabel}</bdi></dd></>}
-      {deadline && <><dt>有效至</dt><dd><time>{deadline}</time></dd></>}
-    </dl>
+      <small><bdi>{operation.app}</bdi>{operation.title && operation.title !== ticket.label && <> · <bdi>{operation.title}</bdi></>}</small>
+    </header>
+    {operation.scopeLabel && operation.modelLabel ? <div className="companion-ticket-read-scope">
+      <bdi>{operation.modelLabel === '本机模型' ? '本机只读' : operation.modelLabel}</bdi> · <bdi>{operation.scopeLabel}</bdi>
+    </div> : <div className="companion-ticket-read-scope">{operation.scopeLabel || operation.modelLabel || operation.action}</div>}
+    {deadline && <div className="companion-ticket-deadline">有效至 <time>{deadline}</time></div>}
     {!eligible && <small role="status">{expired ? '请求已到期' : '无法核对查看范围'}</small>}
     {repeat && <label className="companion-ticket-remember">
       <input type="checkbox" checked={remember} disabled={busy} onChange={event => setRemember(event.currentTarget.checked)}/>
-      <span>本次通话允许再次查看</span>
+      <span>本次通话可再看这张票</span>
     </label>}
     <div className="companion-operation-actions">
       <button type="button" disabled={busy} onClick={() => void respond(cancel)}>拒绝</button>
       {eligible && <button type="button" className="companion-overlay-primary" disabled={busy}
-        onClick={() => void approve()}>{repeat && remember ? '允许本次通话' : '仅允许本次'}</button>}
+        onClick={() => void approve()}>{repeat && remember ? '允许本次通话' : '仅允许这一次'}</button>}
     </div>
   </section>;
 }

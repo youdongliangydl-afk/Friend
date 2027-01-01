@@ -11,7 +11,9 @@ const css = registerHooks({
   },
 });
 const { PendingRequests, Conversation, SessionStatus } = await import('../src/pi/renderer/Conversation');
-const { WorkExecution } = await import('../src/pi/renderer/WorkExecution');
+const { WorkExecution, WorkExecutionResult } = await import('../src/pi/renderer/WorkExecution');
+const { WorkLookupCard } = await import('../src/pi/renderer/WorkLookupCard');
+const { executionTurns } = await import('../src/pi/renderer/execution-model');
 css.deregister();
 
 function workView(change: Partial<Pending>): View {
@@ -97,4 +99,35 @@ test('approval cards retain access to history and pause without repeating tool n
   const view = workView({ kind: 'question', tool: 'ask_user', risk: undefined, title: '选择范围' });
   assert.match(renderToStaticMarkup(createElement(WorkExecution, { view, pause: noop })), /等待回复 · 选择范围/);
   assert.match(renderToStaticMarkup(createElement(SessionStatus, { view })), /等待你的回复/);
+});
+
+
+test('completed Work turns have one execution record link and no standing write or test commentary', () => {
+  const view = workView({});
+  view.pending = [];
+  view.messages = [
+    { id: 'ask', at: 1, role: 'user', text: '更新 README' },
+    { id: 'edit', at: 2, role: 'tool', tool: 'edit', text: '写入完成', file: 'README.md', applied: true },
+  ];
+  const html = renderToStaticMarkup(createElement(WorkExecutionResult, { view, turn: executionTurns(view.messages).current }));
+  assert.match(html, /<button type="button" aria-haspopup="dialog">执行记录<\/button>/);
+  assert.equal((html.match(/<button /g) ?? []).length, 1);
+  assert.doesNotMatch(html, /已记录|写入|本轮|测试|README/);
+});
+
+test('single-use test authorization displays the scoped target and the two available actions', () => {
+  const html = renderToStaticMarkup(createElement(WorkLookupCard, {
+    row: {
+      owner: 'fixture', request: 'fixture', at: 1, text: '', summary: '',
+      card: {
+        state: 'permit', token: 'fixture', file: 'signup.html', viewport: [390, 844],
+        target: { project: '活动网站', worktree: '合成项目一', subject: '手机报名页' },
+      },
+    },
+    act: async () => assert.fail('rendering must not authorize a test'),
+  }));
+  assert.match(html, /核对.*测试.*活动网站.*合成项目一.*手机报名页.*signup\.html · 390 × 844 px/);
+  assert.match(html, /取消<\/button>.*仅允许这一次<\/button>/);
+  assert.equal((html.match(/<button /g) ?? []).length, 2);
+  assert.doesNotMatch(html, /核对这项测试|fixture/);
 });

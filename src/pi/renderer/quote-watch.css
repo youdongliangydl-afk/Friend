@@ -44,3 +44,38 @@
 .quote-watch input:not([type]) { width: 7.5em; }
 .quote-watch__decision { display: grid; gap: 8px; }
 .quote-watch__decision label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+
+.quote-watch--triggered {
+  padding: 12px 14px;
+  border: 1px solid var(--pi-line);
+  border-radius: 12px;
+  background: var(--pi-paper);
+}
+
+.quote-watch__heading, .quote-watch__totals {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 3px 12px;
+}
+
+.quote-watch__heading strong { font-size: 15px; }
+.quote-watch__increases { border-block-end: 1px solid var(--pi-line); padding-block-end: 8px; }
+.quote-watch__increases dt, .quote-watch__increases dd { color: inherit; font-weight: 620; }
+.quote-watch__source {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid var(--pi-line);
+  border-radius: 7px;
+  padding: 6px 8px;
+  overflow-wrap: anywhere;
+}
+.quote-watch__source svg { flex: none; }
+.quote-watch__changes summary { list-style: none; color: var(--pi-secondary); cursor: pointer; }
+.quote-watch__changes summary::-webkit-details-marker { display: none; }
+.quote-watch__changes summary span::after { content: ' ⌄'; }
+.quote-watch__changes[open] summary span::after { content: ' ⌃'; }
+.quote-watch__changes[open] dl { margin-block-start: 5px; }
+.quote-watch__changes summary:focus-visible { outline: 2px solid var(--pi-brand); outline-offset: 2px; }

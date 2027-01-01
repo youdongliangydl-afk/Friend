@@ -19,9 +19,9 @@ function amount(cents: number, currency: string): string {
   return value.toLocaleString('zh-CN', { ...precision, style: 'currency', currency, currencyDisplay: 'code' });
 }
 
-function QuoteRows({ rows }: { rows: { label: string; value: string }[] }) {
+function QuoteRows({ rows, compact = false }: { rows: { label: string; value: string }[]; compact?: boolean }) {
   if (!rows.length) return null;
-  return <dl className="work-quote__rows">
+  return <dl className={compact ? "work-quote__rows work-quote__totals" : "work-quote__rows"}>
     {rows.map(({ label, value }, index) => <div key={index}>
       <dt>{label}</dt><dd>{value}</dd>
     </div>)}
@@ -112,19 +112,26 @@ function QuoteReply({ card, act }: { card: QuoteCard; act: Props['act'] }) {
       </>;
       break;
     }
-    case 'route':
+    case 'route': {
+      const fee = card.cost?.trim() || '未知';
+      const quotaReason = /^(?:当前)?套餐额度(?:已)?用尽[。！!]?$/u.test(fee) ? '套餐额度用尽' :
+        /^(?:(?:5 小时|当前时段)(?:及本周)?|本周)额度已用尽$/u.test(fee) ? fee : undefined;
       content = <>
-        <h3>制表已暂停</h3>
+        <div className="work-quote__heading">
+          <h3>{quotaReason ?? '制表已暂停'}</h3>
+          {quotaReason && <small>制表已暂停</small>}
+        </div>
         <QuoteRows rows={[
-          { label: '账户', value: card.account }, { label: '资料范围', value: card.scope },
-          { label: '费用', value: card.cost ?? '未知' },
+          { label: '账号', value: card.account }, { label: '资料', value: card.scope },
+          ...(!quotaReason ? [{ label: '费用', value: fee }] : []),
         ]}/>
         <div className="work-quote__actions">
           {cancel()}
-          {card.canConfirm && primary('核对账户与费用', { op: 'confirmRoute', version })}
+          {card.canConfirm && primary('核对账号与费用', { op: 'confirmRoute', version })}
         </div>
       </>;
       break;
+    }
     case 'paused':
       content = <>
         <h3>{card.title}</h3>
@@ -166,17 +173,26 @@ function QuoteReply({ card, act }: { card: QuoteCard; act: Props['act'] }) {
       const format = (value: number) => amount(value, card.currency);
       const balanceLabel = card.remainingCents < 0 ? '超出预算' : '预算余额';
       const previous = card.previous;
+      const balance = balanceLabel + ' ' + format(Math.abs(card.remainingCents));
+      const items = card.items ?? [];
       content = <>
-        <h3>{balanceLabel} {format(Math.abs(card.remainingCents))}</h3>
-        <QuoteRows rows={[
-          ...(card.items ?? []).map(item => ({ label: item.name, value: format(item.amountCents) })),
+        {items.length || previous ? <details className="work-quote__line-items">
+          <summary className="work-quote__heading">
+            <strong>{balance}</strong><span>明细</span>
+          </summary>
+          <QuoteRows rows={[
+            ...items.map(item => ({ label: item.name, value: format(item.amountCents) })),
+            ...(previous ? [{ label: '上版余额', value: format(previous.remainingCents) }] : []),
+          ]}/>
+        </details> : <h3>{balance}</h3>}
+        <QuoteRows compact rows={[
           { label: '合计', value: format(card.totalCents) },
           { label: '预算', value: previous && previous.budgetCents !== card.budgetCents
             ? `${format(previous.budgetCents)} → ${format(card.budgetCents)}` : format(card.budgetCents) },
         ]}/>
         <button type="button" className="work-quote__file" disabled={pending}
           onClick={() => void perform({ op: 'open', version, fileVersion: card.file.version })}>
-          <Icon name="file" size={17}/><span>{card.file.name}</span>
+          <Icon name="file" size={17}/><span>{card.file.name}</span><small aria-hidden="true">↗</small>
         </button>
         {previous && <div className="work-quote__actions">
           <button type="button" disabled={pending} onClick={() => void perform({
@@ -194,7 +210,7 @@ function QuoteReply({ card, act }: { card: QuoteCard; act: Props['act'] }) {
       break;
   }
 
-  return <section className="work-quote" aria-label="报价制表" aria-busy={pending || undefined}>
+  return <section className="work-quote" data-state={card.state} aria-label="报价制表" aria-busy={pending || undefined}>
     {content}
     {failed && <p role="alert">操作失败，请重试</p>}
   </section>;

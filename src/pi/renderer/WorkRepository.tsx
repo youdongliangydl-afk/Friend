@@ -58,7 +58,7 @@ export function WorkRepository({ sessionId: id, workspace, revision }: {
   useLayoutEffect(() => {
     const body = panel.current?.closest('.pwb-body');
     if (body) body.scrollTop = 0;
-  }, [action, history, error]);
+  }, [action, history, view.history?.hash, error]);
 
   const read = useCallback(async (nextChoice?: FileChoice) => {
     const result = await window.friendPi.workGit(id, { op: 'status' });
@@ -154,6 +154,13 @@ export function WorkRepository({ sessionId: id, workspace, revision }: {
 
   function rememberHistory(location: HistoryLocation | null) {
     remember(current => ({ ...current, history: location }));
+  }
+
+  function rememberHistoryScroll(top: number) {
+    if (!active.current || !scope.current || viewRef.current.historyScroll === top) return;
+    const next = { ...viewRef.current, historyScroll: top };
+    viewRef.current = next;
+    repositoryMemory.set(id, scope.current, next);
   }
 
   async function openProject(path: string) {
@@ -260,7 +267,9 @@ export function WorkRepository({ sessionId: id, workspace, revision }: {
             aria-pressed={history === (label === '提交历史')}
             onClick={() => {
               navigate();
-              remember(current => ({ ...current, page: label === '提交历史' ? 'history' : 'files' }));
+              remember(current => label === '提交历史'
+                ? { ...current, page: 'history', history: null }
+                : { ...current, page: 'files' });
             }}>{label}</button>)}
         </nav>}
       {history ? <span><GitIcon/>所有分支</span> : status && (
@@ -280,8 +289,9 @@ export function WorkRepository({ sessionId: id, workspace, revision }: {
     {positionNotice && <p className="pwr-message" role="status">{positionNotice}</p>}
     {created && <div className="pwr-row"><code>{created}</code>
       <button className="pwr-link" disabled={disabled} onClick={() => void retryOpen()}>作为新项目打开</button></div>}
-    {status && history ? <RepositoryHistory key={reviewKey} id={id} root={status.root} worktreeIdentity={status.worktreeIdentity}
-      location={view.history} remember={rememberHistory} onChoose={() => setPositionNotice('')}
+    {status && history ? <RepositoryHistory key={JSON.stringify([status.root, status.worktreeIdentity, reviewKey])} id={id} root={status.root} worktreeIdentity={status.worktreeIdentity}
+      location={view.history} remember={rememberHistory}
+      scrollTop={view.historyScroll ?? 0} rememberScroll={rememberHistoryScroll} onChoose={() => setPositionNotice('')}
       onUnavailable={location => {
         rememberHistory(null);
         setPositionNotice(location.path ? '「' + location.path + '」的原差异已失效' : '原提交无法恢复');

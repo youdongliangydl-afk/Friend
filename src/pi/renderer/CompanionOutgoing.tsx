@@ -19,9 +19,11 @@ const timestamp = new Intl.DateTimeFormat('zh-CN', {
   month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
 });
 
-function Sender({ kind, sender, label }: { kind: CompanionOutgoingKind; sender?: string; label: string }) {
+function Sender({ kind, sender, label, direct }: {
+  kind: CompanionOutgoingKind; sender?: string; label: string; direct?: boolean;
+}) {
   const name = kind === 'lark' && (label === sender || /^(?:ou|on|oc)_[\w-]+$/u.test(label)) ? '' : label;
-  return <>{channel[kind]}{name && name !== channel[kind] && <> · <bdi>{name}</bdi></>}
+  return <>{direct && kind === 'lark' ? '飞书单聊' : channel[kind]}{name && name !== channel[kind] && <> · <bdi>{name}</bdi></>}
     {kind === 'mail' && sender && label !== sender && <> · <bdi>{sender}</bdi></>}</>;
 }
 
@@ -46,15 +48,21 @@ function Receipt({ item, mailScope, busy, run, fallback, inquiry }: {
     item.verification === 'matching' ? '已找到发送记录 · 送达未知' : label[item.status];
   return <article className="companion-outgoing-receipt">
     <header>
-      <h3>{draft ? [subject, version].filter(Boolean).join(' · ') : channel[item.kind]}</h3>
+      <h3>{draft ? <><bdi>{!mail && record?.recipient ? record.recipient : subject}</bdi>
+        {version && <> · {version}</>}</> : channel[item.kind]}</h3>
       <span className="companion-outgoing-state" role="status">{status}</span>
     </header>
-    {to && !inquiry && <p className="companion-outgoing-recipient">发给 <bdi>{to}</bdi>{draft?.kind === 'lark' && record?.recipient && ' · 飞书单聊'}</p>}
+    {to && mail && !inquiry && <p className="companion-outgoing-recipient">发给 <bdi>{to}</bdi>{draft?.kind === 'lark' && record?.recipient && ' · 飞书单聊'}</p>}
     {summary && <p className="companion-outgoing-summary">{summary}</p>}
     <div className="companion-outgoing-receipt-meta">
       {record?.senderLabel && <Sender kind={item.kind} sender={record.sender} label={record.senderLabel} />}
       {inquiry && !mail && record?.sender && record.sender !== record.senderLabel && <bdi>{record.sender}</bdi>}
-      <time dateTime={new Date(item.at).toISOString()}>{timestamp.format(item.at)}</time>
+      {draft && <details className="companion-outgoing-origin companion-outgoing-submission">
+        <summary>{waiting ? '提交原文' : '发送原文'}</summary>
+        <time dateTime={new Date(item.at).toISOString()}>{timestamp.format(item.at)}</time>
+        <OutgoingBody text={draft.body} />
+      </details>}
+      {!draft && <time dateTime={new Date(item.at).toISOString()}>{timestamp.format(item.at)}</time>}
     </div>
     {inquiry && to && draft && <p className="companion-outgoing-recipient">发给 <bdi>{to}</bdi>
       {!mail && draft.to !== to && <> · <bdi>{draft.to}</bdi></>}</p>}
@@ -67,10 +75,6 @@ function Receipt({ item, mailScope, busy, run, fallback, inquiry }: {
       !verified &&
       <p>在「应用与服务」选已发送邮箱</p>}
     {waiting && item.verification === 'unavailable' && <p>核对失败</p>}
-    {draft && <details className="companion-outgoing-origin">
-      <summary>{waiting ? '提交原文' : '发送原文'}</summary>
-      <OutgoingBody text={draft.body} />
-    </details>}
     {waiting && !item.stopped && <div className="companion-outgoing-actions">
       {(!verified || (inquiry && item.verificationBlocked)) && <button type="button" className="companion-button is-primary" disabled={busy || !canVerify}
         onClick={() => run({ op: 'outgoingVerify', id: item.id })}>允许核对一次</button>
@@ -123,7 +127,11 @@ function previousSubmission(outgoing: NonNullable<CompanionView['outgoing']>, id
 
 function CorrectionSource({ source }: { source?: CompanionOutgoingReceipt }) {
   if (!source) return null;
-  return <p className="companion-outgoing-context">原消息{source.submission?.version ? ` · ${outgoingVersion(source.submission.version)}` : ''} · {label[source.status]}</p>;
+  const caption = <>原消息{source.submission?.version ? ` · ${outgoingVersion(source.submission.version)}` : ''} · {label[source.status]}</>;
+  return source.submission ? <details className="companion-outgoing-origin companion-outgoing-context">
+    <summary>{caption}</summary>
+    <OutgoingBody text={source.submission.draft.body} />
+  </details> : <p className="companion-outgoing-context">{caption}</p>;
 }
 
 function sameDraft(left: CompanionOutgoingDraft, right?: CompanionOutgoingDraft) {
@@ -226,16 +234,19 @@ export function CompanionOutgoing({ view, run, card, onEdit, onCancel, reviewDet
     const change = previous && !privacy?.blocked ? outgoingBodyChange(previous.body, preview.draft.body) : undefined;
     const location = card && { anchor: card.id, version: cardVersion };
     return <section ref={surface} className="companion-outgoing" aria-label="核对发送内容" aria-busy={busy}>
-    <div className="companion-outgoing-card companion-outgoing-review" id={region}>
+    <div className={`companion-outgoing-card companion-outgoing-review${correctionOf ? " companion-outgoing-correction" : ""}`} id={region}>
       <header>
         <h3>{correctionOf ? '更正发给' : '发送给'} <bdi>{preview.addressee || recipient}</bdi></h3>
-        {reviewState && <span className="companion-outgoing-state">{reviewState}</span>}
+        {correctionOf ? <span className="companion-outgoing-state">
+          <Sender kind={preview.draft.kind} label={preview.senderLabel} sender={preview.sender} direct/>
+        </span> : reviewState && <span className="companion-outgoing-state">{reviewState}</span>}
       </header>
       <CorrectionSource source={correction} />
       <dl className="companion-outgoing-fields">
         {preview.addressee && preview.draft.kind === 'mail' && <><dt>收件地址</dt><dd><bdi>{recipient}</bdi></dd></>}
-        {preview.addressee && verified && preview.draft.kind === 'lark' && <><dt>收件方式</dt><dd>飞书单聊</dd></>}
-        <dt>发送账号</dt><dd><Sender kind={preview.draft.kind} label={preview.senderLabel} sender={preview.sender} /></dd>
+        {!correctionOf && preview.addressee && verified && preview.draft.kind === 'lark' && <><dt>收件方式</dt><dd>飞书单聊</dd></>}
+        {!correctionOf && <><dt>发送账号</dt><dd><Sender kind={preview.draft.kind} label={preview.senderLabel} sender={preview.sender} /></dd></>}
+        {correctionOf && expired && <><dt>状态</dt><dd>{reviewState}</dd></>}
         {preview.draft.kind === 'mail' && <><dt>主题</dt><dd>{preview.draft.subject}</dd></>}
       </dl>
       {!privacy?.blocked && (reviewDetails ?? (previous && <OutgoingRevision previous={previous} draft={preview.draft}
@@ -243,7 +254,7 @@ export function CompanionOutgoing({ view, run, card, onEdit, onCancel, reviewDet
       <OutgoingBody text={preview.draft.body} change={change} />
       <footer>
         <span>{privacy?.blocked ? <strong className="companion-outgoing-error" role="status">入场码待核对</strong> :
-          (privacy ? '纯文字 · 不含入场码' : '纯文字')}{!expired && <> · <time dateTime={new Date(preview.expires).toISOString()}>
+          (privacy ? '纯文字 · 不含入场码' : correctionOf ? '不附带文件' : '纯文字')}{!expired && <> · <time dateTime={new Date(preview.expires).toISOString()}>
           {timestamp.format(preview.expires)} 截止</time></>}</span>
         <div className="companion-outgoing-actions">
           {card && <button className="companion-button is-plain" type="button" disabled={busy} onClick={() =>
@@ -256,7 +267,7 @@ export function CompanionOutgoing({ view, run, card, onEdit, onCancel, reviewDet
             }, onEdit)}>{card ? '返回修改' : '取消'}</button>
           {!privacy?.blocked && <button className="companion-button is-primary" type="button" disabled={busy || expired} onClick={() =>
             execute({ op: 'outgoingConfirm', id: preview.id }, () => { setEdits(undefined); })}>
-            {pending === 'outgoingConfirm' ? '处理中…' : '确认发送这一次'}
+            {pending === 'outgoingConfirm' ? '处理中…' : correctionOf ? '确认发送更正' : '确认发送这一次'}
           </button>}
         </div>
       </footer>

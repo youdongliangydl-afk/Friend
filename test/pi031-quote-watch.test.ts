@@ -269,7 +269,7 @@ test('renders the local-only quote scope, confirmed outcome and disabled expiry 
     at: start, previousTotalMinor: 288_000, totalMinor: 308_000, overMinor: 8_000,
     increases: [{ label: '运输费', fromMinor: 48_000, toMinor: 68_000 }],
   } });
-  assert.match(trigger, /超出预算 80 元.*运输费.*\+200 元.*盯价已结束/u);
+  assert.match(trigger, /超出预算 80 元.*盯价已结束.*运输费.*\+200 元/u);
   assert.doesNotMatch(trigger, /再次|重新|<button|challenge/u);
   const expiry = draw({ ...base, stage: 'expired', deadline: start, offline: { from: start - hour, to: start } });
   assert.match(expiry, /已到期.*离线未核对/u);

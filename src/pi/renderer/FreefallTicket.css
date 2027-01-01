@@ -1,0 +1,9 @@
+.companion-ticket-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 8px;
+}
+.companion-ticket-heading small, .companion-ticket-deadline { color: var(--pi-secondary); }
+.companion-ticket-deadline time { font-variant-numeric: tabular-nums; }

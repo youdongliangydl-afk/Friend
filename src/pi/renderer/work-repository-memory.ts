@@ -11,6 +11,7 @@ export type RepositoryView = {
   page: 'files' | 'history' | 'commit';
   file?: FileLocation;
   history?: HistoryLocation | null;
+  historyScroll?: number;
   draft?: CommitDraft;
 };
 

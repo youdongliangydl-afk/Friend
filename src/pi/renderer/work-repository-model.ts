@@ -52,7 +52,7 @@ export function appendCommits(previous: WorkGitCommit[], next: WorkGitCommit[]) 
 }
 
 // Number each side separately. Keep metadata for non-text patches and mode-only changes.
-export function patchLines(patch: string) {
+export function patchLines(patch: string, showFirstHunk = false) {
   let before = 0, after = 0, inHunk = false;
   const lines: { old?: number; next?: number; mark: string; text: string }[] = [];
   for (const line of patch.split('\n')) {
@@ -60,7 +60,7 @@ export function patchLines(patch: string) {
     if (match) {
       before = Number(match[1]);
       after = Number(match[2]);
-      if (lines.length) lines.push({ mark: '', text: line });
+      if (showFirstHunk || lines.length) lines.push({ mark: '', text: line });
       inHunk = true;
     } else if (line.startsWith('diff --git ')) {
       inHunk = false;

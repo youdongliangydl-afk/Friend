@@ -1,4 +1,5 @@
 import { useRef, useState, type ReactNode } from 'react';
+import { Icon } from '../../renderer/Icons';
 import type { QuoteWatchAction, QuoteWatchCard as View } from '../quote-watch-contract';
 
 const date = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -90,16 +91,31 @@ export function QuoteWatchCard({ card, act }: { card: View; act: (action: QuoteW
   if (card.stage === 'triggered' && card.trigger) {
     const { overMinor, previousTotalMinor, totalMinor, increases, at } = card.trigger;
     return <section className="quote-watch quote-watch--triggered" aria-label="盯价结果">
-      <strong role="status">超出预算 {yuan(overMinor)}</strong>
-      <dl>
+      <div className="quote-watch__heading">
+        <strong role="status">超出预算 {yuan(overMinor)}</strong><small>盯价已结束</small>
+      </div>
+      {!!increases.length && <dl className="quote-watch__increases">
         {increases.map(change => <Item key={change.label} label={change.label}>
           {change.fromMinor === undefined ? '新增 ' + yuan(change.toMinor) : '+' + yuan(change.toMinor - change.fromMinor)}
         </Item>)}
-        <Item label="合计">{yuan(previousTotalMinor)} → {yuan(totalMinor)}</Item>
+      </dl>}
+      <dl className="quote-watch__totals">
+        <Item label="合计">{yuan(totalMinor)}</Item>
         <Item label="预算">{yuan(card.budgetMinor)}</Item>
-        {card.offline && <Item label="离线未核对">{date.format(card.offline.from)} 至 {date.format(card.offline.to)}</Item>}
       </dl>
-      <small>{date.format(at)} · 盯价已结束</small>
+      {card.source && <div className="quote-watch__source"><Icon name="file" size={17}/>{card.source}</div>}
+      <details className="quote-watch__changes">
+        <summary className="quote-watch__heading">
+          <small>{date.format(at)}</small><span>查看明细</span>
+        </summary>
+        <dl>
+          {increases.map(change => <Item key={change.label} label={change.label}>
+            {change.fromMinor !== undefined ? yuan(change.fromMinor) + ' → ' : '新增 · '}{yuan(change.toMinor)}
+          </Item>)}
+          <Item label="合计">{yuan(previousTotalMinor)} → {yuan(totalMinor)}</Item>
+          {card.offline && <Item label="离线未核对">{date.format(card.offline.from)} 至 {date.format(card.offline.to)}</Item>}
+        </dl>
+      </details>
     </section>;
   }
   if (card.stage === 'triggered') return null;

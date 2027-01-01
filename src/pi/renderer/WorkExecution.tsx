@@ -4,9 +4,8 @@ import { Icon } from '../../renderer/Icons';
 import { duration, stepStatus } from './progress';
 import { hasWorkApprovalCard } from './ApprovalImpact';
 import { workChecks } from './work-issue-model';
-import { isAppliedFileChange } from './workbench-diff-model';
 import {
-  executionEvents, executionPlan, executionProgress, executionScope, executionTurns, filterEvents,
+  executionEvents, executionPlan, executionProgress, executionTurns, filterEvents,
   type ExecutionEvent, type ExecutionFilter, type ExecutionTurn,
 } from './execution-model';
 import './work-execution.css';
@@ -121,10 +120,8 @@ export function WorkExecution({ view, inspect, pause }: Omit<HistoryProps, 'turn
 export function WorkExecutionResult({ view, turn, inspect }: HistoryProps) {
   const [open, toggle] = useState(false);
   if (!turn?.tools.length) return null;
-  const files = new Set(turn.tools.filter(isAppliedFileChange).map(m => m.file));
   return <div className="work-execution-result">
-    {!!files.size && <span>{!turn.answer && '已记录 ' + files.size + ' 个文件的写入。'}{executionScope(view, turn)}</span>}
-    <button type="button" onClick={() => toggle(true)} aria-haspopup="dialog">查看执行记录</button>
+    <button type="button" onClick={() => toggle(true)} aria-haspopup="dialog">执行记录</button>
     {open && <History {...{ view, turn, inspect }} dismiss={() => toggle(false)} />}
   </div>;
 }

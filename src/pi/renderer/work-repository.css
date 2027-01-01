@@ -39,6 +39,7 @@
     font-size: 13px;
     & > * { min-width: 0; }
     & > :first-child { margin-right: auto; }
+    & > span { white-space: nowrap; }
     & > button { padding: 4px 6px; }
     & .pwr-refresh { font-size: 19px; line-height: 20px; }
   }
@@ -161,6 +162,72 @@
       & code { color: var(--pi-secondary); flex: none; }
     }
   }
+  & .pwr-history-log {
+    --commit-row-height: 56px;
+    max-height: min(62vh, 540px);
+    overscroll-behavior: contain;
+    &:focus-visible { outline: 2px solid var(--git-blue); outline-offset: -2px; }
+    & .pwr-commit {
+      position: relative;
+      height: var(--commit-row-height);
+      content-visibility: auto;
+      contain-intrinsic-block-size: var(--commit-row-height);
+      &::before {
+        content: '';
+        position: absolute;
+        inset-block: 0;
+        inset-inline-start: 17px;
+        width: 1px;
+        background: var(--pi-line);
+      }
+      &:first-of-type::before { inset-block-start: 50%; }
+      &:last-of-type::before { inset-block-end: 50%; }
+      & .pwr-dot { position: relative; background: var(--pi-paper); }
+      & .pwr-subject, & .pwr-subject small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      &:focus-visible { outline-offset: -2px; }
+    }
+    & > [aria-hidden=true] { height: 1px; }
+  }
+  & .pwr-history-status { padding-inline: 12px; }
+  & .pwr-history-detail { padding-top: 10px; }
+  & .pwr-history-bar, & .pwr-commit-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  & .pwr-history-bar {
+    margin-bottom: 7px;
+    & button {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      color: var(--git-blue);
+      padding: 4px;
+      font-weight: 550;
+    }
+    & code { color: var(--pi-secondary); }
+  }
+  & .pwr-commit-heading {
+    & h2 { font-size: 16px; }
+    & .pwr-commit-delta {
+      display: flex;
+      gap: 7px;
+      font: 600 13px Menlo, Monaco, monospace;
+      flex: none;
+    }
+    & .pwr-commit-delta span:first-child { color: var(--git-green); }
+    & .pwr-commit-delta span:last-child { color: var(--git-red); }
+  }
+  & .pwr-history-detail .pwr-code {
+    padding-block-start: 0;
+    & > [data-hunk=true] {
+      display: block;
+      padding-inline: 13px;
+      color: var(--pi-secondary);
+      background: var(--pi-fill);
+    }
+  }
   & .pwr-review { width: min(100%, 558px); margin: 17px auto; }
   & .pwr-review > h2 { margin-bottom: 12px; }
   & .pwr-pair {
@@ -213,6 +280,7 @@
     & .pwr-pair input { min-width: 90px; }
     & .pwr-actions small { flex-basis: 100%; }
     & .pwr-log .pwr-commit { padding-inline: 6px; gap: 5px; }
+    & .pwr-history-log .pwr-commit::before { inset-inline-start: 10px; }
     & .pwr-code > div { grid-template-columns: 4ch 4ch 3ch 1fr; }
   }
 }

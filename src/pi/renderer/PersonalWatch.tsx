@@ -122,9 +122,13 @@ export function WatchProposal({ view, run, request, close, settings, once }: Pro
         close();
       });
   }
-  return <section className="watch-panel watch-proposal" aria-label="核对跟进范围" aria-busy={pending}>
+  const heading = requiresCondition
+    ? picking || !condition ? '跟进条件' : `报名满 ${firstCount(condition)} 人提醒一次`
+    : picking ? '跟进范围' : '持续跟进';
+  return <section className={'watch-panel watch-proposal' + (requiresCondition ? ' watch-proposal--registration' : '')}
+    aria-label="核对跟进范围" aria-busy={pending}>
     <header>
-      <strong>{requiresCondition ? (picking ? '跟进条件' : '报名提醒') : (picking ? '跟进范围' : '持续跟进')}</strong>
+      <strong>{heading}</strong>
       <button type="button" className="companion-button is-plain" onClick={close} disabled={pending}>
         {changing ? '取消修改' : '取消'}</button>
     </header>
@@ -163,11 +167,8 @@ export function WatchProposal({ view, run, request, close, settings, once }: Pro
       <div className="watch-proposal-source">
         <span>来源</span><ScopeRows targets={targets} view={view}/>
       </div>
-      {condition && <dl className="watch-review-lines">
-        <dt>提醒条件</dt><dd>达到 {firstCount(condition)} 人时提醒一次</dd>
-      </dl>}
-      <p className="watch-proposal-end"><span>跟进到</span>{goalWhen(deadline)}</p>
-      <p className="watch-permissions">授权：整理、起草</p>
+      <p className="watch-proposal-end"><span>{requiresCondition ? '截止' : '跟进到'}</span>{goalWhen(deadline)}</p>
+      {!requiresCondition && <p className="watch-permissions">授权：整理、起草</p>}
     </>}
     {unavailable && <div className="watch-actions" role="status"><span>{unavailable.message}</span>
       {settings && <button type="button" className="companion-button is-link"
@@ -226,7 +227,7 @@ export function WatchMatter({ watch, view, run, onSettings }: WatchProps & {
           <dt>期限</dt><dd>{goalWhen(watch.deadline)}</dd>
           {watch.condition && <><dt>提醒条件</dt><dd>达到 {firstCount(watch.condition)} 人时提醒一次</dd></>}
           {watch.progress && <><dt>最新报名</dt><dd>{watch.progress.count} 人</dd></>}
-          <dt>授权</dt><dd>整理、起草</dd>
+          {!watch.condition && <><dt>授权</dt><dd>整理、起草</dd></>}
         </dl>
         {open && <div className="watch-actions">
           <PersonalMatterPauseButton target={{ kind: 'watch', id: watch.id }} paused={watch.state === 'paused'}

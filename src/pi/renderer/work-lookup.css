@@ -26,3 +26,19 @@
 .work-lookup-card dt { color: var(--muted); }
 .work-lookup-card dd { margin: 0; }
 .work-lookup-card p { margin: 0; }
+
+.work-lookup-card[data-state='permit'] {
+  box-sizing: border-box;
+  max-inline-size: min(100%, 440px);
+  padding: 12px 14px;
+  border: 1px solid var(--pi-line);
+  border-radius: 12px;
+  background: var(--pi-paper);
+}
+.work-lookup-card[data-state='permit'] .work-lookup-target { color: inherit; }
+.work-lookup-card[data-state='permit'] button { border-color: transparent; }
+.work-lookup-card[data-state='permit'] .work-lookup-primary {
+  color: inherit;
+  background: var(--pi-accent);
+  font-weight: 600;
+}

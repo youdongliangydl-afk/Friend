@@ -326,3 +326,14 @@
 .companion-outgoing-review .companion-outgoing-body,
 .companion-outgoing-review .companion-outgoing-fields dd { white-space: break-spaces; }
 .companion-outgoing-review footer { font-size: 13px; }
+
+.companion-outgoing-receipt .companion-outgoing-submission { margin-inline-start: auto; }
+.companion-outgoing-submission[open] { flex: 1 0 100%; }
+.companion-outgoing-submission summary { width: max-content; margin-inline-start: auto; }
+.companion-outgoing-correction > .companion-outgoing-body {
+  border-block-start: 1px solid var(--companion-edge);
+  border-radius: 0;
+  background: transparent;
+  padding: 8px 0 0;
+}
+.companion-outgoing-correction > footer .companion-outgoing-actions { flex: 1 0 100%; }

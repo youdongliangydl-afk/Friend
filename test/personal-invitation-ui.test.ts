@@ -42,8 +42,8 @@ test('invitation surfaces preserve checked facts, hide raw identifiers and defer
     }));
   }
   const conflict = draw(item);
-  assert.match(conflict, /入口不一致.*东馆南门.*周三预约确认.*东馆北门.*周四入场须知/s);
-  assert.match(conflict, /13:45 碰面（距入场 15 分钟）/);
+  assert.match(conflict, /日历.*13:40 前有安排.*入口.*东馆南门.*周三预约确认.*东馆北门.*周四入场须知/s);
+  assert.match(conflict, /<del>13:30<\/del>.*13:45 待确认.*14:00 入场/);
   assert.doesNotMatch(conflict, /private-sample-|internal-id|现有外发核对|确认发送|离入场还有|距入场 5 分钟/);
   const missing = draw(waiting);
   assert.match(missing, /入场.*14:00.*东馆南门.*忙闲还不能确定.*核对日历.*先不查/s);

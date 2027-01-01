@@ -86,14 +86,14 @@ test('P08 review shows the restriction and refuses a blocked version without a c
 test('P09 a receipt identifies the submitted version, recipient and accepted status', () => {
   const item = receipt();
   const html = render({ receipts: [item] }, { id: anchor, at, draft: original, receipt: item });
-  assert.match(html, /第 2 版.*飞书已接收.*林晓.*13:45 东馆南门见.*发送原文/);
+  assert.match(html, /林晓.*第 2 版.*飞书已接收.*13:45 东馆南门见.*<summary>发送原文/);
   assert.doesNotMatch(html, /已读|同意|13:30|oc_fixture123|ou_fixture123/);
 });
 
 test('P10 after reopening, unresolved receipt is available without opening history and missing cannot retry', () => {
   const item = receipt({ status: 'unknown' });
   const html = render({ receipts: [item] });
-  assert.match(html, /第 2 版.*发送待核实.*林晓.*允许核对一次.*停止核对/);
+  assert.match(html, /林晓.*第 2 版.*发送待核实.*<summary>提交原文.*允许核对一次.*停止核对/);
   assert.doesNotMatch(html, /重新核对|确认发送|暂时不会再发|仅核对原账号|我自己查看/);
   const missing = render({ receipts: [{ ...item, checkedAt: at, verification: 'missing' }] });
   assert.match(missing, /未找到记录.*提交原文.*停止核对/);
@@ -162,8 +162,8 @@ test('P18–21 follow-up keeps recipient, deadline, reply evidence, and availabl
     quote: '14:00 可以吗？',
     correction: { time: '14:00', body: '改到 14:00 可以吗？', cutoff: { label: '14:08', action: '入场', gap: 8 } },
   });
-  assert.match(correction, /改约 14:00.*入场 14:08 · 只剩 8 分钟.*14:00 可以吗？.*旧稿已失效.*查看新稿.*换个时间.*暂不回复/);
-  assert.doesNotMatch(correction, /旧草稿已停用|确认发送这一次/);
+  assert.match(correction, /改约 14:00.*14:08 入场.*间隔 8 分钟.*<details[^>]*><summary>对方原话<.*14:00 可以吗？.*看新草稿.*换个时间.*暂不回复.*停止跟进/);
+  assert.doesNotMatch(correction, /<details[^>]* open|旧草稿已停用|确认发送这一次/);
 
   const expiry = renderWatch({ state: 'expired', deadline: at - 60_000 });
   assert.match(expiry, /东馆邀约 · 尚未约好.*截止.*重新核对范围/);

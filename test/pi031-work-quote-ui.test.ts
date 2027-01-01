@@ -21,11 +21,15 @@ function render(card: Card, watch?: QuoteWatchCard) {
   }));
 }
 
-test('W17 shows verified line items, balance and a single file action', () => {
+test('W17 keeps verified line items in a closed disclosure and shows totals and the file', () => {
   const html = render(ready);
   assert.match(html, /预算余额 120 元/);
-  assert.match(html, /灯光<\/dt><dd>2,400 元/);
-  assert.match(html, /运输<\/dt><dd>480 元/);
+  const disclosure = html.match(/<details class="work-quote__line-items">(.*?)<\/details>/)?.[1];
+  assert.ok(disclosure);
+  assert.match(disclosure, /灯光<\/dt><dd>2,400 元/);
+  assert.match(disclosure, /运输<\/dt><dd>480 元/);
+  assert.doesNotMatch(html.replace(disclosure, ''), /灯光|运输/);
+  assert.doesNotMatch(disclosure, /合计|活动报价明细/);
   assert.match(html, /合计<\/dt><dd>2,880 元/);
   assert.match(html, /活动报价明细\.xlsx/);
   assert.doesNotMatch(html, /打开表格/);
@@ -69,7 +73,7 @@ test('W20 shows the budget change and current balance alongside both file action
   });
   assert.match(html, /预算余额 320 元/);
   assert.match(html, /3,000 元 → 3,200 元/);
-  assert.doesNotMatch(html, /上版余额/);
+  assert.match(html, /<details class="work-quote__line-items">.*上版余额<\/dt><dd>120 元.*<\/details>/);
   assert.match(html, /活动报价明细\.xlsx/);
   assert.match(html, /打开上一版/);
   assert.doesNotMatch(html, /internal-/);
@@ -78,10 +82,14 @@ test('W20 shows the budget change and current balance alongside both file action
 test('W21 and W22 display only observed scope, costs and checked progress', () => {
   const route: Card = { state: 'route', version: 'internal-version', canConfirm: true,
     account: '备用账户', scope: '报价条目、币种和预算', cost: '每次 0.20 元' };
-  assert.match(render(route), /备用账户.*报价条目、币种和预算.*每次 0\.20 元.*核对账户与费用/);
+  assert.match(render(route), /备用账户.*报价条目、币种和预算.*每次 0\.20 元.*核对账号与费用/);
+  const quota = render({ ...route, cost: '当前套餐额度已用尽' });
+  assert.match(quota, /套餐额度用尽<\/h3><small>制表已暂停<\/small>/);
+  assert.match(quota, /账号<\/dt><dd>备用账户.*资料<\/dt><dd>报价条目、币种和预算/);
+  assert.doesNotMatch(quota, /费用<\/dt>|当前套餐额度已用尽/);
   const unknown = render({ ...route, cost: undefined, canConfirm: false });
   assert.match(unknown, /费用<\/dt><dd>未知/);
-  assert.doesNotMatch(unknown, /核对账户与费用|已切换|打开表格/);
+  assert.doesNotMatch(unknown, /核对账号与费用|已切换|打开表格/);
   const takeover: Card = { state: 'paused', version: 'internal-version', title: '已停止翻页',
     checked: '第 1 页', pending: '第 2 页', resume: true };
   assert.match(render(takeover), /已停止翻页.*已核对<\/dt><dd>第 1 页.*待核对<\/dt><dd>第 2 页.*核对窗口/);
@@ -114,4 +122,20 @@ test('W25 uses the bound watch projection embedded under the existing delivery',
   assert.match(html, /活动报价明细\.xlsx.*设置盯价/);
   assert.doesNotMatch(html, /internal-watch/);
   assert.doesNotMatch(render({ state: 'working', version: 'internal-version' }, watch), /设置盯价/);
+});
+
+
+test('W26 highlights the price increase while keeping original and current prices in a closed disclosure', () => {
+  const watch: QuoteWatchCard = {
+    stage: 'triggered', token: 'internal-watch', budgetMinor: 300000, source: '供应商报价.csv',
+    trigger: { at: 100, overMinor: 8000, previousTotalMinor: 288000, totalMinor: 308000,
+      increases: [{ label: '运输费', fromMinor: 48000, toMinor: 68000 }] },
+  };
+  const watchHtml = render(ready, watch).split('aria-label="盯价结果"')[1];
+  const disclosure = watchHtml.match(/<details class="quote-watch__changes">(.*?)<\/details>/)?.[1];
+  assert.ok(disclosure);
+  const collapsed = watchHtml.replace(disclosure, '');
+  assert.match(collapsed, /超出预算 80 元.*盯价已结束.*运输费<\/dt><dd>\+200 元.*3,080 元.*3,000 元.*供应商报价\.csv/);
+  assert.doesNotMatch(collapsed, /480 元|680 元|2,880 元/);
+  assert.match(disclosure, /查看明细.*480 元 → 680 元.*2,880 元 → 3,080 元/);
 });

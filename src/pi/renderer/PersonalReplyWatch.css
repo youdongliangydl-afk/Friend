@@ -44,3 +44,31 @@
   font: inherit;
 }
 .personal-reply-watch textarea { width: 100%; box-sizing: border-box; resize: vertical; }
+
+.personal-reply-watch__header, .personal-reply-watch__facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
+}
+.personal-reply-watch__header > span, .personal-reply-watch__quote summary {
+  color: var(--pi-secondary);
+  font-size: 13px;
+}
+.personal-reply-watch__quote { min-width: 0; margin-inline-start: auto; }
+.personal-reply-watch__quote summary { width: max-content; margin-inline-start: auto; cursor: pointer; }
+.personal-reply-watch__quote[open] { flex: 1 0 100%; }
+.personal-reply-watch__actions--reschedule { flex-wrap: nowrap; justify-content: space-between; gap: 2px; }
+.personal-reply-watch .personal-reply-watch__actions--reschedule button.companion-button {
+  min-inline-size: 0;
+  padding-inline: min(1.5vw, 8px);
+  white-space: nowrap;
+}
+.personal-reply-watch .personal-reply-watch__actions--reschedule button.companion-button:not(.is-primary) {
+  border-color: transparent;
+  background: transparent;
+}
+.personal-reply-watch .personal-reply-watch__actions--reschedule button.companion-button:not(.is-primary):hover:not(:disabled) {
+  background: var(--pi-surface);
+}

@@ -259,7 +259,12 @@ test('watch cards keep previews inert, submit exact versions, and separate one-o
     {op:'confirm',ownerId:'self',id:'one',token:'token'}, {op:'revoke',ownerId:'self',id:'one',token:'next'},
   ]);
   await draw('condition-review');
-  await page.getByText('达到 37 人时提醒一次').waitFor();
+  const registration = page.getByRole('region', { name: '核对跟进范围' });
+  await registration.getByText('报名满 37 人提醒一次').waitFor();
+  assert.match(await registration.innerText(), /来源[\s\S]*读书会报名资料[\s\S]*截止/);
+  assert.doesNotMatch(await registration.innerText(), /授权|仅核对资料和拟稿/);
+  for (const name of ['取消', '允许跟进', '修改条件', '仅查这次'])
+    assert.equal(await registration.getByRole('button', { name, exact: true }).isEnabled(), true);
   await shot('p14-review');
   assert.deepEqual(await events(), []);
   await draw('condition-ask');

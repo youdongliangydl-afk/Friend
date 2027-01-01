@@ -31,15 +31,6 @@ export function PersonalInvitationChanges({ changes, unchangedLocation }: {
   </dl>;
 }
 
-function displayProposal(issue: InvitationIssue, admissionAt?: number) {
-  const proposed = time(issue.proposedAt);
-  if (!proposed || issue.proposedAt === undefined) return undefined;
-  const gap = admissionAt === undefined ? 0 : Math.floor((admissionAt - issue.proposedAt) / 60_000);
-  return typeof gap === 'number' && gap > 0
-    ? `${proposed} 碰面（距入场 ${gap} 分钟），来得及吗？`
-    : `${proposed} 碰面可以吗？`;
-}
-
 type InvitationResponse = Pick<CompanionView, 'invitationSource'>;
 type SourcePreview = Pick<NonNullable<InvitationResponse['invitationSource']>, 'key' | 'label' | 'text'> & { expires: number };
 const sourcePreviewLifetime = 5 * 60_000;
@@ -73,7 +64,7 @@ type SourceButtonProps = {
 function Evidence({ row, source }: { row: InvitationEvidence; source?: SourceButtonProps }) {
   const label = row.label || (row.kind === 'mail' ? '预约邮件' : '日历忙闲');
   return <div>
-    <dt>{source ? <SourceButton {...source} /> : label}</dt>
+    <dt>{source ? <SourceButton {...source} /> : row.kind === 'calendar' ? '日历' : label}</dt>
     <dd>{row.detail}</dd>
   </div>;
 }
@@ -81,7 +72,7 @@ function Evidence({ row, source }: { row: InvitationEvidence; source?: SourceBut
 function SourceButton({ label, open, disabled, controls, expanded }: SourceButtonProps) {
   return <button type="button" className="personal-invitation__source" onClick={event => open(event.currentTarget)}
     disabled={disabled} aria-controls={controls} aria-expanded={expanded} aria-label={`查看原文，${label}`}>
-    {label}<span aria-hidden>›</span>
+    {label}<span aria-hidden>↗</span>
   </button>;
 }
 
@@ -115,11 +106,13 @@ function InvitationCard({ item, run, outgoing, onVoiceInput, canInspectEvidence 
   const hasDetails = meeting || admission || shownLocation;
   const optionSources = new Set(item.issues.flatMap(issue => issue.options?.map(option => option.sourceKey) ?? []));
   const evidence = item.evidence.filter(row => !optionSources.has(row.key));
+  const proposed = held ? undefined : time(item.issues.find(issue => issue.field === 'time')?.proposedAt);
+  const meetingDay = proposed && item.meetingAt !== undefined
+    ? time(item.meetingAt, new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric' })) : undefined;
   const issues = item.issues.map(issue => ({
     issue,
-    label: evidence.some(row => row.detail === issue.label) ? undefined : issue.label,
-    proposal: held ? undefined : displayProposal(issue, item.admissionAt),
-  })).filter(({ issue, label, proposal }) => label || proposal || issue.options?.length);
+    label: evidence.some(row => row.detail === issue.label) || issue.options?.length ? undefined : issue.label,
+  })).filter(({ issue, label }) => label || issue.options?.length);
   const busy = pending !== undefined;
   const allowedSource = source && canInspectEvidence && item.evidence.some(row => row.kind === 'mail' && row.key === source.key);
   const visibleSource = source && allowedSource && Date.now() < source.expires ? source : undefined;
@@ -181,11 +174,16 @@ function InvitationCard({ item, run, outgoing, onVoiceInput, canInspectEvidence 
     <section className="personal-invitation" aria-labelledby={title} aria-busy={busy}>
       <header>
         <h3 id={title}>{item.title}</h3>
-        {held && <span role="status">草稿已保留</span>}
+        {held ? <span role="status">草稿已保留</span> : meetingDay && <span>{meetingDay}</span>}
       </header>
       {hasDetails && <dl className="personal-invitation__facts">
-        {meeting && <div><dt>{timeIssue ? '原定碰面' : '碰面'}</dt><dd>{meeting}</dd></div>}
-        {admission && <div><dt>入场</dt><dd>{admission}</dd></div>}
+        {meeting && <div><dt>碰面</dt><dd className="personal-invitation__when">
+          {proposed ? <div className="personal-invitation__time-change">
+            <del>{time(item.meetingAt)}</del><span aria-label="改为">→</span><strong>{proposed} 待确认</strong>
+          </div> : meeting}
+          {proposed && admission && <span className="personal-invitation__admission">{admission} 入场</span>}
+        </dd></div>}
+        {admission && (!proposed || !meeting) && <div><dt>入场</dt><dd>{admission}</dd></div>}
         {shownLocation && <div><dt>地点</dt><dd>{shownLocation}</dd></div>}
       </dl>}
       {!held && !hasDetails && !evidence.length && !item.issues.length && item.summary && <p>{item.summary}</p>}
@@ -193,20 +191,20 @@ function InvitationCard({ item, run, outgoing, onVoiceInput, canInspectEvidence 
         {evidence.map(row => <Evidence key={row.key} row={row} source={sourceButton(row)} />)}
       </dl>}
       {issues.length > 0 && <ul className="personal-invitation__issues" aria-label="待补充">
-        {issues.map(({ issue, label, proposal }, index) => {
-          return <li key={issue.kind + ':' + index}>
+        {issues.map(({ issue, label }, index) => {
+          return <li key={issue.kind + ':' + index} className={issue.options?.length ? "personal-invitation__option-row" : undefined}>
             {label && <p>{label}</p>}
-            {!!issue.options?.length && <ul className="personal-invitation__options">
-              {issue.options.map(option => {
+            {!!issue.options?.length && <><span className="personal-invitation__entry">入口</span><ul className="personal-invitation__options">
+              {issue.options.map((option, index) => {
                 const source = item.evidence.find(row => row.key === option.sourceKey);
                 const trigger = source && sourceButton(source);
                 return <li key={option.value}>
+                  {index > 0 && <span>或</span>}
                   <strong>{option.label}</strong>
                   {trigger ? <SourceButton {...trigger} /> : source && <span>{source.label}</span>}
                 </li>;
               })}
-            </ul>}
-            {proposal && <p>{proposal}</p>}
+            </ul></>}
           </li>;
         })}
       </ul>}

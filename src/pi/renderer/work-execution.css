@@ -50,11 +50,6 @@
 .work-progress-dock > small { white-space: nowrap; font-size: 12px; }
 @container (max-width: 340px) { .work-progress-dock > progress { display: none; } }
 .work-execution-result {
-  display: flex;
-  align-items: baseline;
-  gap: 5px 14px;
-  flex-wrap: wrap;
-  color: var(--pi-secondary);
   font-size: 12px;
   margin: 6px 0 18px;
 }

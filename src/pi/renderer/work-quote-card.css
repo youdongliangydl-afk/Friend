@@ -171,3 +171,39 @@
   color: var(--pi-danger);
   font-size: 13px;
 }
+
+.work-quote__heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.work-quote .work-quote__line-items summary {
+  width: auto;
+  list-style: none;
+}
+
+.work-quote__line-items summary::-webkit-details-marker { display: none; }
+.work-quote__line-items strong { color: var(--pi-ink); font-size: 15px; }
+.work-quote__line-items summary span::after { content: ' ⌄'; }
+.work-quote__line-items[open] summary span::after { content: ' ⌃'; }
+
+.work-quote__totals {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+
+.work-quote__totals div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+}
+
+.work-quote[data-state="route"] .work-quote__rows div {
+  grid-template-columns: 3ch minmax(0, 1fr);
+}
+.work-quote[data-state="route"] dd { text-align: start; }

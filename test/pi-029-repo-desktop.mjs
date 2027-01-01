@@ -244,8 +244,8 @@ async function run() {
       await list.first().waitFor();
       assert.equal(await diff.count(), 0);
       await shot('G01-history');
-      await button('加载更早的提交', panel).click();
       await list.nth(project.commits.length - 1).waitFor();
+      assert.equal(await panel.locator('.pwr-log .pwr-commit[aria-pressed=true]').count(), 0);
       const received = await list.locator('code').evaluateAll(codes => codes.map(c => c.title));
       assert.deepEqual(received, project.commits, '历史必须按顺序覆盖所有提交且无重复');
       proof.commits = received.length;
@@ -253,14 +253,19 @@ async function run() {
         ['仅本地分支', 'z.txt', 'LOCAL_Z_116']]) {
         const entry = list.filter({ hasText: subject });
         await entry.click();
-        assert.equal(await entry.getAttribute('aria-pressed'), 'true');
-        assert.match(await entry.innerText(), /QA_029/);
-        assert.ok(await entry.locator('time').getAttribute('datetime'));
+        await panel.getByRole('heading', { name: subject, exact: true }).waitFor();
+        assert.equal(await list.count(), 0);
+        const heading = panel.locator('.pwr-commit-heading');
+        assert.match(await heading.innerText(), /QA_029/);
+        assert.ok(await heading.locator('time').getAttribute('datetime'));
         if (file === 'z.txt') await diff.getByLabel('查看提交文件').selectOption(file);
         else await diff.locator('header strong').filter({ hasText: file }).waitFor();
         await diff.locator('code').filter({ hasText: marker }).waitFor();
+        if (file === 'z.txt') await shot('G01-branch');
+        await button('返回提交历史', panel).click();
+        await entry.waitFor();
+        assert.equal(await diff.count(), 0);
       }
-      await shot('G01-branch');
       await pending.click();
       await panel.locator('.pwr-file').first().waitFor();
       assert.equal(await list.count(), 0);
