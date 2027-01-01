@@ -858,7 +858,7 @@ function SettingsContent({ view, run, onChat, section, modelRequest, searchAncho
   const { busy, notice, send, update, clearNotice } = useSettingsAction(run);
   const [confirmProactive, setConfirmProactive] = useState(false);
   const props = { view, disabled: busy, send, update };
-  const { proactive, proactiveConsent, monthlyLimit } = view.prefs;
+  const { proactive, proactiveConsent, monthlyLimit } = view.prefs ?? {};
   const title = section === '外部模型' ? '外部模型数据' : section;
   return (
     <div className="companion-settings" aria-label={title} aria-busy={busy || undefined}

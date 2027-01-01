@@ -156,6 +156,8 @@ export interface CompanionDataPreview {
   ticket: string; action: 'delete'|'clear'|'restore'; counts: Record<DataKind, number>;
   details: string[]; blocked?: string;
   profileCounts?: {fields:number; rules:number};
+  /** Bound to this removal preview. Older hosts supplied only the total rule count. */
+  removesExclusions?: boolean;
 }
 export interface PortableFile {name: string; at: number; version?: string; body?: string}
 export interface PortableMatter {
