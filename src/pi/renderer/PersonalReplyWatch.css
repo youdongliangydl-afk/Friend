@@ -72,3 +72,9 @@
 .personal-reply-watch .personal-reply-watch__actions--reschedule button.companion-button:not(.is-primary):hover:not(:disabled) {
   background: var(--pi-surface);
 }
+
+@media (max-width: 330px) {
+  .personal-reply-watch .personal-reply-watch__actions--reschedule button.companion-button {
+    padding-inline: 1px;
+  }
+}

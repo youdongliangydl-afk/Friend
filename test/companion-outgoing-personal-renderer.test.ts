@@ -126,6 +126,12 @@ test('P29 the approved original remains available beside a separate unsubmitted 
   assert.match(correctionCard, /给林晓的更正.*草稿已保存.*原消息.*飞书已接收.*13:50.*放弃更正.*核对发送内容/);
   assert.doesNotMatch(correctionCard, /确认发送这一次|已撤回|旧确认已失效，请更新草稿/);
   assert.equal(outgoingItems([], state(outgoing)).some(row => row.summary.includes(destination)), false);
+  const confirmation = render({ ...outgoing, preview: {
+    id: 'correction-preview', anchor: correction.anchor, draft: correction.draft, addressee: '林晓',
+    sender, senderLabel: '许宁', expires: at + 60_000,
+  } }, cards.get(correction.anchor));
+  assert.match(confirmation, /更正发给.*林晓.*飞书单聊.*许宁.*<summary>原消息 · 第 2 版 · 飞书已接收.*13:50.*取消.*返回修改.*确认发送更正/);
+  assert.doesNotMatch(confirmation, /发送账号|收件方式|oc_fixture123|ou_fixture123/);
 });
 
 test('P18–21 follow-up keeps recipient, deadline, reply evidence, and available actions', async () => {
