@@ -36,11 +36,13 @@ function settings(...profiles: Profile[]): Settings {
 }
 const noAction = () => assert.fail('rendering a saved profile cannot start a model action');
 
-// AccountServices passes unbound saved profiles to ModelSettings. Exercise the
-// row's own disclosure callback so SSR also covers controls mounted on demand.
-function details(profile: Profile) {
-  const config: Settings = { ...settings(profile), modelAccounts: { services: [], defaults: {} } };
-  const props = { settings: config, serviceQuery: '', accountMatches: false, act: noAction };
+// Exercise the real disclosures in both entry points, including the unbound
+// profiles that AccountServices passes to the model library.
+function details(profile: Profile, fromAccountServices = true) {
+  const props = fromAccountServices
+    ? { settings: { ...settings(profile), modelAccounts: { services: [], defaults: {} } },
+      serviceQuery: '', accountMatches: false, act: noAction }
+    : { settings: settings(profile), act: noAction };
   const collapsed = render(h(ModelSettings, props));
   assert.match(collapsed, /aria-label="模型详情 stored-model" aria-expanded="false"/);
   assert.doesNotMatch(collapsed, /解锁|pi-remember-model|pia-unlock-role|aria-label="测试连接"|data-model-origin="edit-saved"/);
@@ -55,8 +57,10 @@ function details(profile: Profile) {
     const tree = ModelSettings(props);
     function visit(node: ReactNode) {
       if (!isValidElement<{ children?: ReactNode; 'aria-label'?: string; 'aria-expanded'?: boolean;
-        disabled?: boolean; onClick?: () => void }>(node)) return;
-      if (node.type === 'button' && node.props['aria-label'] === '模型详情 stored-model') {
+        className?: string; disabled?: boolean; hidden?: boolean; onClick?: () => void }>(node)) return;
+      if (node.props.hidden) return;
+      if (node.type === 'button' && (node.props.className === 'model-disclosure' ||
+        node.props['aria-label'] === '模型详情 stored-model')) {
         assert.ok(!node.props.disabled && node.props.onClick);
         if (!node.props['aria-expanded']) node.props.onClick();
       } else Children.forEach(node.props.children, visit);
@@ -65,6 +69,7 @@ function details(profile: Profile) {
     return tree;
   }
   const html = render(h(Expanded));
+  assert.doesNotMatch(html, /class="model-management" hidden/);
   assert.match(html, /aria-label="模型详情 stored-model" aria-expanded="true"/);
   assert.match(html, /<dt>模型 ID<\/dt><dd>stored-model<\/dd>/);
   assert.doesNotMatch(html, /解锁|pi-remember-model|pia-unlock-role/);
@@ -127,18 +132,28 @@ test('a connection in progress does not show errors or offer unavailable roles e
 
 test('failed automatic restoration retains its model, reports the failed connection and keeps it disabled', () => {
   const views = surfaces(unavailable);
-  for (const key of ['library', 'reviewer', 'assistant', 'agents', 'role'] as const) {
-    assert.match(views[key], /测试连接/);
-    assert.match(views[key], /编辑/);
+  assert.match(views.library, /title="查看模型详情 · example\.invalid"/);
+  assert.match(views.library, /data-available="false">连接不可用/);
+  assert.match(views.library, /aria-expanded="false">检查连接<\/button>/);
+  assert.match(views.library, /class="model-disclosure" aria-expanded="false"[^>]*>.*管理模型与代理<\/button>/);
+  for (const fromAccountServices of [false, true]) {
+    const expanded = details(unavailable, fromAccountServices);
+    assert.match(expanded, /class="pi-settings-tag is-unavailable">连接不可用/);
+    assert.doesNotMatch(expanded, /data-available="true"|上次连接成功/);
+    assert.match(expanded, /<button aria-label="测试连接" aria-busy="false">测试连接<\/button>/);
+    assert.match(expanded, /<button data-model-origin="edit-saved">编辑<\/button>/);
   }
-  assert.match(views.library, /连接不可用/);
-  assert.doesNotMatch(views.library, /历史连接测试成功|aria-label="测试连接"[^>]*disabled/);
-  const expanded = details(unavailable);
-  assert.match(expanded, /class="pi-settings-tag is-unavailable">连接不可用/);
-  assert.match(expanded, /<button aria-label="测试连接">测试连接<\/button>/);
-  assert.match(expanded, /<button data-model-origin="edit-saved">编辑<\/button>/);
   assert.match(views.picker, /type="range"[^>]*disabled/);
   assert.match(views.picker, /role="status">连接不可用，请检查模型设置。/);
   assert.match(views.picker, /aria-label="选择模型 · stored-model/);
-  assert.match(views.assistant, /stored-model/);
+  assert.match(views.reviewer, /<option value="saved" disabled="" selected="">stored-model（连接不可用）/);
+  assert.match(views.assistant, /<button type="button">管理模型 /);
+  assert.match(views.assistant, /aria-label="助理模型" aria-description="stored-model/);
+  assert.match(views.assistant, /aria-label="任务模型" aria-description="stored-model/);
+  assert.match(views.assistant, /<option value="custom" disabled="" selected="">自定义/);
+  assert.match(views.assistant, /role="status">请在模型设置中测试连接或编辑配置/);
+  assert.match(views.agents, /role="status">请在模型设置中测试连接或编辑配置/);
+  assert.match(views.agents, /aria-label="和 [^"]+ 对话" disabled=""/);
+  assert.match(views.role, /value="" disabled="" data-role="general"[^>]*>恢复通用助理/);
+  assert.match(views.role, /<option value="explore" disabled="" data-role="explore" selected="">[^<]+（不可用）/);
 });

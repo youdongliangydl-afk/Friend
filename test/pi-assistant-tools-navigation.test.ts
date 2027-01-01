@@ -126,8 +126,11 @@ test('Overview precedes advanced controls. Pause and resume are next to the titl
 
 test('Key lookup starts with the filter and bindings. Preference and bulk actions resolve independently', () => {
   const page = (anchor?: string) => renderSettings(undefined, anchor, '输入与快捷键');
-  assert.match(page(), /<h1>输入与快捷键<\/h1>.*?pi-shortcut-count.*?搜索快捷键.*?shortcut-overview-keys/);
-  assert.match(page(), /id="shortcut-input-fields" hidden=""/);
+  const overview = page();
+  const panel = overview.match(/<section class="pi-shortcut-settings" aria-label="输入与快捷键">(.*)<\/section><\/div><\/div><\/main>/)?.[1];
+  assert.ok(panel, 'the shortcut settings region has an accessible name');
+  assert.match(panel, /<span class="pi-shortcut-count" role="status" aria-live="polite">.*?<input type="search" class="pi-shortcut-search-input" aria-label="搜索快捷键"[^>]*>.*?<button type="button" id="shortcut-conversationSearch"[^>]*>.*?<span class="shortcut-overview-keys"><kbd data-index="0">⌘G<\/kbd>/);
+  assert.match(panel, /id="shortcut-input-fields" hidden=""/);
   assert.equal(shortcutPanel('全局搜索'), 'list');
   assert.equal(shortcutPanel('清除所有快捷键'), 'more');
   assert.equal(shortcutPanel('重置所有快捷键'), 'more');

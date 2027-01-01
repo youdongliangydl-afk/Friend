@@ -507,7 +507,7 @@ test('prepareSession rejects invalid, archived, locked, managed task, parent/chi
   const task = host.create({ kind: 'task', taskId: 'fixture-task' });
   host.extension.managed = (s) => s.id === task.id;
   assert.equal(host.view(task.id).session.managed, true);
-  assert.equal(host.view(task.id).session.permission, 'allPermissions');
+  assert.equal(host.view(task.id).session.permission, 'ask');
   await completeTurn(f, task, 'task fixture turn');
   const taskBoots = boots();
   assert.equal(host.prepareSession(task.id), false);
@@ -667,7 +667,7 @@ test('prepareSession admits the managed main assistant with its simulated bindin
   assert.equal(assistant.model, 'fixture-first');
   const view = host.view(assistant.id);
   assert.equal(view.session.managed, true);
-  assert.equal(view.session.permission, 'allPermissions');
+  assert.equal(view.session.permission, 'ask');
 
   await completeTurn(f, assistant, 'assistant history turn');
   const stored = host.catalog.get(assistant.id);
@@ -700,6 +700,8 @@ test('prepareSession admits the managed main assistant with its simulated bindin
     'assistant did not consume its warm worker',
   );
   assert.equal(initialized.pid, warm.pid);
+  assert.equal(initialized.model, 'fixture-first');
+  assert.equal(host.view(assistant.id).session.permission, 'ask');
   await settled;
   await host.release(assistant.id);
   await waitExited(warm.pid);

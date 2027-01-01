@@ -13,7 +13,7 @@ import { effectSpec } from '../src/pi/tool-effect-contract';
 // Real host, SQLite and approval claims, with a local transport instead of a worker.
 function fixture(t: TestContext) {
   const root = realpathSync(mkdtempSync(join(tmpdir(),'rc52-approval-')));
-  const settings:Settings = {profiles:[],permission:'allPermissions',defaultMode:'steer',
+  const settings:Settings = {profiles:[],permission:'ask',defaultMode:'steer',
     webProvider:'duckduckgo',webConfigured:false};
   const host = new PiHost(root,'',{get:()=>settings,web:()=>({provider:'duckduckgo'}),
     model:()=>{throw Error('disabled');}},()=>{});

@@ -14,17 +14,18 @@ import { PiHost } from '../src/pi/host';
 import { PersonalDecisionService } from '../src/pi/personal-decision-service';
 import type { Action, Message, Pending, Session, Settings } from '../src/pi/shared';
 import { createPiTools } from '../src/pi/tools';
+import { defaultWorkPermission } from '../src/pi/work-permissions';
 
 type Send = Extract<Action, { type: 'send' }>;
 const interval = { kind: 'interval', everyMinutes: 5 } as const;
 const period = 5 * 60_000;
 
 /** Real catalog, manager and scheduler with controllable worker admissions and events. */
-function fixture(t: TestContext) {
+function fixture(t: TestContext, permission: Settings['permission'] = 'ask') {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'pi-manager-')));
   const settings: Settings = {
     profiles: [{ id: 'fixture', model: 'fixture', baseUrl: '', active: true, locked: false }],
-    permission: 'ask',
+    permission,
     defaultMode: 'steer',
     webProvider: 'duckduckgo',
     webConfigured: false,
@@ -853,40 +854,101 @@ test('restart rolls back an adoption whose final binding was never committed', a
   assert.deepEqual(f.manager.list(), []);
 });
 
-test('assistant and managed assignments keep their full authority across restart; ordinary permissions remain independent', async (t) => {
-  const f = fixture(t);
-  const a = await f.create(),
-    owner = f.manager.ensure();
-  const assignment = f.host.catalog.get(a.sessionId);
-  const ordinary = f.host.create();
-  const managed = (id: string) =>
-    f.coordinator.snapshot().sessions.find((session) => session.id === id)?.managed === true;
-  assert.equal(managed(owner), true);
-  assert.equal(managed(assignment.id), true);
-  assert.equal(managed(ordinary.id), false);
-  for (const id of [owner, assignment.id]) {
-    assert.equal(
-      f.coordinator.snapshot().sessions.find((session) => session.id === id)?.permission,
-      'allPermissions',
-    );
-    assert.throws(() => f.host.update(id, { permission: 'ask' }), /托管会话/);
-  }
-  assert.equal(ordinary.permission, 'ask');
-  f.settings.permission = 'allPermissions';
-  const other = f.host.create();
-  assert.equal(other.permission, 'allPermissions');
-  assert.equal(managed(other.id), false);
-  f.host.update(other.id, { permission: 'auto' });
-  assert.equal(f.host.catalog.get(other.id).permission, 'auto');
-  assert.equal(f.host.catalog.get(ordinary.id).permission, 'ask');
-  f.settle(assignment.id, 'idle', 'fixture');
-  await f.review(a.taskId);
-  await f.restart();
-  assert.equal(managed(owner), true);
-  assert.equal(managed(assignment.id), true);
-  assert.equal(f.host.catalog.get(ordinary.id).permission, 'ask');
-  assert.equal(f.host.catalog.get(other.id).permission, 'auto');
-});
+for (const [policy, configured, expected] of [
+  ['explicit per-action approval', 'ask', 'ask'],
+  ['default automatic execution', defaultWorkPermission, 'allPermissions'],
+] as const) {
+  test(`assistant and managed assignments preserve ${policy} across restart`, async (t) => {
+    const f = fixture(t, configured);
+    const owner = f.manager.ensure();
+    const project = realpathSync(mkdtempSync(join(tmpdir(), 'pi-manager-project-')));
+    t.after(() => rmSync(project, { recursive: true, force: true }));
+    const assistant = f.host.catalog.get(owner);
+    assistant.delegationRoot = project;
+    f.host.catalog.save(assistant);
+    const requestId = randomUUID();
+    const original = f.message(owner, 'user', '核对本轮报告');
+    f.host.catalog.admit(assistant, {
+      id: requestId, text: original.text, mode: 'steer', status: 'queued', attachments: [],
+    });
+    assert.equal(f.host.catalog.mark(requestId, owner, 'consumed', original.id), true);
+    f.userTurn(requestId);
+    const { taskId, sessionId } = await f.create();
+    f.userTurn();
+    const runId = f.task(taskId).currentRunId;
+    assert.ok(runId);
+    const ordinary = f.host.create();
+    const session = (id: string) => {
+      const visible = f.coordinator.snapshot().sessions.find((s) => s.id === id);
+      assert.ok(visible);
+      return visible;
+    };
+    const verifyBinding = () => {
+      assert.equal(f.manager.id, owner);
+      assert.equal(f.task(taskId).sessionId, sessionId);
+      assert.equal(f.task(taskId).currentRunId, runId);
+      assert.equal(session(sessionId).taskId, taskId);
+      assert.equal(session(owner).managed, true);
+      assert.equal(session(owner).permission, expected);
+      assert.equal(session(sessionId).managed, true);
+      assert.equal(session(sessionId).permission, 'ask');
+    };
+    verifyBinding();
+    assert.notEqual(session(ordinary.id).managed, true);
+    assert.equal(ordinary.permission, expected);
+    for (const id of [owner, sessionId]) {
+      assert.throws(() => f.host.update(id, { permission: 'auto' }), /托管会话/);
+    }
+
+    // The manager issues a grant for this run. The view stays at its fallback until a real worker uses it.
+    const work = f.sends.find((s) => s.id === sessionId);
+    assert.ok(work?.requestId);
+    assert.deepEqual(f.manager.reviewUsageBinding(f.host.catalog.get(sessionId), work.requestId), {
+      owner, taskId, runId, delegationId: requestId, role: 'work',
+    });
+    assert.deepEqual(f.manager.toolAuthority(f.host.catalog.get(sessionId)), {
+      taskId, runId, delegationId: requestId, authority: 0,
+    });
+    if (expected === 'ask') {
+      // PiHost owns tool approval. Present a request it has withheld from automatic execution.
+      const ownerApproval = command();
+      const pending = f.host.pending;
+      f.host.pending = (id) => id === sessionId ? [ownerApproval] : pending(id);
+      try {
+        await assert.rejects(f.call('task_answer', { taskId, requestId: ownerApproval.id, answer: '批准' }), /只能代答当前业务问题/);
+        assert.equal(f.host.catalog.db.prepare('SELECT id FROM decisions WHERE id=?').get(ownerApproval.id), undefined);
+      } finally {
+        f.host.pending = pending;
+      }
+    }
+
+    f.manager.control({ type: 'task', taskId, op: 'takeover' });
+    assert.equal(f.task(taskId).takeover, true);
+    assert.notEqual(session(sessionId).managed, true);
+    assert.equal(session(sessionId).permission, 'ask');
+    assert.equal(f.manager.toolAuthority(f.host.catalog.get(sessionId)), undefined);
+    const approval = command();
+    f.request(sessionId, approval);
+    assert.equal(f.host.pending(sessionId)[0]?.id, approval.id);
+    f.manager.answer({ type: 'answer', id: sessionId, requestId: approval.id, value: false });
+    const decision = f.host.catalog.db.prepare('SELECT actor,approved FROM decisions WHERE id=?').get(approval.id);
+    assert.deepEqual({ ...decision }, { actor: 'user', approved: 0 });
+    f.manager.control({ type: 'task', taskId, op: 'return' });
+    verifyBinding();
+
+    f.settings.permission = configured === 'ask' ? 'allPermissions' : 'ask';
+    const other = f.host.create();
+    assert.equal(other.permission, f.settings.permission);
+    assert.notEqual(session(other.id).managed, true);
+    f.host.update(other.id, { permission: 'auto' });
+    f.settle(sessionId, 'idle', 'fixture');
+    await f.review(taskId);
+    await f.restart();
+    verifyBinding();
+    assert.equal(f.host.catalog.get(ordinary.id).permission, expected);
+    assert.equal(f.host.catalog.get(other.id).permission, 'auto');
+  });
+}
 
 test('managed approval automatically passes every supported risk including a plan, while takeover requires a manual decision', async (t) => {
   const f = fixture(t),
