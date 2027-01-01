@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { broadOverwriteTargetCount, criticalEffect } from '../src/pi/execution-approval';
 import { inspectShell, shellEffects } from '../src/pi/execution-shell';
+import { captureShellExecution, reviewShell } from '../src/pi/shell-review';
 
 const fixtureRoot = process.env.FRIEND_SHELL_TEST_DIR ?? tmpdir();
 mkdirSync(fixtureRoot, { recursive: true });
@@ -123,6 +125,38 @@ test('isolated drafts retain a portable content fingerprint and independent dire
   assert.equal(snapshots[0].effects.length, 2);
   assert.equal(snapshots[0].projectVersion, snapshots[1].projectVersion);
   assert.notEqual(snapshots[0].version, snapshots[1].version);
+});
+
+test('an unrelated shell can dispatch after another process renames a new file in its cwd', () => {
+  const cwd = join(workspace, 'concurrent-jobs');
+  mkdirSync(cwd);
+  const command = 'sleep 30';
+  const approval = captureShellExecution(command, workspace, reviewShell(workspace, command, 'concurrent-jobs'), { test: true });
+  assert.equal(approval.verify(), 'concurrent-jobs');
+
+  execFileSync(process.execPath, ['-e', `
+    const { renameSync, writeFileSync } = require('node:fs');
+    writeFileSync('child.pid.tmp', String(process.pid));
+    renameSync('child.pid.tmp', 'child.pid');
+  `], { cwd, timeout: 5000 });
+  assert.match(readFileSync(join(cwd, 'child.pid'), 'utf8'), /^\d+$/);
+  assert.equal(approval.verify(), 'concurrent-jobs');
+
+  renameSync(cwd, join(workspace, 'previous-jobs'));
+  mkdirSync(cwd);
+  assert.throws(() => approval.verify(), { status: 'conflict', message: '工作目录已变化，请重新确认。' });
+});
+
+test('changing the cwd contents still invalidates approval when the directory is the operation target', () => {
+  const cwd = join(workspace, 'cleanup-target');
+  mkdirSync(cwd);
+  const command = 'find . -type f -delete';
+  const approval = captureShellExecution(command, workspace, reviewShell(workspace, command, 'cleanup-target'), { test: true });
+  assert.equal(approval.criticalEffectObserved, true);
+  assert.equal(approval.verify(), 'cleanup-target');
+
+  writeFileSync(join(cwd, 'new-report'), 'new file that would be deleted');
+  assert.throws(() => approval.verify(), { status: 'conflict', message: '命令或项目脚本已变化，请重新确认。' });
 });
 
 test('one shell call aggregates distinct existing replacements across redirections and commands', () => {
