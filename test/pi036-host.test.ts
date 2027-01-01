@@ -259,6 +259,9 @@ test('受管 MCP 高危操作投影到原语音本人并由 Work 与语音共享
   const snapshot = workVoicePending(f.host, scope);
   assert.ok(snapshot && Object.isFrozen(snapshot));
   assert.equal(snapshot.requestId, original);
+  assert.equal(snapshot.pendingId,card.id);
+  assert.notEqual(snapshot.pendingId,snapshot.actionId);
+  assert.notEqual(snapshot.pendingId,snapshot.requestId);
   assert.equal(snapshot.count, 36);
   assert.equal(snapshot.unit, '份文件');
   assert.equal(snapshot.targets?.length,36);
