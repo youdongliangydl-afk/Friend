@@ -3,6 +3,8 @@ import type { OverlayDraft, CompanionWindowReference } from '../companion-window
 import { OverlayReference } from './OverlayReference';
 import { attachmentProject, mergeDraftPaths } from './mention-options';
 import { FriendMark } from './FriendMark';
+import { finishLaunch } from './launch';
+import './launch.css';
 import { restoreBrandPreferences } from './brand-storage';
 import { CapabilityDock } from './CapabilityDock';
 import { ModePicker, ModeActions } from './ModePicker';
@@ -2949,9 +2951,13 @@ function App() {
     },
     onChat: openCompanionChat,
   } : undefined;
+  // The first real surface (including setup or retry) owns this very paint.
+  useLayoutEffect(() => {
+    if (snapshot || error) finishLaunch();
+  }, [!!snapshot, !!error]);
   if (!snapshot)
     return (
-      <div className="pi-loading">
+      <div className="pi-loading" role="status">
         <div>
           <FriendMark size={42} />
           Friend

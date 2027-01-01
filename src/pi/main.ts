@@ -52,6 +52,7 @@ import {
   dialog,
   ipcMain,
   nativeImage,
+  nativeTheme,
   clipboard,
   shell,
   session,
@@ -704,11 +705,17 @@ async function closeMain(exit = false) {
     if (!closing) dialog.showErrorBox('未关闭窗口', '请检查设置是否可以保存，再重试。');
   } finally { explainingClose = false; }
 }
+let coldLaunch = true;
 function show() {
   // A late Dock or second-instance activation must never revive a closed Pi host.
   if (closing) return;
   if (!win || win.isDestroyed()) {
     markStartup('window');
+    let dark = nativeTheme.shouldUseDarkColors;
+    try {
+      const { theme } = desktopPrefs({ desktop: settings.desktop() });
+      if (theme !== 'system') dark = theme === 'dark';
+    } catch { /* Let the normal snapshot error surface handle unreadable preferences. */ }
     win = new BrowserWindow({
       title: 'Friend',
       width: 1312,
@@ -717,10 +724,11 @@ function show() {
       minHeight: 520,
       titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
       trafficLightPosition: { x: 18, y: 17 },
-      backgroundColor: '#fafafa',
+      backgroundColor: dark ? '#202020' : '#ffffff',
       show: false,
       webPreferences: {
         preload: join(__dirname, 'preload.cjs'),
+        additionalArguments: coldLaunch ? ['--friend-launch=' + (dark ? 'dark' : 'light')] : [],
         sandbox: true,
         nodeIntegration: false,
         contextIsolation: true,
@@ -729,6 +737,7 @@ function show() {
         backgroundThrottling: false,
       },
     });
+    coldLaunch = false;
     markStartup('created');
     if (startupMarks) {
       win.once('show', () => markStartup('show'));
