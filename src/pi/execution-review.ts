@@ -118,7 +118,7 @@ export class ExecutionReviews {
       this.ledger.revoke(item.token);
       item.binding = {...item.binding,call:scope.callId};
       item.token = this.ledger.issue(item.binding);
-      item.snapshot = Object.freeze({actionId:item.token,requestId:item.source,version:item.binding.version,
+      item.snapshot = Object.freeze({pendingId:req.id,actionId:item.token,requestId:item.source,version:item.binding.version,
         target:item.binding.target,consequence:req.consequence,count:item.count,expiresAt:item.expiresAt,
         unit:item.unit,targets:item.targets});
     }

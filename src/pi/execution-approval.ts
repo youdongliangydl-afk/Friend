@@ -78,6 +78,8 @@ export const executionApprovals = new ExecutionApprovals();
 
 export type VoiceApprovalScope = {owner: string; callId: string; requestIds: ReadonlySet<string>};
 export type VoiceApproval = Readonly<{
+  /** Presentation identity only. The trusted decision still needs the original snapshot. */
+  pendingId?: string;
   actionId: string; requestId: string; version: string; expiresAt: number;
   target: string; consequence: string; count?: number;
   unit?: '份文件'|'项'; targets?: readonly string[];
