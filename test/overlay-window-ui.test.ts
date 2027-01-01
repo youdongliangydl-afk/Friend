@@ -34,7 +34,7 @@ test('one-line overlay expands, transcribes on release and hides private content
         },
         async personalVoice(a){
           events.push(a.op==='approval'?['decision',a.approvalId,a.decision]:'call:'+a.op);
-          const mode=({start:'listening',mute:'muted',resume:'listening',close:'ended'})[a.op];
+          const mode=({start:'listening',mute:'muted',resume:'listening',finish:'ended',close:'ended'})[a.op];
           if(mode)window.signal(window.last={ownerId:a.ownerId,token:a.token,type:'state',mode,label:'测试通话'});
           return {};
         }
@@ -121,6 +121,7 @@ test('one-line overlay expands, transcribes on release and hides private content
     assert.equal(await page.evaluate("events.filter(e=>e==='call:resume').length"),1);
     await button('恢复通话').click();
     await button('挂断').click();
+    assert.equal(await page.evaluate("events.filter(e=>e==='call:finish').length"),1);
     await text.waitFor();
     assert.match(await text.inputValue(),/本机合成转写/);
     await page.evaluate("state.operation={phase:'active',app:'文稿',title:'详细内容',token:'active'};refresh()");

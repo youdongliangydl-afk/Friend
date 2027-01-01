@@ -834,7 +834,7 @@ export class CompanionWindow {
         input = { ...keys, op:'approval', approvalId: raw.approvalId, decision: raw.decision };
         break;
       case 'finish':
-      case 'close': input = { ...keys, op: 'close' }; break;
+      case 'close': input = { ...keys, op: raw.op }; break;
       case 'mute': case 'interrupt': case 'offline': case 'online': case 'discard': case 'manual':
         input = { ...keys, op: raw.op }; break;
       default: throw Error('无效的悬浮窗语音操作。');

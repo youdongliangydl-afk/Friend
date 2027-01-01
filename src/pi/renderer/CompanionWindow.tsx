@@ -283,6 +283,10 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
       switch (event.type) {
         case 'state':
           setVoice(event);
+          // A resume from either view ends the same private pause. The native
+          // activity still hides sensitive content until its own check clears.
+          if (event.mode==='listening' || event.mode==='transcribing' ||
+              event.mode==='waiting' || event.mode==='speaking') setPrivatePause(false);
           if (['muted','offline','reconnect','ending','ended','error'].includes(event.mode)) setApproval(undefined);
           if (event.mode === 'ended' || event.mode === 'error') {
             call.current = undefined;
@@ -482,7 +486,7 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
     }
   }
 
-  async function voiceAction(op: 'close' | 'mute' | 'resume' | 'interrupt' | 'manual' | 'discard') {
+  async function voiceAction(op: 'finish' | 'close' | 'mute' | 'resume' | 'interrupt' | 'manual' | 'discard') {
     const identity = call.current;
     if (!identity) return;
     if (op === 'manual' && draftValue.current.length + manual.length + voicePrefix.length + 1 > companionDraftLimit) {
@@ -495,7 +499,6 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
       if (op === 'manual' && result.draft && call.current === identity) {
         receiveTranscript(result.draft);
       }
-      if (op === 'resume' && !quiet) setPrivatePause(false);
     } catch (error) { if (call.current === identity) setError(displayError(error)); }
   }
 
@@ -613,7 +616,7 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
           {voice.mode === 'muted' || voice.mode === 'reconnect' ?
             <button type="button" onClick={() => void voiceAction('resume')}>恢复通话</button> :
             <button type="button" onClick={() => void voiceAction('mute')}>静音</button>}
-          <button type="button" onClick={() => void voiceAction('close')}>挂断</button>
+          <button type="button" onClick={() => void voiceAction('finish')}>挂断</button>
         </div>}
       </div>}
       <div className="companion-overlay-line">
@@ -665,14 +668,14 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
         <CallPanel state={voice} seconds={seconds} marker={meter} manual={manual} approval={approvalCard} controls={<>
           {voice.mode === 'reconnect' || voice.mode === 'muted' ? <button type="button" aria-label="恢复通话" onClick={() => void voiceAction('resume')}><Icon name="muted" />恢复</button> :
             <button type="button" aria-label="静音" disabled={voice.mode === 'starting' || voice.mode === 'offline'} onClick={() => void voiceAction('mute')}><Icon name="mic" />静音</button>}
-          <button type="button" className="companion-overlay-hang" onClick={() => void voiceAction('close')}><Icon name="end" />挂断</button>
+          <button type="button" className="companion-overlay-hang" onClick={() => void voiceAction('finish')}><Icon name="end" />挂断</button>
         </>} review={<div className="companion-overlay-review">
           <button type="button" onClick={() => void voiceAction('discard')}>取消</button>
           <button type="button" onClick={() => void voiceAction('manual')}>转为文字草稿</button>
         </div>} />
         <div className="companion-overlay-held-draft">
           {voice.mode === 'speaking' && <button type="button" onClick={() => void voiceAction('interrupt')}>打断播报</button>}
-          <button type="button" onClick={() => void voiceAction('close')}>挂断并打字</button>
+          <button type="button" onClick={() => void voiceAction('finish')}>挂断并打字</button>
           {openMain}{close}
         </div>
       </> : notice ? <VoicePrompt showCancelHint={false} className="companion-overlay-notice" label="开始语音通话" cancel={() => setNotice(false)} start={() => void startCall()} startLabel="开始通话">

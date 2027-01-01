@@ -100,9 +100,17 @@ test('036 Personal views observe the same live call and separate hiding from han
     await overlay.waitForFunction("requests.some(r=>r.command==='openMain')");
     await overlay.getByRole('button',{name:'恢复通话'}).waitFor();
     assert.equal(await overlay.evaluate("requests.some(r=>r.op==='detach')"),false);
+    await overlay.evaluate("overlayView.privacyRevision=1;overlayView.operation={phase:'private',token:'private'};refresh()");
+    await overlay.getByText('已暂停 · 私密场景').waitFor();
+    await overlay.evaluate("overlayView.operation=undefined;refresh()");
+    await overlay.getByText('通话已暂停').waitFor();
     await main.getByRole('button',{name:'恢复通话'}).click();
     assert(await main.evaluate(ticket=>Reflect.get(window,'requests').some((request:Record<string,unknown>)=>
       request.op==='resume'&&request.token==='shared-call'&&request.observer===ticket),mainTicket));
+    for (const page of [overlay,main])
+      await signal(page,{...interim,mode:'listening',label:'我在听',subtitle:undefined});
+    await overlay.getByRole('button',{name:'静音'}).waitFor({timeout:2500});
+    assert.equal(await overlay.getByText('通话已暂停').count(),0);
     await main.evaluate("setScopeKey('fresh scope')");
     await main.waitForFunction("window.scopeKeyForTest==='fresh scope'");
     assert.equal(await main.evaluate("requests.some(r=>r.op==='context')"),false);

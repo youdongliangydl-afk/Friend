@@ -858,3 +858,28 @@ test('036-V one personal conversation keeps the reference and draft when both wi
   assert.ok(f.signals.some(e=>e.type==='state'&&e.mode==='ended'));
   assert.equal(f.controls.closes(),1);
 });
+
+for (const from of ['overlay','main','both'] as const) {
+  test('036-V finishing from '+from+' preserves the same final sentence exactly once',async t=>{
+    const f=fixture();
+    t.after(()=>{f.calls.service.close();f.popup.dispose()});
+    await f.popup.open();
+    const {generation}=await f.view();
+    const observer=randomUUID(),token=randomUUID();
+    const main={visible:()=>true,focused:()=>true,emit:()=>{}};
+    const keys={ownerId:firstOwner,observer,token};
+    await f.calls.command('main',{...keys,op:'observe',token:observer},main);
+    await f.calls.command('main',{...keys,op:'start'},main);
+    f.controls.audio({type:'final',id:'turn',text:'这周会议的重点是什么'});
+    const finishMain=()=>f.calls.command('main',{...keys,op:'finish'},main);
+    const finishOverlay=()=>f.popup.voiceCommand(f.sender(),{...keys,op:'finish',generation,observer:f.observer});
+    if(from==='both')await Promise.all([finishMain(),finishOverlay()]);
+    else if(from==='main')await finishMain();
+    else await finishOverlay();
+    assert.equal(f.controls.closes(),1);
+    assert.equal(f.submissions.length,1);
+    assert.match(f.submissions[0].text,/这周会议的重点是什么/);
+    assert.ok(f.submissions[0].closing);
+    assert.equal(f.popup.isVoiceActive,false);
+  });
+}
