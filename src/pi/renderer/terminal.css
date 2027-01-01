@@ -23,6 +23,31 @@
   font-size: 12px;
   font-weight: 600;
 }
+.wc-bottom-terminal .pi-terminal[data-bottom-resize]:not([hidden]) {
+  flex: 0 1 var(--terminal-bottom-height, 235px);
+  max-height: max(140px, 48vh);
+}
+.pi-terminal-resizer {
+  flex: 0 0 7px;
+  cursor: row-resize;
+  touch-action: none;
+  display: grid;
+  place-items: center;
+}
+.pi-terminal-resizer::after {
+  content: '';
+  width: 30px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--pi-line);
+}
+.pi-terminal-resizer:is(:hover, :focus-visible)::after {
+  background: var(--pi-brand);
+}
+.pi-terminal-resizer:focus-visible {
+  outline: 1px solid var(--pi-brand);
+  outline-offset: -1px;
+}
 .pi-terminal-header strong span {
   font-family: Menlo, Monaco, monospace;
   color: var(--pi-brand);
@@ -56,6 +81,14 @@
 .pi-terminal-actions button:last-child {
   font-size: 17px;
   line-height: 1;
+}
+.pi-right-panel .pi-terminal .pi-terminal-actions button:nth-last-child(2):not(.pi-terminal-stop) {
+  color: inherit;
+}
+@container frienddesk (max-width: 420px) {
+  .pi-terminal-header { gap: 5px; }
+  .pi-terminal-actions { flex-wrap: wrap; gap: 2px; }
+  .pi-terminal-actions button { padding-inline: 5px; }
 }
 .pi-terminal-content {
   flex: 1;

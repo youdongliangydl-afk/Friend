@@ -11,6 +11,7 @@ import type { CompanionView, MatterWatch, Meeting } from '../src/pi/companion-co
 import { previewMeeting } from '../src/pi/companion-meeting';
 import { MeetingCard } from '../src/pi/renderer/MeetingCard';
 import { watchCards, watchRequest, withWatchCards } from '../src/pi/renderer/personal-watch';
+import { goalWhen } from '../src/pi/renderer/goal-proposal';
 
 const title = '帮我对一下林岚、周宁和陈禾的时间，争取把周六读书会定下来。';
 const now = Date.now();
@@ -39,29 +40,40 @@ test('group scheduling is opt-in, replies update one stable entry and stay out o
   }
 });
 
-test('only currently watched sender-bearing sources are available, with no implicit selection', () => {
-  const watched = { enabled: true, watch: true, updatedAt: 1 };
-  const view = {
-    owner: 'owner', revision: 1, prefs: { grants: {
-      mail: { ...watched, scope: '账户/收件箱' }, files: { ...watched, scope: '文件夹' },
-      lark: { ...watched, scope: 'oc_selected\n文档\noc_failed\noc_other', watchOnly: ['oc_selected', '文档', 'oc_failed'] },
-    } }, sourceChecks: { lark: { checked: [0, 1], failed: [2] } },
-  } as unknown as CompanionView;
-  const proposal = render(h(MeetingProposal, {
-    view, run: forbidden, request: watchRequest('owner', title)!, close: forbidden, settings: forbidden,
-  }));
-  assert.match(proposal, /oc_selected/);
-  assert.match(proposal, /账户\/收件箱/);
-  assert.doesNotMatch(proposal, /oc_failed|oc_other|文档|文件夹|允许跟进到/);
-  assert.equal(proposal.match(/selected=""[^>]*>手动粘贴/g)?.length, 3);
-  for (const scope of ['账户/Sent', '账户/[Gmail]/Sent Mail', '账户/已发送邮件']) {
-    const sent = { ...view, prefs: { ...view.prefs, grants: { ...view.prefs.grants, mail: { ...watched, scope } } } };
-    const text = render(h(MeetingProposal, {
-      view: sent, run: forbidden, request: watchRequest('owner', title)!, close: forbidden, settings: undefined,
-    }));
-    assert.ok(!text.includes(scope));
-    assert.match(text, /oc_selected/);
-  }
+const grant = { enabled: true, watch: true, updatedAt: 1 };
+const contact = (name: string, label: string, object: string, sender: string) =>
+  ({ name, label, target: { kind: 'lark' as const, object }, sender, direct: false });
+const directory = [
+  contact('林岚', '青禾场地群', 'oc_place', 'ou_place'),
+  contact('林岚', '城南书友群', 'oc_other', 'ou_other'),
+  contact('周宁', '读书会群', 'oc_group', 'ou_reader'),
+  contact('陈禾', '不在授权内', 'oc_failed', 'ou_failed'),
+  contact('陈禾', '不在跟进范围内', 'oc_offscope', 'ou_offscope'),
+];
+const fixture = {
+  owner: 'owner', revision: 1, prefs: { proactive: true, modelGrants: { model: ['apps', 'chat'] }, grants: {
+    mail: { ...grant, scope: '账户/收件箱' }, files: { ...grant, scope: '文件夹' },
+    lark: { ...grant, scope: 'oc_place\noc_other\noc_group\n文档\noc_failed\noc_offscope',
+      watchOnly: ['oc_place', 'oc_other', 'oc_group', '文档', 'oc_failed'] },
+  } }, profiles: [{ id: 'profile', identity: 'model', active: true }], sourceChecks: { lark: { checked: [0, 1, 2], failed: [4] } },
+} as unknown as CompanionView;
+const spokenDay = (at: number) => new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric' }).format(at);
+const personalTitle = `【语音转写】帮我协调三人的时间，${spokenDay(now + 3 * 86_400_000)}青禾读书会，场地林岚、领读周宁、签到陈禾，两个小时，跟进到${spokenDay(now + 86_400_000)}下午六点。`;
+
+test('named trusted binding remains inside current watch scope, ambiguity stays explicit, and unknown people can paste', () => {
+  const request = watchRequest('owner', personalTitle)!;
+  assert.ok(request?.meeting);
+  const draw = (view: CompanionView) => render(h(MeetingProposal, { view, run: forbidden, request, close: forbidden, settings: forbidden }));
+  const proposal = draw({ ...fixture, contactChoices: directory });
+  assert.match(proposal, /青禾读书会|120 分钟/);
+  assert.match(proposal, /哪位林岚？.*青禾场地群.*城南书友群/);
+  assert.match(proposal, /周宁.*飞书 · 读书会群/s);
+  assert.match(proposal, /陈禾.*粘贴原话/s);
+  assert.doesNotMatch(proposal, /oc_|ou_|收件箱|不在授权内|不在跟进范围内|事项关键词|发件人 ID|允许跟进到/);
+  assert.doesNotMatch(proposal, /checked=""/);
+  const noEvidence = draw(fixture);
+  assert.doesNotMatch(noEvidence, /青禾场地群|读书会群|允许跟进到/);
+  assert.equal(noEvidence.match(/>粘贴原话<\/button>/g)?.length, 3);
 });
 
 test('revocation, missing sources and terminal states have no live send control', () => {
@@ -178,6 +190,7 @@ test('meeting cards isolate the original quotes, one recipient, updated evidence
     }
   };
   assert.deepEqual(errors, []);
+  await button('修改安排').click();
   await page.getByLabel('活动日期').fill(day);
   await page.getByLabel('时长（分钟）').fill('120');
   for (const [i, p] of people.entries()) {
@@ -257,11 +270,140 @@ test('meeting cards isolate the original quotes, one recipient, updated evidence
   assert.equal(actions[0].partyId, meeting.parties[0].id);
   assert.equal(actions[0].version, 3);
   await page.evaluate(() => Reflect.get(window, 'receipt')('unknown'));
-  await page.getByText('结果待核实', {exact:true}).waitFor();
+  await page.getByRole('status').filter({ hasText: '结果待核实' }).waitFor();
   await button('我自己查看').waitFor();
-  assert.equal(await button('允许核对一次').isDisabled(), true, 'no sent mailbox has been authorized');
+  assert.equal(await button('允许核对一次').count(), 0, 'no sent mailbox has been authorized');
   assert.equal(await button('准备发送').count(), 0);
   assert.equal(await button('确认发送这一次').count(), 0);
   assert.deepEqual(await calls(), []);
+  assert.deepEqual(errors, []);
+});
+
+test('oral updates, source disambiguation, permission loss and authorization are visible in the proposal', {
+  skip: !executablePath && 'set FRIEND_STYLE_BROWSER for offline browser checks', timeout: 45_000,
+}, async t => {
+  const bundle = await build({
+    bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', write: false, outdir: 'out',
+    stdin: { resolveDir: process.cwd() + '/src/pi/renderer', loader: 'tsx', contents: `
+      import {createRoot} from 'react-dom/client';
+      import {useState} from 'react';
+      import {WatchConversation} from './WatchResult';
+      import {watchRequest} from './personal-watch';
+      import {meetingSupplement} from './personal-meeting-draft';
+      import './app.css'; import './app-chat.css'; import './personal-air.css'; import './message-reading.css';
+      import './personal-evolution.css'; import './companion-pages.css'; import './personal-watch.css';
+      const fixture = ${JSON.stringify(fixture)};
+      const directory = ${JSON.stringify(directory)};
+      window.calls = [];
+      function App() {
+        const [view, setView] = useState(fixture);
+        const [request, setRequest] = useState(() => watchRequest('owner', ${JSON.stringify(personalTitle.replace(/，两个小时，跟进到.*。$/u, '。'))}));
+        const [closed, close] = useState(false);
+        window.supplement = input => {
+          const answer = meetingSupplement(request, input);
+          if (!answer) throw new Error('Supplement not recognized');
+          setRequest({...request, supplemented:[...request.supplemented ?? [], answer]});
+        };
+        window.revoke = () => setView(current => ({ ...current, revision:current.revision+1, contactChoices:directory.slice(1) }));
+        const run = async command => {
+          window.calls.push(command);
+          if (command.op === 'contactChoices') {
+            const next = { ...view, revision:view.revision+1, contactChoices:directory };
+            setView(next);
+            return next;
+          }
+          if (command.op === 'watchCreate') {
+            return {...view, watches:[{...command, id:'created', meeting:command.meeting}]};
+          }
+          throw new Error('Unexpected operation');
+        };
+        const card = { id: 'proposal', type:'ask', title:request.title, request, at:request.created };
+        return closed ? <p>已关闭</p> : <WatchConversation view={view} card={card} run={run} close={() => close(true)} onOpen={() => {}}/>;
+      }
+      createRoot(document.querySelector('main')).render(<App/>);
+    ` },
+    loader: { '.svg': 'dataurl' },
+  });
+  const browser = await chromium.launch({ executablePath, headless: true, args: [
+    '--disable-background-networking', '--disable-sync', '--disable-component-update',
+    '--host-resolver-rules=MAP * ~NOTFOUND', '--use-mock-keychain',
+  ] });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ offline: true, serviceWorkers: 'block', viewport: { width: 680, height: 860 } });
+  page.setDefaultTimeout(4000);
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('https://fixture.invalid/friend.svg', r => r.fulfill({ path: 'build/icon.svg', contentType: 'image/svg+xml' }));
+  await page.route('https://fixture.invalid/', r => r.fulfill({ contentType: 'text/html', body: '<base href="https://fixture.invalid/"><div class="pi-app pi-assistant-page" style="display:block;min-width:0;overflow:auto"><main class="pi-message-column"></main></div>' }));
+  await page.goto('https://fixture.invalid/');
+  await page.addStyleTag({ content: bundle.outputFiles.find(f => f.path.endsWith('.css'))!.text });
+  await page.addScriptTag({ content: bundle.outputFiles.find(f => f.path.endsWith('.js'))!.text });
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const calls = () => page.evaluate(() => Reflect.get(window, 'calls'));
+  const shot = async (name: string) => {
+    const surface = page.locator('main');
+    assert.ok(await surface.evaluate(el => el.scrollWidth <= el.clientWidth + 1), name);
+    if (evidence) {
+      mkdirSync(evidence, { recursive: true });
+      await surface.screenshot({ path: join(evidence, name + '.png') });
+    }
+  };
+  await page.getByLabel('时长（分钟）').waitFor();
+  await page.getByLabel('跟进到').waitFor();
+  await page.evaluate(() => Reflect.get(window, 'supplement')('两个小时，跟进到明天中午。'));
+  const tomorrow = new Date(now);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  tomorrow.setHours(12, 0, 0, 0);
+  const noon = page.getByText('跟进到 ' + goalWhen(+tomorrow), { exact: true });
+  await page.getByText('120 分钟', { exact: true }).waitFor();
+  await noon.waitFor();
+  assert.equal(await page.getByLabel('跟进到').count(), 0);
+  assert.equal(await page.getByLabel('活动日期').count(), 0);
+  assert.equal(await page.getByLabel('第1人姓名').count(), 0);
+  await shot('p12-prefilled');
+  await page.setViewportSize({ width: 345, height: 820 });
+  await noon.waitFor();
+  await shot('p12-prefilled-narrow');
+  await page.setViewportSize({ width: 680, height: 860 });
+  assert.deepEqual(await calls(), []);
+  await button('核对来源').click();
+  const choice = page.getByRole('radio', { name: '林岚 · 青禾场地群' });
+  await choice.waitFor();
+  assert.equal(await choice.isChecked(), false);
+  assert.deepEqual(await calls(), [{ op: 'contactChoices', objects: ['oc_place', 'oc_other', 'oc_group'] }]);
+  assert.equal(await button('核对来源').isEnabled(), false);
+  await shot('p13-disambiguation');
+  await choice.click();
+  await page.getByText('飞书 · 青禾场地群', { exact: true }).waitFor();
+  await button('粘贴原话').click();
+  await page.getByLabel('第3人原话').fill('14:00 到 16:00 有空');
+  await button('核对来源').click();
+  const allow = page.getByRole('button', { name: /允许跟进到/ });
+  await allow.waitFor();
+  await shot('p13-scope-review');
+  await page.evaluate(() => Reflect.get(window, 'supplement')('等等，改成90分钟。'));
+  await page.getByText('90 分钟', { exact: true }).waitFor();
+  assert.equal(await allow.count(), 0);
+  assert.equal(await page.getByLabel('第3人原话').inputValue(), '14:00 到 16:00 有空');
+  await button('核对来源').click();
+  await allow.waitFor();
+  await page.evaluate(() => Reflect.get(window, 'revoke')());
+  await page.getByText('来源已失效').waitFor();
+  assert.equal(await allow.count(), 0);
+  await shot('p13-stale-source');
+  await page.getByRole('group', { name: '来源已失效' }).getByRole('radio', { name: '手动粘贴' }).click();
+  await page.getByLabel('第1人原话').fill('14:00 到 16:00 都可以');
+  await button('核对来源').click();
+  await allow.click();
+  await page.getByText('已关闭').waitFor();
+  const [lookup, created] = await calls();
+  assert.equal(lookup.op, 'contactChoices');
+  assert.equal(created.op, 'watchCreate');
+  assert.equal(created.meeting.duration, 90);
+  assert.equal(created.deadline, +tomorrow);
+  assert.deepEqual(created.targets, [{ kind: 'lark', object: 'oc_group', filter: '青禾读书会' }]);
+  assert.equal(created.meeting.parties[1].sender, 'ou_reader');
+  assert.equal(created.meeting.parties[0].sender, undefined);
+  assert.equal(created.meeting.parties[2].sender, undefined);
   assert.deepEqual(errors, []);
 });

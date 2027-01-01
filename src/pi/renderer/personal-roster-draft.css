@@ -1,0 +1,30 @@
+.personal-roster-draft {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.personal-roster-draft__source {
+  color: var(--pi-secondary);
+  margin-block: 4px 10px;
+}
+
+.personal-roster-draft__count {
+  margin-block: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.personal-roster-draft__count b {
+  font-size: 1.5em;
+  margin-inline-end: 2px;
+}
+
+.personal-roster-draft__count span,
+.personal-roster-draft__people li span {
+  color: var(--pi-secondary);
+}
+
+.personal-roster-draft__people { margin-block: 6px; }
+.personal-roster-draft__people summary { cursor: pointer; color: var(--companion-link); }
+.personal-roster-draft__people ul { padding-inline-start: 1.5em; }
+.personal-roster-draft__people li { margin-block: 4px; }
+.personal-roster-draft__people li span { display: block; }

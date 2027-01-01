@@ -39,6 +39,7 @@ export interface PiToolReceipt {
 }
 
 export interface PiToolsOptions {
+  editSeries?: import('./edit-series').EditSeries;
   isolatedShell?: boolean;
   projectExecution?: ProjectExecution;
   projectCommit?: (signal: AbortSignal, source?: 'file') => (changed: boolean, paths?: readonly string[], review?: ProjectPublication) => Promise<boolean>;

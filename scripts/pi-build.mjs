@@ -63,9 +63,8 @@ const providerInput = await verifiedEntry(
 );
 // The provider's own bare `openai` import is a transitive dependency. Verify its root ESM
 // path and the exact lockfile version, passing only that version to verifiedEntry.
-const openaiVersion = JSON.parse(await readFile(join(root, 'package-lock.json'), 'utf8')).packages?.[
-  'node_modules/openai'
-]?.version;
+const pinnedPackages = JSON.parse(await readFile(join(root, 'package-lock.json'), 'utf8')).packages;
+const openaiVersion = pinnedPackages?.['node_modules/openai']?.version;
 if (typeof openaiVersion !== 'string' || !openaiVersion) {
   throw new Error('Missing pinned openai version in package-lock.json.');
 }
@@ -77,6 +76,29 @@ const openaiEntry = await verifiedEntry(
 const typeboxInputs = new Map();
 for (const name of TYPEBOX_SPECIFIERS) {
   typeboxInputs.set(name, await verifiedEntry('typebox', fileURLToPath(import.meta.resolve(name))));
+}
+// Bundle only statically imported public utilities in the worker. Resolution
+// and version checks are local to this build, never changes to installed files.
+// Keep the official agent runtime and dynamically loaded providers separate.
+const staticUtilities = new Map();
+for (const specifier of [PROVIDER_PACKAGE, PROVIDER_PACKAGE + '/utils/transcript',
+    PROVIDER_PACKAGE + '/api/simple-options', 'diff']) {
+  staticUtilities.set(specifier, await verifiedEntry(
+    specifier === 'diff' ? 'diff' : PROVIDER_PACKAGE, fileURLToPath(import.meta.resolve(specifier)),
+  ));
+}
+// The public pi-ai entry re-exports its validator. Resolve the pinned
+// side-effect-free schema package for that importer so unused exports can be
+// tree-shaken rather than forcing an external validator load at process start.
+const sdkValidation = await verifiedEntry(
+  PROVIDER_PACKAGE, fileURLToPath(import.meta.resolve(PROVIDER_PACKAGE + '/utils/validation')),
+);
+const schemaName = '@earendil-works/pi-schema';
+const schemaVersion = pinnedPackages?.['node_modules/' + schemaName]?.version;
+if (typeof schemaVersion !== 'string' || !schemaVersion) throw new Error('Missing pinned Pi schema dependency.');
+const schemaInputs = new Map();
+for (const specifier of [schemaName, schemaName + '/formats']) {
+  schemaInputs.set(specifier, await verifiedEntry(schemaName, fileURLToPath(import.meta.resolve(specifier)), schemaVersion));
 }
 const workerImports = {
   name: 'friend-worker-imports',
@@ -93,6 +115,14 @@ const workerImports = {
       kind === 'dynamic-import' && importer && PROVIDER_IMPORTERS.has(relative(root, resolve(root, importer)))
         ? { path: workerProviderExternal, external: true }
         : null,
+    );
+    build.onResolve({ filter: /^(?:@earendil-works\/pi-ai(?:\/utils\/transcript|\/api\/simple-options)?|diff)$/ }, ({ path, importer, kind }) => {
+      if (kind !== 'import-statement' || !importer.startsWith(join(root, 'src') + sep)) return;
+      const entry = staticUtilities.get(path);
+      if (entry) return { path: entry };
+    });
+    build.onResolve({ filter: /^@earendil-works\/pi-schema(?:\/formats)?$/ }, ({ path, importer, kind }) =>
+      kind === 'import-statement' && importer === sdkValidation ? { path: schemaInputs.get(path) } : null,
     );
     build.onResolve({ filter: /^typebox(?:\/value)?$/ }, ({ path, importer }) =>
       importer.startsWith(join(root, 'src') + sep) ? { path: typeboxInputs.get(path) } : null,

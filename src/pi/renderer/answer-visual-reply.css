@@ -1,0 +1,69 @@
+.pi-answer-visual-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-block: 8px 10px;
+}
+
+.pi-answer-visual-tabs button,
+.pi-answer-visual-status button,
+.pi-answer-visual-menu button {
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 4px 8px;
+  background: transparent;
+  color: var(--pi-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.pi-answer-visual-tabs button:hover,
+.pi-answer-visual-tabs button[aria-pressed='true'],
+.pi-answer-visual-status button:hover,
+.pi-answer-visual-menu button:hover,
+.pi-answer-visual-menu button:focus-visible {
+  background: var(--pi-fill);
+  color: var(--pi-ink);
+}
+
+.pi-answer-visual-panel {
+  min-width: 0;
+  color: var(--pi-secondary);
+}
+
+.pi-answer-visual-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.pi-answer-visual-status button {
+  border-color: var(--pi-line);
+}
+
+.pi-answer-visual-status button:disabled {
+  opacity: .55;
+  cursor: default;
+}
+
+.pi-answer-visual-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  color: var(--pi-ink);
+  background: var(--pi-panel, Canvas);
+  border: 1px solid var(--pi-line);
+  border-radius: 8px;
+  padding: 4px;
+  box-shadow: 0 8px 24px #0003;
+}
+
+.pi-answer-visual-menu button {
+  display: block;
+  width: 100%;
+  color: var(--pi-ink);
+  text-align: start;
+}

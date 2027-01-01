@@ -1,4 +1,5 @@
-import { EnvHttpProxyAgent } from 'undici';
+import { createRequire } from 'node:module';
+import type { EnvHttpProxyAgent } from 'undici';
 import { normalizeModelProxy } from './model-proxy-url';
 
 const bypass = 'localhost,127.0.0.1,::1';
@@ -13,6 +14,9 @@ let cachedDispatcher: EnvHttpProxyAgent | undefined;
 
 function dispatcherFor(proxy: string) {
   if (cachedDispatcher && cachedProxy === proxy) return cachedDispatcher;
+  // Keep proxy creation synchronous. Direct model calls need no external HTTP stack.
+  const load = createRequire(typeof __filename === 'string' ? __filename : import.meta.url);
+  const { EnvHttpProxyAgent } = load('undici') as typeof import('undici');
   const dispatcher = new EnvHttpProxyAgent({
     httpProxy: proxy,
     httpsProxy: proxy,

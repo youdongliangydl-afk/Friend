@@ -12,6 +12,7 @@ function iconFor(item: MentionOption): IconName {
     case 'local':
       return 'file';
     case 'agent':
+    case 'bot':
       return 'agent';
     case 'skill':
       return 'skills';

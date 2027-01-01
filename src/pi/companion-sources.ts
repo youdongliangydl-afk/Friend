@@ -2,7 +2,7 @@ import { realpathSync } from 'node:fs';
 import type { PiHost } from './host';
 import type { SourceKind, SourceSample } from './companion-contract';
 import { companionLarkAccount, readCompanionLark, runCompanionLarkCli, type CompanionLarkCli } from './companion-sources-lark';
-import { companionMacIdentity, readCompanionMac, runCompanionMac, type CompanionMacReader } from './companion-sources-mac';
+import { companionMacIdentity, readCompanionMac, runCompanionMac, type CalendarEvidenceRequest, type CompanionMacReader } from './companion-sources-mac';
 import {
   companionWorkSessions, readCompanionFiles, readCompanionWork, sourceDirectory, sourceDirectoryIdentity,
 } from './companion-sources-local';
@@ -32,6 +32,7 @@ export interface CompanionSourceArgs {
   projectCurrent?: (workspace: string) => boolean;
   workVisible?: (sessionId: string) => boolean;
   watchOnly?: readonly string[];
+  calendarEvidence?: CalendarEvidenceRequest;
   onIssue?: (message: string, failed: number[]) => void;
 }
 
@@ -178,7 +179,7 @@ export function createCompanionSourceReader(dependencies: { lark?: CompanionLark
       }
       case 'calendar':
       case 'mail':
-        samples = await readCompanionMac(target.kind, scope, target.identity, mac, args.signal, check, args.watchOnly);
+        samples = await readCompanionMac(target.kind, scope, target.identity, mac, args.signal, check, args.watchOnly, args.calendarEvidence);
         break;
     }
     check();

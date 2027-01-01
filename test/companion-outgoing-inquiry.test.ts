@@ -84,8 +84,8 @@ test('F06/P12 single host-bound recipient and full text, cancel, edit, confirm o
   await h.prepare(body);
   const first = h.view().preview!;
   assert.equal(first.expires, h.item.expires);
-  for (const field of ['林岚','oc_synthetic_room',body,'合成账户','确认发送这一次','取消','返回修改']) assert.ok(h.render().includes(field), field);
-  assert.doesNotMatch(h.render(), /<textarea|改写|周宁|复诊|陈禾|oc_other_room/u);
+  for (const field of ['林岚',body,'合成账户','确认发送这一次','取消','返回修改']) assert.ok(h.render().includes(field), field);
+  assert.doesNotMatch(h.render(), /<textarea|改写|周宁|复诊|陈禾|oc_synthetic_room|oc_other_room/u);
   assert.deepEqual(h.calls, ['actor']);
   await h.command({ op:'outgoingCancel', id:first.id });
   await assert.rejects(h.confirm(first.id), /失效/);

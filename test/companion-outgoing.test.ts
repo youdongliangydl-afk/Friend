@@ -312,7 +312,7 @@ test('Mail script cannot touch the app without preexisting authority or submit a
   assert.equal(closed, 1);
 });
 
-test('the default chat control is compact and the active card shows plain text, full identities and confirmation', async () => {
+test('the default chat control is compact and the active card shows plain text, sender name, exact target and confirmation', async () => {
   const h = harness();
   const render = () => renderToStaticMarkup(createElement(OutgoingCard, {
     view: { owner, outgoing: h.service.view(owner) } as CompanionView,
@@ -322,7 +322,8 @@ test('the default chat control is compact and the active card shows plain text, 
   assert.doesNotMatch(render(), /确认发送|<textarea/);
   await preview(h.service);
   const rendered = render();
-  assert.match(rendered, /ou_test_actor/);
+  assert.match(rendered, /测试人/);
+  assert.doesNotMatch(rendered, /ou_test_actor/);
   assert.match(rendered, /oc_allowed_room/);
   assert.match(rendered, /独立的正文 &lt;b&gt;原样&lt;\/b&gt;/);
   assert.match(rendered, /确认发送/);

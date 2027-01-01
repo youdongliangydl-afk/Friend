@@ -26,16 +26,10 @@
 .companion-outgoing-card > footer {
   color: var(--pi-secondary);
 }
-.companion-outgoing-card h3 {
+.companion-outgoing :is(.companion-outgoing-card, .companion-outgoing-receipt) h3 {
   margin: 0;
   font-size: 15px;
   font-weight: 600;
-}
-.companion-outgoing-chip {
-  padding: 4px 8px;
-  border-radius: 6px;
-  color: var(--pi-warning);
-  background: var(--pi-amber);
 }
 .companion-outgoing-fields {
   display: grid;
@@ -131,10 +125,7 @@
   border: 1px solid var(--companion-edge);
   border-radius: 12px;
   background: var(--companion-card);
-}
-.companion-outgoing-card > .companion-outgoing-receipt {
-  padding: 0;
-  border: 0;
+  font-size: var(--appearance-size, 14px);
 }
 .companion-outgoing-conflict summary {
   cursor: pointer;
@@ -158,8 +149,12 @@
   --companion-tint: var(--pa-light, var(--pi-accent));
   overflow-wrap: anywhere;
 }
-.companion-outgoing-origin { font-size: 13px; margin: 4px 0 10px; }
+.companion-outgoing-origin { font-size: 13px; margin: 4px 0 8px; }
 .companion-outgoing-origin summary { cursor: pointer; color: var(--pi-secondary); }
+.companion-outgoing-receipt .companion-outgoing-origin { margin: 0; }
+.companion-outgoing-receipt .companion-outgoing-body { margin-top: 5px; }
+.companion-outgoing-receipt :is(.companion-outgoing-recipient, .companion-outgoing-summary) { color: var(--pi-ink); }
+.companion-outgoing-receipt-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 12px; color: var(--pi-secondary); }
 .pi-assistant-page .pi-manager-chat .pi-message-assistant .pi-message-body:has(> .companion-outgoing) {
   background: transparent;
   width: 100%;
@@ -180,12 +175,47 @@
 }
 .companion-outgoing-contact { color: var(--pi-secondary); font-size: 13px; }
 .companion-outgoing-state {
-  color: var(--companion-link);
-  background: var(--companion-tint);
-  padding: 3px 7px;
-  border-radius: 6px;
+  color: var(--pi-secondary);
   font-size: 12px;
 }
+.companion-outgoing-revision {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--pi-surface);
+  font-size: 13px;
+}
+.companion-outgoing-revision > div {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px;
+}
+.companion-outgoing-revision dt, .companion-outgoing-revision del { color: var(--pi-secondary); }
+.companion-outgoing-revision dd { display: flex; gap: 8px; flex-wrap: wrap; min-width: 0; margin: 0; white-space: pre-wrap; }
+.companion-outgoing-revision ins { color: var(--pi-ink); text-decoration: none; font-weight: 600; }
+.companion-outgoing-body mark { color: inherit; background: var(--companion-tint); }
+.companion-outgoing-context { font-size: 13px; }
+.companion-outgoing-contacts {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.companion-outgoing-contacts legend { padding: 0 0 5px; color: var(--pi-secondary); }
+.companion-outgoing-contacts button.companion-button {
+  justify-content: flex-start;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.companion-outgoing-contacts small { color: var(--pi-secondary); }
 .companion-outgoing-form textarea.companion-outgoing-text {
   line-height: 1.65;
   color: var(--pi-ink);
@@ -194,8 +224,7 @@
   border-color: var(--companion-edge);
   unicode-bidi: plaintext;
 }
-.companion-outgoing-revise p { font-size: 12px; }
-.companion-outgoing-revise { display: grid; gap: 8px; }
+.companion-outgoing-revise { display: grid; gap: 7px; }
 .companion-outgoing-revise input {
   display: block;
   box-sizing: border-box;

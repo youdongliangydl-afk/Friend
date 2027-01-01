@@ -7,14 +7,7 @@ const field = Type.Object(
   {
     key: Type.String({ pattern: '^[a-zA-Z][a-zA-Z0-9_]{0,49}$' }),
     label: text(60),
-    kind: Type.Union([
-      Type.Literal('number'),
-      Type.Literal('text'),
-      Type.Literal('textarea'),
-      Type.Literal('json'),
-      Type.Literal('toggle'),
-      Type.Literal('select'),
-    ]),
+    kind: Type.Enum(['number', 'text', 'textarea', 'json', 'toggle', 'select'], { type: 'string' }),
     initial: Type.Optional(Type.Unknown()),
     options: Type.Optional(Type.Array(text(80), { minItems: 1, maxItems: 40, uniqueItems: true })),
   },
@@ -24,13 +17,7 @@ export const panelSchema = Type.Object(
   {
     title: text(80),
     submit: text(32),
-    view: Type.Union([
-      Type.Literal('auto'),
-      Type.Literal('text'),
-      Type.Literal('table'),
-      Type.Literal('bar'),
-      Type.Literal('line'),
-    ]),
+    view: Type.Enum(['auto', 'text', 'table', 'bar', 'line'], { type: 'string' }),
     fields: Type.Array(field, { minItems: 1, maxItems: 16 }),
   },
   {

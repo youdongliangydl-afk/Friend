@@ -9,7 +9,9 @@ import type { PiApprovalRequest, PiToolReceipt, PiToolsOptions } from './tool-ty
 
 export const params = Type.Object;
 export const strict = { additionalProperties: false };
-export const text = (maxLength: number, minLength = 1) => Type.String({ minLength, maxLength });
+// JSON Schema defaults to permitting the empty string. Keep positive bounds explicit.
+export const text = (maxLength: number, minLength = 1) =>
+  Type.String(minLength === 0 ? { maxLength } : { minLength, maxLength });
 export const path = text(4096);
 export const jsonObject = Type.Record(Type.String(), Type.Unknown());
 
@@ -108,6 +110,7 @@ export function toolFactory(
           let replay: Outcome | undefined;
           let staged: StagedEffect | undefined;
           const args = input as Record<string, unknown>;
+          if (name==='edit') options.editSeries?.check(callId,args);
           previous = !!options.projectTransfer && args.project === 'previous' &&
             ['read', 'list', 'grep', 'write', 'edit'].includes(name);
           if (options.effect && localEffects.has(name) &&
@@ -164,6 +167,7 @@ export function toolFactory(
           receipt = { ...receipt, status: 'unknown', error: errorMessage };
           message = `${message}\n${errorMessage}`;
         }
+        options.editSeries?.finish(receipt);
         if (previous) {
           // The old project's relative paths must never become links, rollback
           // targets or evidence for same-named files in the current project.

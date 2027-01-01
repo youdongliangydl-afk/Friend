@@ -19,7 +19,7 @@ import type { ProductMode } from './product-workspace-mode';
 import type { AssistantWorkController } from './use-assistant-work';
 import { executionLocation, personalSearchItems, workSearch, type WorkLocation } from './assistant-work-model';
 import { excerpt, type MainIndex } from './handoff-projection';
-import { fileKey, fileSources, indexWorkFiles, type FileIndex, type WorkFile, type WorkVisits } from './work-search';
+import { fileKey, fileSources, indexWorkFiles, projectSessions, type FileIndex, type WorkFile, WorkVisits } from './work-search';
 import './global-search.css';
 import './handoff-search.css';
 
@@ -37,7 +37,7 @@ const tabs = [
 ] as const;
 export type SearchTab = (typeof tabs)[number][0];
 export type PaletteAction =
-  | { type: 'session'; id: string; term?: string; messageId?: string }
+  | { type: 'session'; id: string; term?: string; messageId?: string; project?: string }
   | { type: 'command'; id: ShortcutId | 'schedule' }
   | { type: 'terminalTasks' | 'skills' }
   | ({ type: 'file' } & WorkFile)
@@ -48,12 +48,13 @@ type Item = {
   group: string;
   title: string;
   detail?: string;
+  resume?: string;
   readOnly?: true;
   provenance?: string;
   meta?: string;
   path?: string;
   icon: IconName;
-  action: PaletteAction | {type: 'assistantWork'; location?: WorkLocation};
+  action: PaletteAction | { type: 'assistantWork'; location?: WorkLocation } | { type: 'project'; workspace: string };
 };
 const formatter = new Intl.DateTimeFormat('zh-CN', {
   month: '2-digit',
@@ -93,26 +94,16 @@ interface Props {
   onClose: () => void;
 }
 export function GlobalSearch(props: Props) {
+  const [localVisits] = useState(() => new WorkVisits());
   const mode = props.mode ?? (props.snapshot.assistantId ? 'personal' : 'work');
   // No stale query, selection or completed scan crosses modes or identities.
-  return <SearchPalette {...props} mode={mode}
+  return <SearchPalette {...props} visits={props.visits ?? localVisits} mode={mode}
     key={JSON.stringify([mode, props.snapshot.assistantId, props.assistantWork?.ownerId])} />;
 }
 
-function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText, start, current, visits, onPick, onClose, canBack, canForward }: Props) {
+function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText, start, current, visits, onPick, onClose, canBack, canForward }: Props & { visits: WorkVisits }) {
   const personal = mode === 'personal';
   const project = !personal && assistantWork?.enabled ? assistantWork : undefined;
-  function pick({ id, action }: Item) {
-    if (!personal) {
-      if (action.type === 'file') visits?.rememberFile(action);
-      else visits?.remember(id);
-    }
-    if (action.type !== 'assistantWork') return onPick(action);
-    if (project) {
-      project.open(action.location);
-      onClose();
-    }
-  }
   const [tab, setTab] = useState<SearchTab>(start);
   const [filters, setFilters] = useState(false),
     [archived, setArchived] = useState(false),
@@ -124,6 +115,7 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText,
   const term = query.trim(),
     needle = term.toLowerCase();
   const [cursor, setCursor] = useState('');
+  const [chooser, setChooser] = useState<{ workspace: string; previous: boolean }>();
   const [retry, setRetry] = useState(0);
   const [scan, setScan] = useState<{
     key: string;
@@ -156,6 +148,37 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText,
         .sort((a, b) => b.updated - a.updated),
     [personal, snapshot.sessions, archived, picked],
   );
+  function pick({ id, action }: Item) {
+    if (action.type === 'project') {
+      const target = visits.projectLanding(action.workspace, sessions);
+      if (target.type === 'open') {
+        visits.remember(id);
+        onPick({ type: 'session', id: target.session.id, project: action.workspace });
+      } else {
+        setChooser({ workspace: action.workspace, previous: target.previous });
+        setCursor('');
+        setLimit(40);
+        if (list.current) list.current.scrollTop = 0;
+        input.current?.focus();
+      }
+      return;
+    }
+    if (!personal) {
+      if (action.type === 'file') visits.rememberFile(action);
+      else visits.remember(id);
+    }
+    if (action.type !== 'assistantWork') return onPick(action);
+    if (project) {
+      project.open(action.location);
+      onClose();
+    }
+  }
+  function cancelChooser() {
+    if (!chooser) return;
+    setCursor('project:' + chooser.workspace);
+    setChooser(undefined);
+    input.current?.focus();
+  }
   const projectMap = new Map<string, number>();
   if (project) projectMap.set(assistantFilter, project.index?.items.length ?? 0);
   for (const s of personal ? [] : snapshot.sessions)
@@ -261,6 +284,7 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText,
   useEffect(() => {
     setCursor('');
     setLimit(40);
+    setChooser(undefined);
     if (list.current) list.current.scrollTop = 0;
   }, [term, picked, tab, archived, titlesOnly]);
   useEffect(() => {
@@ -433,23 +457,24 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText,
         !matches(labelOf(p), folderOf(p), p)
       )
         continue;
-      const latest = sessions.find((s) => s.workspace === p);
-      if (latest)
+      const landing = visits.projectLanding(p, sessions);
+      if (sessions.some(s => projectOf(s) === p))
         projectsFound.push({
           id: 'project:' + p,
           group: '项目',
           icon: 'folder',
           title: labelOf(p),
           detail: projectSuffix(p) || p,
+          resume: landing.type === 'open' && landing.resume ? landing.session.title : undefined,
           path: p,
           meta: projectMap.get(p) + ' 个会话',
-          action: { type: 'session', id: latest.id },
+          action: { type: 'project', workspace: p },
         });
     }
   if (includeFiles) {
     const byId = new Map(sessions.map(s => [s.id, s]));
     const seen = new Set<string>();
-    for (const file of [...(visits?.files(sessions) ?? []), ...(indexed?.files ?? [])]) {
+    for (const file of [...visits.files(sessions), ...(indexed?.files ?? [])]) {
       const session = byId.get(file.id);
       const id = fileKey(file);
       if (!session || session.workspace !== file.workspace || seen.has(id)) continue;
@@ -558,19 +583,24 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText,
     : term
     ? [...matters, ...conversations, ...projectsFound, ...files, ...actions, ...settings, ...plugins]
     : [...actions, ...projectsFound, ...matters, ...plugins, ...conversations, ...files];
-  const last = recent ? visits?.resolve(results) ?? [] : [];
+  const last = recent ? visits.resolve(results) : [];
   // A previously inspected assistant execution may predate this window's visit log.
   if (recent) for (const entry of matters) {
     if (last.length < 5 && !last.includes(entry)) last.push(entry);
   }
-  const all = !recent ? results : last.length ? last : actions.slice(0, 3);
+  const alternatives = chooser && projectSessions(sessions, chooser.workspace).map((session): Item => ({
+    id: 'chat:' + session.id,
+    group: '可用会话',
+    title: session.title,
+    icon: session.isChild ? 'swarm' : 'chat',
+    action: { type: 'session', id: session.id, project: chooser.workspace },
+  }));
+  const all = alternatives ?? (!recent ? results : last.length ? last : actions.slice(0, 3));
   const visible = all.slice(0, limit);
-  const index = Math.max(
-    0,
-    visible.findIndex((x) => x.id === cursor),
-  );
+  const cursorIndex = visible.findIndex((x) => x.id === cursor);
+  const index = chooser ? cursorIndex : Math.max(0, cursorIndex);
   const selected = visible[index];
-  const pending = !!ids && (!state || state.busy);
+  const pending = !chooser && !!ids && (!state || state.busy);
   const move = (next: number) => {
     if (!visible.length) return;
     if (next < 0 && limit < all.length) setLimit(all.length);
@@ -671,6 +701,7 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText,
           closeProjectPop(true);
           return;
         }
+        if (chooser) return cancelChooser();
         onClose();
       }}
       onMouseDown={(e) => {
@@ -691,16 +722,17 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText,
             return;
           }
           popEscRef.current = false;
+          if (chooser) return cancelChooser();
           onClose();
           return;
         }
         if (e.target !== input.current) return;
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
           e.preventDefault();
-          move(index + (e.key === 'ArrowDown' ? 1 : -1));
+          move(index < 0 ? (e.key === 'ArrowDown' ? 0 : -1) : index + (e.key === 'ArrowDown' ? 1 : -1));
         } else if (e.key === 'Enter' && selected) {
           e.preventDefault();
-          pick(selected);
+          if (!chooser || !e.repeat) pick(selected);
         }
       }}
     >
@@ -912,12 +944,19 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText,
           })}
         </div>
       )}
-      <div className="pg-list" id="pg-list" ref={list} role="listbox" aria-label="搜索结果">
-        {recent && <div className="pg-group">最近访问</div>}
-        {recent && !last.length && <p className="pg-empty">还没有访问记录</p>}
+      {chooser && <div className="pg-project-chooser">
+        <div>
+          <strong title={chooser.workspace}>{projectMetaName(chooser.workspace)}</strong>
+          {chooser.previous && <span role="status">上次的会话已不在项目列表</span>}
+        </div>
+        <button type="button" onClick={cancelChooser}>取消</button>
+      </div>}
+      <div className="pg-list" id="pg-list" ref={list} role="listbox" aria-label={chooser ? '可用会话' : '搜索结果'}>
+        {!chooser && recent && <div className="pg-group">最近访问</div>}
+        {!chooser && recent && !last.length && <p className="pg-empty">还没有访问记录</p>}
         {visible.map((item, i) => (
           <div key={item.id}>
-            {(!recent || !last.length) && item.group !== visible[i - 1]?.group && <div className="pg-group">{item.group}</div>}
+            {!chooser && (!recent || !last.length) && item.group !== visible[i - 1]?.group && <div className="pg-group">{item.group}</div>}
             <button
               id={'pg-' + i}
               role="option"
@@ -939,13 +978,15 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText,
                     <Match text={item.detail} term={term} />
                   </small>
                 )}
+                {item.resume && <small className="pg-resume">继续 · {item.resume}</small>}
                 {item.provenance && <small className="pg-ho-origin"><Icon name="file" size={12}/>{item.provenance}</small>}
               </span>
               {item.meta && <span className="pg-meta">{item.readOnly && <Icon name="eye" size={15}/>} {item.meta}</span>}
             </button>
           </div>
         ))}
-        {!visible.length && !pending && !listing && !state?.failed && (
+        {chooser && !visible.length && <p className="pg-empty">暂无可用会话</p>}
+        {!chooser && !visible.length && !pending && !listing && !state?.failed && (
           <p className="pg-empty">{term ? '未找到匹配的结果' : '暂无匹配内容'}</p>
         )}
         {all.length > limit && (
@@ -956,7 +997,9 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText,
       </div>
       <footer>
         <span role="status">
-          {pending
+          {chooser
+            ? ''
+            : pending
             ? '正在搜索会话正文…'
             : listing
               ? '正在查找项目文件…'
@@ -967,12 +1010,12 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText,
                 : term
                   ? all.length + ' 个结果'
                   : ''}
-          {!!indexed?.skipped && ' · 部分目录不可读'}
-          {indexed?.limited && ' · 仅列出部分文件'}
+          {!chooser && !!indexed?.skipped && ' · 部分目录不可读'}
+          {!chooser && indexed?.limited && ' · 仅列出部分文件'}
         </span>
-        {(state?.failed || !!state?.skipped || !!indexed?.skipped) && <button onClick={() => setRetry((v) => v + 1)}>重试</button>}
+        {!chooser && (state?.failed || !!state?.skipped || !!indexed?.skipped) && <button onClick={() => setRetry((v) => v + 1)}>重试</button>}
         <span className="pg-help"><kbd>↑</kbd> <kbd>↓</kbd> 选择　<kbd>↵</kbd> {selected?.readOnly ? '只读打开' : '打开'}</span>
-        <span><kbd>esc</kbd> 关闭</span>
+        <span><kbd>esc</kbd> {chooser ? '取消' : '关闭'}</span>
       </footer>
     </dialog>
   );

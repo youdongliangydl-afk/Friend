@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import type { ChildProcess } from 'node:child_process';
 import {
@@ -27,6 +28,12 @@ import { PiHost } from '../src/pi/host';
 import { createPiResources } from '../src/pi/resources';
 
 type Action = { name: string; args: Record<string, unknown>; callId?: string };
+type Reply = Action | Action[];
+type ModelRequest = {
+  results: { id: string; content: unknown }[];
+  replies: { id: string; name: string }[];
+  deliveryReview: boolean;
+};
 
 // A local SSE provider drives the real Pi worker and host. Only the receiver's
 // file is used to count actual effects. A model turn or a log entry cannot prove one.
@@ -50,32 +57,47 @@ async function fixture(t: TestContext) {
       },
     }),
   );
-  let actions: Action[] = [];
-  let requests = 0;
+  let actions: Reply[] = [];
+  const modelRequests: ModelRequest[] = [];
   const server = createServer(async (req, res) => {
     if (req.url !== '/v1/chat/completions') return res.writeHead(404).end();
-    for await (const _chunk of req) {
-      /* consume the scripted request */
-    }
-    const action = actions.shift();
-    requests++;
+    let body = '';
+    req.setEncoding('utf8');
+    for await (const chunk of req) body += chunk;
+    const { messages } = JSON.parse(body) as {
+      messages: { role: string; content?: unknown; tool_call_id?: string }[];
+    };
+    const deliveryReview = messages.some(({ role, content }) =>
+      role === 'system' && typeof content === 'string' && content.includes('你是 Friend 的交付检查员。'));
+    const action = deliveryReview ? undefined : actions.shift();
+    const calls = (Array.isArray(action) ? action : action ? [action] : []).map((call, index) => ({
+      ...call,
+      id: call.callId ?? 'call_' + (modelRequests.length + 1) + (index ? '_' + index : ''),
+    }));
+    modelRequests.push({
+      results: messages.flatMap(({ role, tool_call_id, content }) =>
+        role === 'tool' && tool_call_id ? [{ id: tool_call_id, content }] : []),
+      replies: calls.map(({ id, name }) => ({ id, name })),
+      deliveryReview,
+    });
     res.writeHead(200, { 'content-type': 'text/event-stream' });
-    const delta = action
+    const delta = calls.length
       ? {
           role: 'assistant',
-          tool_calls: [
-            {
-              index: 0,
-              id: action.callId ?? 'call_' + requests,
-              type: 'function',
-              function: { name: action.name, arguments: JSON.stringify(action.args) },
-            },
-          ],
+          tool_calls: calls.map(({ name, args, id }, index) => ({
+            index,
+            id,
+            type: 'function',
+            function: { name, arguments: JSON.stringify(args) },
+          })),
         }
-      : { role: 'assistant', content: 'fixture end' };
+      : {
+          role: 'assistant',
+          content: deliveryReview ? '{"requirements":[],"status":"unknown"}' : 'fixture end',
+        };
     for (const choice of [
       { delta, finish_reason: null },
-      { delta: {}, finish_reason: action ? 'tool_calls' : 'stop' },
+      { delta: {}, finish_reason: calls.length ? 'tool_calls' : 'stop' },
     ]) {
       res.write(
         'data: ' +
@@ -88,6 +110,7 @@ async function fixture(t: TestContext) {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const config = {
+    api: 'openai-completions' as const,
     model: 'test',
     apiKey: 'synthetic-fixture-key',
     baseUrl: 'http://127.0.0.1:' + (server.address() as AddressInfo).port + '/v1/chat/completions',
@@ -129,8 +152,9 @@ async function fixture(t: TestContext) {
     id,
     receiver,
     workspace,
+    modelRequests,
     get requests() {
-      return requests;
+      return modelRequests.length;
     },
     killBeforeReceipt() {
       const receive = Reflect.get(host, 'receive');
@@ -147,7 +171,7 @@ async function fixture(t: TestContext) {
                 pid: runner.child.pid,
                 operationId: event.command.operationId,
                 actual: readFileSync(receiver, 'utf8'),
-                requests,
+                requests: modelRequests.length,
               }),
             );
             runner.child.kill('SIGKILL');
@@ -165,20 +189,20 @@ async function fixture(t: TestContext) {
     read() {
       return existsSync(receiver) ? readFileSync(receiver, 'utf8') : '';
     },
-    async run(input: string, ...steps: Action[]) {
+    async run(input: string, ...steps: Reply[]) {
       actions = [...steps];
       const requestId = host.send({ type: 'send', id, text: input });
       for (let i = 0; i < 1000; i++) {
         const s = host.catalog.get(id);
         if (!['starting', 'running', 'waiting'].includes(s.status)) {
           const view = host.view(id);
-          const tools = view.messages.filter((m) => m.role === 'tool').slice(-steps.length);
+          const tools = view.messages.filter((m) => m.role === 'tool').slice(-steps.flat().length);
           t.diagnostic(
             JSON.stringify({
               boot,
               input,
               requestId,
-              requests,
+              requests: modelRequests.length,
               status: s.status,
               error: s.error,
               unresolved: view.unresolved,
@@ -199,6 +223,26 @@ async function fixture(t: TestContext) {
       throw Error('local scripted worker did not settle');
     },
   };
+}
+
+function editEffects(f: Awaited<ReturnType<typeof fixture>>) {
+  return f.host.catalog.db.prepare(`
+    SELECT e.operation_id, e.intent, e.target, e.origin, e.state, e.approval,
+           e.proof, e.after_version, e.receipt, e.reported, d.approved, d.actor
+    FROM pi_tool_effects e LEFT JOIN decisions d ON d.sid=e.sid AND d.id=e.approval
+    WHERE e.sid=? AND e.tool='edit' ORDER BY e.ordinal
+  `).all(f.id);
+}
+
+function assertEditReceipt(row: ReturnType<typeof editEffects>[number], before: string, after: string) {
+  const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+  assert.equal(row.state, 'done');
+  assert.match(String(row.receipt), /^[0-9a-f]{64}$/);
+  assert.ok(row.after_version);
+  const proof = JSON.parse(String(row.proof));
+  assert.equal(proof.path, 'receiver');
+  assert.equal(proof.beforeHash, digest(before));
+  assert.equal(proof.afterHash, digest(after));
 }
 
 test('MCP error after publication stays blocked across two restarts and new call IDs', async (t) => {
@@ -266,6 +310,256 @@ test('repeated edit is reconciled against the committed object, fresh user inten
   assert.equal(first.messages.filter((m) => m.tool === 'edit').length, 2);
   assert.equal(f.read(), 'anchor!!');
 });
+
+test('one model reply with independent Work edits requires one decision and receipt per operation', async (t) => {
+  const f = await fixture(t);
+  await f.host.agentMode({ type: 'agentMode', op: 'switch', mode: 'standard', id: f.id });
+  await f.host.update(f.id, { permission: 'ask', workMode: 'normal' });
+  const session = f.host.catalog.get(f.id);
+  assert.equal(session.kind, 'chat');
+  assert.equal(session.agentMode, 'standard');
+  assert.equal(session.workMode, 'normal');
+
+  const initial = 'alpha=0\nbeta=0\ngamma=0\ndelta=0\nnote=original\n';
+  const afterAlpha = initial.replace('alpha=0', 'alpha=1');
+  const afterGamma = afterAlpha.replace('gamma=0', 'gamma=1');
+  const externallyChanged = afterGamma.replace('note=original', 'note=manual');
+  writeFileSync(f.receiver, initial);
+
+  const cases = [
+    { key: 'alpha', before: initial, approve: true, outcome: 'ok' },
+    { key: 'beta', before: afterAlpha, approve: false, outcome: 'rejected' },
+    { key: 'gamma', before: afterAlpha, approve: true, outcome: 'ok' },
+    { key: 'delta', before: afterGamma, approve: true, outcome: 'conflict' },
+  ] as const;
+  const edits = cases.map(({ key }) => ({
+    name: 'edit',
+    callId: 'edit_' + key,
+    args: { path: 'receiver', oldText: key + '=0', newText: key + '=1' },
+  }));
+  const running = f.run('independently update four settings in one file', edits);
+  const approvals: string[] = [];
+  for (const { key, before, approve } of cases) {
+    for (let i = 0; i < 300 && !f.host.pending(f.id).length; i++) await delay(20);
+    const pending = f.host.pending(f.id);
+    assert.equal(pending.length, 1);
+    const [request] = pending;
+    assert.equal(request.kind, 'approval');
+    assert.equal(request.tool, 'edit');
+    assert.equal(request.callId, 'edit_' + key);
+    assert.equal(request.target, f.receiver);
+    assert.equal(request.before, before);
+    assert.equal(request.after, before.replace(key + '=0', key + '=1'));
+    assert.equal(f.read(), before);
+    assert.ok(!f.modelRequests.some(({ results }) => results.some(({ id }) => id.startsWith('edit_'))));
+
+    const prior = approvals.at(-1);
+    if (prior) assert.throws(() => f.host.answer(f.id, prior, true), /已处理或已失效/);
+    assert.equal(f.host.pending(f.id)[0]?.id, request.id);
+    assert.equal(f.read(), before);
+
+    if (key === 'delta') writeFileSync(f.receiver, externallyChanged);
+    t.diagnostic(JSON.stringify({ call: request.callId, approval: request.id, approve, before, actual: f.read() }));
+    approvals.push(request.id);
+    f.host.answer(f.id, request.id, approve);
+  }
+
+  const first = await running;
+  const toolOutcomes = (view: typeof first) => view.messages
+    .filter((m) => m.tool === 'edit')
+    .map((m) => [m.callId, m.outcome]);
+  const expectedOutcomes = cases.map(({ key, outcome }) => ['edit_' + key, outcome]);
+  const ledger = editEffects(f);
+  t.diagnostic(JSON.stringify({ requests: f.modelRequests, outcomes: toolOutcomes(first), ledger, actual: f.read() }));
+  assert.equal(first.session.status, 'idle');
+  assert.deepEqual(toolOutcomes(first), expectedOutcomes);
+  const continuation = f.modelRequests.findIndex(({ results }) => results.some(({ id }) => id === 'edit_alpha'));
+  assert.ok(continuation >= 0);
+  assert.deepEqual(f.modelRequests[continuation].results.map(({ id }) => id), edits.map(({ callId }) => callId));
+  assert.ok(f.modelRequests.slice(continuation + 1).some(({ deliveryReview }) => deliveryReview));
+  assert.equal(f.read(), externallyChanged);
+  assert.equal(ledger.length, cases.length);
+  assert.equal(new Set(ledger.map((row) => row.operation_id)).size, cases.length);
+  assert.equal(new Set(ledger.map((row) => row.intent)).size, 1);
+  assert.equal(new Set(ledger.map((row) => row.target)).size, 1);
+  assert.deepEqual(ledger.map((row) => row.approval), approvals);
+  assert.deepEqual(ledger.map((row) => [row.origin, row.actor, row.approved, row.state]), cases.map(
+    ({ key, approve, outcome }) => ['edit_' + key, 'user', Number(approve), outcome === 'ok' ? 'done' : 'declined'],
+  ));
+  const [alpha, beta, gamma, stale] = ledger;
+  for (const [row, before, after] of [[alpha, initial, afterAlpha], [gamma, afterAlpha, afterGamma]] as const) {
+    assertEditReceipt(row, before, after);
+  }
+  assert.notEqual(alpha.receipt, gamma.receipt);
+  assert.equal(beta.receipt, null);
+  assert.equal(stale.reported, 'conflict');
+  assert.match(String(stale.receipt), /^[0-9a-f]{64}$/);
+  for (const row of [beta, stale]) {
+    assert.equal(row.proof, null);
+    assert.equal(row.after_version, null);
+  }
+
+  const inode = statSync(f.receiver, { bigint: true }).ino;
+  const requestsBeforeRestart = f.requests;
+  await f.restart();
+  const reopened = f.host.view(f.id);
+  f.host.reconcileToolEffects();
+  t.diagnostic(JSON.stringify({ boot: 1, requests: f.requests, pending: reopened.pending.length,
+    unresolved: f.host.catalog.unresolved(f.id), actual: f.read(), inode: String(inode) }));
+  assert.equal(reopened.pending.length, 0);
+  assert.deepEqual(toolOutcomes(reopened), expectedOutcomes);
+  assert.equal(f.host.catalog.unresolved(f.id).length, 0);
+  assert.deepEqual(editEffects(f), ledger);
+  assert.equal(f.requests, requestsBeforeRestart);
+  assert.equal(f.read(), externallyChanged);
+  assert.equal(statSync(f.receiver, { bigint: true }).ino, inode);
+});
+
+for (const mode of ['standard', 'ptc'] as const) {
+  for (const scenario of ['approved', 'second rejected', 'second stale'] as const) {
+    test(`one Work edit array in ${mode}: ${scenario}`, async (t) => {
+      const f = await fixture(t);
+      await f.host.agentMode({ type: 'agentMode', op: 'switch', mode, id: f.id });
+      await f.host.update(f.id, { permission: 'ask', workMode: 'normal' });
+      const session = f.host.catalog.get(f.id);
+      assert.equal(session.kind, 'chat');
+      assert.equal(session.agentMode, mode);
+      assert.equal(session.workMode, 'normal');
+      assert.equal(session.permission, 'ask');
+
+      const initial = 'alpha=0\nbeta=0\ngamma=0\nnote=original\n';
+      const edits = ['alpha', 'beta', 'gamma'].map((key) => ({ oldText: key + '=0', newText: key + '=1' }));
+      const versions = edits.reduce((all, { oldText, newText }) =>
+        [...all, all.at(-1)!.replace(oldText, newText)], [initial]);
+      const read = { name: 'read', callId: 'array_read', args: { path: 'receiver' } };
+      const edit = { name: 'edit', callId: 'array_edit', args: { path: 'receiver', edits } };
+      const callIds = [edit.callId, edit.callId + '_e2', edit.callId + '_e3'];
+      const attempted = scenario === 'approved' ? edits.length : 2;
+      const expectedOutcomes = scenario === 'approved' ? ['ok', 'ok', 'ok'] :
+        ['ok', scenario === 'second rejected' ? 'rejected' : 'conflict', 'conflict'];
+      const external = versions[1].replace('note=original', 'note=manual');
+      const expectedFile = scenario === 'approved' ? versions[3] :
+        scenario === 'second stale' ? external : versions[1];
+
+      writeFileSync(f.receiver, initial);
+      const requestedApprovals: { id: string; callId?: string }[] = [];
+      f.host.extension.event = (s, type, detail) => {
+        if (s.id === f.id && type === 'request' && detail && 'kind' in detail && detail.kind === 'approval') {
+          requestedApprovals.push({ id: detail.id, callId: detail.callId });
+        }
+      };
+      const running = f.run('Read the settings and update alpha, beta, and gamma in receiver.', read, edit);
+      const decisions: { id: string; approve: boolean }[] = [];
+      for (let i = 0; i < attempted; i++) {
+        for (let wait = 0; wait < 300 && !f.host.pending(f.id).length; wait++) {
+          if (['idle', 'error', 'interrupted'].includes(f.host.catalog.get(f.id).status)) break;
+          await delay(20);
+        }
+        const pending = f.host.pending(f.id);
+        assert.equal(pending.length, 1, 'expected an isolated approval for ' + callIds[i]);
+        const [request] = pending;
+        assert.equal(request.kind, 'approval');
+        assert.equal(request.tool, 'edit');
+        assert.equal(request.callId, callIds[i]);
+        assert.equal(request.target, f.receiver);
+        assert.equal(request.before, versions[i]);
+        assert.equal(request.after, versions[i + 1]);
+        assert.equal(f.read(), versions[i]);
+        assert.ok(!f.modelRequests.some(({ results }) => results.some(({ id }) => callIds.includes(id))));
+        const previous = decisions.at(-1);
+        if (previous) assert.throws(() => f.host.answer(f.id, previous.id, true), /已处理或已失效/);
+
+        const approve = i !== 1 || scenario !== 'second rejected';
+        if (i === 1 && scenario === 'second stale') writeFileSync(f.receiver, external);
+        decisions.push({ id: request.id, approve });
+        t.diagnostic(JSON.stringify({ callId: request.callId, approval: request.id, approve, actual: f.read() }));
+        f.host.answer(f.id, request.id, approve);
+      }
+
+      const first = await running;
+      const outcomes = (view: typeof first) => view.messages.filter((m) => m.role === 'tool' && m.tool === 'edit')
+        .map(({ callId, outcome }) => [callId, outcome]);
+      const expected = callIds.map((id, i) => [id, expectedOutcomes[i]]);
+      const ledger = editEffects(f);
+      t.diagnostic(JSON.stringify({ requests: f.modelRequests, outcomes: outcomes(first), ledger, actual: f.read() }));
+      assert.equal(first.session.status, 'idle');
+      assert.deepEqual(outcomes(first), expected);
+      assert.deepEqual(requestedApprovals, decisions.map(({ id }, i) => ({ id, callId: callIds[i] })));
+      assert.equal(f.read(), expectedFile);
+
+      // Assert the wire and durable records in addition to the user-visible result.
+      const readRequest = f.modelRequests.findIndex(({ replies }) => replies.some(({ id }) => id === read.callId));
+      const editRequest = f.modelRequests.findIndex(({ replies }) => replies.some(({ id }) => id === edit.callId));
+      assert.ok(readRequest >= 0 && editRequest > readRequest);
+      assert.deepEqual(f.modelRequests[readRequest].replies, [{ id: read.callId, name: 'read' }]);
+      assert.deepEqual(f.modelRequests[editRequest].replies, [{ id: edit.callId, name: 'edit' }]);
+      assert.deepEqual(f.modelRequests[editRequest].results.map(({ id }) => id), [read.callId]);
+      const visibleRead = JSON.parse(String(f.modelRequests[editRequest].results[0].content));
+      assert.equal(visibleRead.path, 'receiver');
+      assert.equal(visibleRead.content, initial);
+      assert.equal(visibleRead.offset, 0);
+      assert.notEqual(visibleRead.truncated, true);
+      const continuation = f.modelRequests.findIndex(({ results }) => results.some(({ id }) => id === edit.callId));
+      assert.ok(continuation > editRequest);
+      const results = f.modelRequests[continuation].results;
+      if (scenario === 'approved') {
+        assert.deepEqual(results.map(({ id }) => id), [read.callId, edit.callId]);
+        assert.deepEqual(JSON.parse(String(results[1].content)), {
+          status:'applied',path:'receiver',results:callIds.map((callId,i)=>({
+            callId,sha256:createHash('sha256').update(versions[i+1]).digest('hex')
+          })),
+        });
+      } else {
+        assert.deepEqual(results.map(({ id }) => id), [read.callId, ...callIds]);
+        const skipped = first.messages.find((m) => m.role === 'tool' && m.callId === callIds[2]);
+        assert.equal(skipped?.error, true, 'the unattempted edit must return an error to Pi');
+        assert.ok(skipped.text.trim());
+        assert.equal(results.at(-1)?.content, skipped.text, 'the model must see the error for the unattempted edit');
+      }
+      assert.ok(f.modelRequests.slice(continuation + 1).some(({ deliveryReview }) => deliveryReview));
+
+      assert.deepEqual(ledger.map((row) => [row.origin, row.approval, row.actor, row.approved]),
+        decisions.map(({ id, approve }, i) => [callIds[i], id, 'user', Number(approve)]));
+      assert.equal(new Set(ledger.map(({ operation_id }) => operation_id)).size, attempted);
+      assert.equal(new Set(ledger.map(({ intent }) => intent)).size, 1);
+      assert.equal(new Set(ledger.map(({ target }) => target)).size, 1);
+      assertEditReceipt(ledger[0], versions[0], versions[1]);
+      if (scenario === 'approved') {
+        assertEditReceipt(ledger[1], versions[1], versions[2]);
+        assertEditReceipt(ledger[2], versions[2], versions[3]);
+        assert.equal(new Set(ledger.map(({ receipt }) => receipt)).size, edits.length);
+      } else {
+        const stopped = ledger[1];
+        assert.equal(stopped.state, 'declined');
+        assert.equal(stopped.proof, null);
+        assert.equal(stopped.after_version, null);
+        if (scenario === 'second stale') {
+          assert.equal(stopped.reported, 'conflict');
+          assert.match(String(stopped.receipt), /^[0-9a-f]{64}$/);
+        } else {
+          assert.equal(stopped.receipt, null);
+        }
+      }
+
+      const inode = statSync(f.receiver, { bigint: true }).ino;
+      const requestsBeforeRestart = f.requests;
+      await f.restart();
+      f.host.reconcileToolEffects();
+      const reopened = f.host.view(f.id);
+      t.diagnostic(JSON.stringify({
+        boot: 1, requests: f.requests, pending: reopened.pending.length,
+        unresolved: f.host.catalog.unresolved(f.id), actual: f.read(), inode: String(inode),
+      }));
+      assert.equal(reopened.pending.length, 0);
+      assert.deepEqual(outcomes(reopened), expected);
+      assert.equal(f.host.catalog.unresolved(f.id).length, 0);
+      assert.deepEqual(editEffects(f), ledger);
+      assert.equal(f.requests, requestsBeforeRestart);
+      assert.equal(f.read(), expectedFile);
+      assert.equal(statSync(f.receiver, { bigint: true }).ino, inode);
+    });
+  }
+}
 
 for (const scenario of [
   'same object',

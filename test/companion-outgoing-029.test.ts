@@ -103,7 +103,7 @@ test('P07 lost receipt stays on its own draft, verification is scoped, missing a
   await h.confirm(id);
   h.restart();
   const html = h.render();
-  for (const label of ['允许核对一次','我自己查看','结果待核实','仅核对原账号','个人邮箱 / 已发送',h.sender,draft.to,'&lt;只发这句话&gt;'])
+  for (const label of ['允许核对一次','我自己查看','结果待核实','仅核对原账号','个人邮箱 / 已发送',h.sender,draft.to,'查看提交原文','&lt;只发这句话&gt;'])
     assert.ok(html.includes(label),label);
   assert.doesNotMatch(html,/确认发送|<textarea|Work|查看会话|暂时不会再发|草稿保留在这里/);
   assert.equal(html.split(draft.subject).length,2);
@@ -118,7 +118,8 @@ test('P07 lost receipt stays on its own draft, verification is scoped, missing a
   assert.equal(reads.length,1);
   assert.deepEqual(reads[0].match,{from:h.sender,to:draft.to,subject:draft.subject});
   assert.equal(h.view().receipts[0].verification,'missing');
-  assert.match(h.render(),/未找到匹配记录，发送结果未知/);
+  assert.match(h.render(),/未找到记录，发送结果未知/);
+  assert.doesNotMatch(h.render(),/允许核对一次|确认发送/);
   await h.service.command(owner,{ op:'outgoingStop', id });
   h.restart();
   await h.service.command(owner,{ op:'outgoingVerify',id });

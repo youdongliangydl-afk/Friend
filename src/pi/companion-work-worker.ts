@@ -11,6 +11,7 @@ import {
 import {
   createAgentSession, ModelRuntime, SessionManager, SettingsManager, type ResourceLoader,
 } from '@earendil-works/pi-coding-agent';
+import { contextCounters } from './context-counters';
 import { readTranscript } from './engine-history';
 import { loadInlineExtensions } from './inline-extensions';
 import { nativeModel, streamConfiguredModel, type OpenAIConfig } from './model-config';
@@ -27,6 +28,7 @@ export interface CompanionWorkerInput {
   system: string;
   timeout: number;
   maxTokens?: number;
+  verifiedUsage?: true;
   previous?: PrivateTranscript;
   transport: MessagePort;
 }
@@ -158,6 +160,7 @@ export async function runCompanionWorker(parent: MessagePort, input: CompanionWo
         const inputBound = Buffer.byteLength(JSON.stringify([input.system, input.prompt])) + 256;
         const maxTokens = Math.min(model.maxTokens, (input.maxTokens ?? model.contextWindow) - inputBound);
         if (maxTokens < 16) throw new Error('Work 输入已超过模型用量上限');
+        const counters = input.verifiedUsage ? contextCounters(selected.api) : undefined;
         // The host owns the proxy dispatcher. Only relay whether the route is direct.
         const reply = await streamConfiguredModel(selected, requestContext, {
           ...options,
@@ -168,9 +171,10 @@ export async function runCompanionWorker(parent: MessagePort, input: CompanionWo
           cacheRetention: 'none',
           disableContinuation: true,
           fetch: (request, init) => fetchThroughHost(input.transport, request, init),
+          ...(counters && { onProviderStreamEvent: counters.observe }),
         }, undefined, config.modelProxy ? { handledByHost: true } : undefined);
         const message = privateReply(await reply.result(), config);
-        usage = recordedUsage(message.usage)?.total;
+        usage = counters ? counters.totals().total : recordedUsage(message.usage)?.total;
         return (async function* (): AsyncGenerator<AssistantMessageEvent> {
           if (message.stopReason === 'stop') {
             yield { type: 'start', partial: message };

@@ -63,7 +63,14 @@ export function usePreparationGallery(view: CompanionView | undefined, run: Comp
   const preview = view?.outgoing?.preview;
   const deadlines = ready.flatMap(item => [item.expires - day, item.expires]);
   for (const item of drafts) deadlines.push(item.expires);
-  for (const watch of view?.watches ?? []) deadlines.push(watch.deadline);
+  for (const watch of view?.watches ?? []) {
+    deadlines.push(watch.deadline);
+    const due = watch.result?.replyDeadline?.at;
+    if (due !== undefined) {
+      deadlines.push(due);
+      if (watch.result?.replyReminderAt !== undefined && due > now) deadlines.push(now + (due - now - 1) % 60_000 + 1);
+    }
+  }
   if (preview) deadlines.push(preview.expires);
   for (const alert of view?.alerts ?? []) if (alert.conflict) deadlines.push(alert.conflict.until);
   for (const plan of continuity ?? []) if (plan.status === 'proposed') deadlines.push(plan.expiresAt);

@@ -32,7 +32,7 @@ export function requestProjection(session: () => AgentSession, project: (message
       }
     });
   };
-  const beforeStream: BeforeStream = (context, options) => {
+  const beforeStream: BeforeStream = (context, options, onReply) => {
     const current = session();
     // Pi gives native compaction its own routing id. Titles and reviews call
     // ModelRuntime independently and never consume a conversation projection.
@@ -43,7 +43,7 @@ export function requestProjection(session: () => AgentSession, project: (message
     const dispatch = pending.get(signal);
     pending.delete(signal);
     if (!dispatch) invalid();
-    return dispatch(context, options);
+    return dispatch(context, options, onReply);
   };
   return { extension, beforeStream };
 }

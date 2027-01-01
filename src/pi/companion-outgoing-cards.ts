@@ -4,6 +4,7 @@ import {
   type CompanionOutgoingDraft, type CompanionOutgoingReceipt, type CompanionOutgoingView, type SavedOutgoingDraft,
 } from './companion-outgoing-contract';
 import { changesRecipient, localDraftOnly, outgoingDraftTurn } from './companion-outgoing-dialogue';
+import { noOutgoingEntryCode } from './companion-outgoing-privacy';
 
 export interface OutgoingCardData {
   id: string;
@@ -13,6 +14,8 @@ export interface OutgoingCardData {
   revisionId?: string;
   introduction?: string;
   addressee?: string;
+  noEntryCode?: true;
+  requiresVerifiedRecipient?: true;
   saved?: SavedOutgoingDraft;
   receipt?: CompanionOutgoingReceipt;
 }
@@ -56,9 +59,15 @@ export function draftFromReply(user: string, reply: string): CompanionOutgoingDr
 
 // A name in an instruction is a label, never a channel address. Even a
 // matching display name is insufficient to select a Lark chat or mailbox.
-function addressedTo(text: string) {
-  const name = /(?:给|向)\s*([\p{L}·]{1,16}?)\s*(?:拟|写|起草|草拟|准备)/u.exec(text)?.[1];
+export function addressedTo(text: string) {
+  const name = /(?:给|向)\s*([\p{L}·]{1,16}?)\s*(?:拟|写|起草|草拟|准备|发|说|问)/u.exec(text)?.[1] ??
+    /(?:飞书(?:消息)?[，,。\s]*|(?:发|发送)给)(?:跟|给|告诉|问问|通知|转告)?\s*([\p{L}·]{1,16}?)(?=[，,。；;：:\s]|$|(?:周[一二三四五六日天]|明天|后天|我|说|一条|个消息))/u.exec(text)?.[1] ??
+    /(?:收件人|发给的人|接收人)\s*(?:改成|改为|换成|换为|调整为|设为)\s*([\p{L}·]{1,16})(?=[，,。；;\s]|$)/u.exec(text)?.[1];
   return name && !/[和与或]/u.test(name) ? name : undefined;
+}
+
+export function outgoingMarkedRevision(instruction: string, reply: Message) {
+  return outgoingReplyEligible(reply) && marker.test(reply.text.trim()) ? draftFromReply(instruction, reply.text) : undefined;
 }
 
 /** Both Host and renderer project the same immutable transcript. A pending
@@ -66,12 +75,16 @@ function addressedTo(text: string) {
 export function dialogueDrafts(messages: readonly Message[], outgoing: CompanionOutgoingView) {
   const cards = new Map<string, OutgoingCardData>();
   const saved = new Map(outgoing.drafts?.map(item => [item.anchor, item]));
+  const discarded = new Set(outgoing.discardedCorrections);
   const receipts = new Map(outgoing.receipts.map(item => [item.id, item]));
   function add(id: string, at: number, draft?: CompanionOutgoingDraft) {
     const record = saved.get(id);
     const current = record?.draft ?? draft;
     if (!current) return;
     const card: OutgoingCardData = { id, at, draft: current, saved: record,
+      ...(record?.addressee && { addressee: record.addressee }),
+      ...(record?.requiresVerifiedRecipient && { requiresVerifiedRecipient: true as const }),
+      ...(record?.privacy && { noEntryCode: true as const }),
       receipt: record?.receipt ? receipts.get(record.receipt) : undefined };
     cards.set(id, card);
     return card;
@@ -95,6 +108,11 @@ export function dialogueDrafts(messages: readonly Message[], outgoing: Companion
       }
       continue;
     }
+    if (discarded.has(item.id)) {
+      active = target;
+      prompt = target = undefined;
+      continue;
+    }
     const draft = prompt ? draftFromReply(prompt.text, item.text) : undefined;
     const heading = marker.exec(item.text.trim());
     if (target && prompt && !saved.has(item.id)) {
@@ -102,6 +120,7 @@ export function dialogueDrafts(messages: readonly Message[], outgoing: Companion
       const readdress = changesRecipient(prompt.text);
       if ((heading && draft) || readdress) {
         active = target;
+        if (noOutgoingEntryCode(prompt.text)) target.noEntryCode = true;
         if (!target.saved || (!target.saved.receipt && target.saved.updated < prompt.at)) {
           // A spoken name (including a corrected one) is not an address.
           if (readdress) {
@@ -115,11 +134,16 @@ export function dialogueDrafts(messages: readonly Message[], outgoing: Companion
     } else {
       active = add(item.id, item.at, draft);
       if (active && prompt) {
-        active.addressee = addressedTo(prompt.text);
+        active.addressee = addressedTo(prompt.text) ?? active.addressee;
+        if (active.addressee && draft?.kind === 'lark') active.requiresVerifiedRecipient = true;
+        if (noOutgoingEntryCode(prompt.text)) active.noEntryCode = true;
         if (heading?.index) active.introduction = item.text.trim().slice(0, heading.index).trim();
       }
     }
     prompt = target = undefined;
+  }
+  for (const record of saved.values()) {
+    if (record.correctionOf && !cards.has(record.anchor)) add(record.anchor, record.updated);
   }
   return { cards, active, add };
 }

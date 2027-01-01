@@ -1,6 +1,8 @@
 # <img src="build/icon.svg" width="36" alt=""> Friend
 
-**在 Mac 上用语音或文字交办任务，从同一段对话跟进到交付。** 用 [Personal](#personal-agent) 安排日常事务，用 [Work](#work-agent) 在项目里改文件、跑测试、看结果。
+**在 Mac 上用语音或文字交办任务，从同一段对话跟进到交付。** 用 [Personal](#personal-agent) 安排日常事务，用 [Work](#work-agent) 在项目里改文件、跑测试、看结果，也可以在 [Bots](#bots) 里让多个成员一起讨论、分工和交付。
+
+**主分支源码 · 0.91.0**　包含 Personal、Work、Bots、回复中的图稿和视频，以及 R12 的 Worker 改动。以下安装包对应上一个发布版本。
 
 **[下载 Friend v0.90.0 · Apple Silicon](https://github.com/youdongliangydl-afk/Friend/releases/download/v0.90.0/Friend-0.90.0-macOS-arm64.zip)** · [SHA-256 校验文件](https://github.com/youdongliangydl-afk/Friend/releases/download/v0.90.0/SHA256SUMS.txt) · [更新说明](https://github.com/youdongliangydl-afk/Friend/releases/tag/v0.90.0)
 
@@ -30,6 +32,14 @@
 
 模型旁的圆环用外圈表示上下文占用，中心数字表示缓存命中率。悬停可查看两项读数，点击可展开用量分布。[读数与统计范围](spec/产品设计稿.md#怎样看懂模型旁的圆环)
 
+## Bots
+
+创建成员并写明职责，选择组员和可用资料，发起内部讨论。可以点名询问，在确认方案后让成员依次完成任务，在群文件中查看、修改或对照交付版本。用户、成员和讨论组分别管理记忆。每个成员使用独立的隐藏工作项目。
+
+## 图稿与视频
+
+Personal、Work 和 Bots 共用同一条回复内的视图。完整答复先显示原文，客户端在本地判断是否提供图稿或视频。首次点击才生成相应内容。在图稿或暂停的视频画面上划线，可以带着选区继续提问，点击引用回到对应位置。
+
 ## 快速开始
 
 1. 将安装包和校验文件放在同一目录，在该目录打开终端，运行 `shasum -a 256 -c SHA256SUMS.txt`。
@@ -44,7 +54,7 @@
 从源码运行需要 macOS、Git、Node.js 24 或以上版本、npm 和 Apple 命令行工具。
 
 ```sh
-git clone --branch v0.90.0 https://github.com/youdongliangydl-afk/Friend.git
+git clone --branch main https://github.com/youdongliangydl-afk/Friend.git
 cd Friend
 npm ci
 npm start

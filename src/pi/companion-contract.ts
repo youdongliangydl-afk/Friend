@@ -1,3 +1,5 @@
+import type { WatchCondition, WatchProgress, WatchReplyDeadline } from './companion-watch-rules';
+export type { ContactChoice } from './companion-contacts';
 // Renderer-facing capabilities of the single Personal owner. No credentials or raw grants.
 export const sources = ['lark','files','browser','calendar','mail','work'] as const;
 export type SourceKind = typeof sources[number];
@@ -24,6 +26,7 @@ export interface CompanionPrefs {
 export type ProfileOption = {id:string; label:string; identity:string; active:boolean};
 export type SourceSample = {scene?:'work'|'life'; kind:SourceKind; key:string; title:string; text:string; at:number; url?:string; validUntil?:number; priority?:Priority; categories?:DataClass[]};
 export interface Preparation {
+  invalidated?: import('./companion-preparation-changes').PreparationInvalidation;
   id:string; sessionId:string; title:string; reason:string; body:string; source:string;
   state:'ready'|'adopted'; created:number; published:number; expires:number;
   priority:Priority; adoptedAt?:number; version:number; goalId?:string; watchId?:string;
@@ -47,19 +50,22 @@ export interface Meeting extends Omit<MeetingInput,'parties'> {
   start?:number; end?:number; gap?:number; askId?:string; body?:string; deliverable?:true;
 }
 export interface WatchResult {
+  replyDeadline?: WatchReplyDeadline; replyReminderAt?: number;
   id:string; at:number; kind:'change'|'reply'; summary:string; dismissed?:boolean;
   comparison?:{current:number;limit:number;unit:string;label:string;details:string;kind?:'seats'|'count'};
   evidence:{title:string;quote:string;at:number;url?:string;original?:string}[];
   drafts:(Preparation & {watchId:string})[];
 }
 export interface MatterWatch {
+  condition?: WatchCondition; progress?: WatchProgress;
+  roster?: import('./companion-roster-draft').RosterDraft;
   id:string; version:number; anchor:string; title:string; created:number; updated:number;
   deadline:number; targets:WatchTarget[]; state:'active'|'paused'|'stopped'|'handled'|'expired';
   reason?:string; lastChecked?:number; result?:WatchResult; archived?:Preparation[]; meeting?:Meeting;
 }
 export type WatchCommand =
- | {op:'watchCreate';anchor:string;title:string;deadline:number;targets:WatchTarget[];meeting?:MeetingInput}
- | {op:'watchUpdate';id:string;version:number;action:'pause'|'resume'|'stop'|'handled'|'dismiss'|'change'|'reply'|'revoke';
+ | {op:'watchCreate';condition?:WatchCondition;anchor:string;title:string;deadline:number;targets:WatchTarget[];meeting?:MeetingInput}
+ | {op:'watchUpdate';condition?:WatchCondition;decision?:import('./companion-roster-draft').RosterDecision;id:string;version:number;action:'pause'|'resume'|'stop'|'handled'|'dismiss'|'change'|'reply'|'revoke'|'roster'|'snoozeReply';
       deadline?:number;targets?:WatchTarget[];partyId?:string;quote?:string};
 export interface Outcome {
   id:string; title:string; body:string; at:number; stageId?:string;
@@ -113,6 +119,13 @@ export type SensePreviewCommand = {op:'sensePreview'} & (
   {action:'save'|'discard';token:string}
 );
 export interface CompanionView {
+  invitationSource?: {key:string;label:string;text:string;at?:number};
+  contactChoices?: import('./companion-contacts').ContactChoice[];
+  rosterOnce?:import('./personal-roster-once').RosterOnceView[];
+  invitations?: import('./personal-invitation-contract').PersonalInvitation[];
+  replyWatches?: import('./companion-reply-watches').ReplyWatchView[];
+  matterPauses?: import('./personal-matter-pause-contract').PersonalMatterPauseView[];
+  pendingWatch?: import('./renderer/personal-watch').WatchRequest;
   watches?:MatterWatch[];
   senseEpoch?:number; sensePreview?:SensePreview;
   materials?:MaterialPreview; selection?:MaterialSelection;
@@ -160,6 +173,13 @@ export interface PortableMatter {
   }[];
 }
 export type CompanionCommand =
+ | import('./personal-invitation-contract').InvitationCommand
+ | import('./companion-reply-watches').ReplyWatchCommand
+ | import('./personal-matter-pause-contract').PersonalMatterPauseCommand
+ | {op:'dismissWatchProposal';anchor:string}
+ | {op:'rosterOnce';id:string;version:number;decision:import('./companion-roster-draft').RosterDecision}
+ | {op:'watchProposal';text:string;anchor?:string}
+ | {op:'contactChoices';objects?:string[]}
  | WatchCommand
  | {op:'view'} | {op:'update'; patch:Partial<Omit<CompanionPrefs,'grants'|'modelGrants'|'preferenceOrigins'>>}
  | {op:'watchObjects';kind:SourceKind;scope:string;objects:string[]}

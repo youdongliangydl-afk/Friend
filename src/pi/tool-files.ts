@@ -1,3 +1,4 @@
+import { toolDescriptions } from './tool-descriptions';
 import { createHash } from 'node:crypto';
 import { decodeUtf8Text, validateCsv } from './document-format';
 import { extractPdfText } from './pdf-text';
@@ -20,13 +21,14 @@ import {
 import { rasterMime } from '../desktop/media';
 import { WorkspaceFiles } from '../tools/files';
 import { ProjectTestRunner } from '../tools/project-test';
-import { executeProject, projectChangeSummary, projectRecovery, type ProjectSandbox } from '../tools/project-integration';
+import { executeProject, projectChangeSummary, projectRecovery, workCheckInputSnapshot, type ProjectSandbox } from '../tools/project-integration';
 import { runShell, SHELL_MAX_TIMEOUT_MS, SHELL_TIMEOUT_MS, shellRisk } from '../tools/shell';
 import { authorize, params, path, strict, text, ToolFailure, type ToolFactory } from './tool-execution';
 import { documentPreviewKind, safeReadTargetPath, type DocumentPreviewKind } from './shared';
 import { currentAvailable, previousAvailable } from './project-transfer';
 import type { StagedEffect } from './tool-effect-contract';
 import type { PiToolsOptions } from './tool-types';
+import { captureWorkTestReceipt } from './work-check-evidence';
 
 function checkedPath(value: string): string {
   if (!validDiscoveryPath(value) || isAbsolute(value) || /^~|^[a-zA-Z]:[\\/]/.test(value))
@@ -118,7 +120,7 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
   }
   add(
     'read',
-    'Read one UTF-8 file or extract DOCX/XLSX/PPTX/PDF text (2 MiB limit, no OCR or visual verification). documentText identifies extracted content. size and sha256 always refer to original bytes. For truncated reads continue with nextOffset and sha256 as expectedHash. For grep hits use 1-based inclusive startLine/endLine.',
+    toolDescriptions.read.registered,
     params(
       {
         path: options.readFiles ? Type.String({ enum: [...options.readFiles] }) : path,
@@ -139,7 +141,7 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
       try {
         let identity: string | undefined;
         const snapshot = readSnapshot(fileRoot(input.project), target, input.expectedHash,
-          options.captureBatchRead ? value => { identity = value; } : undefined);
+          options.captureBatchRead || options.editSeries ? value => { identity = value; } : undefined);
         signal.throwIfAborted();
         const source = snapshot.content;
         let from = 0,
@@ -175,6 +177,8 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
           content,
           ...(end < limit && { nextOffset: end, truncated: true }),
         };
+        if (identity && !input.project && offset===0 && end===source.length)
+          options.editSeries?.read(_id,snapshot.path,snapshot.hash,identity);
         return {
           message: JSON.stringify(result),
           details: { file: snapshot.path, hash: snapshot.hash, ...result },
@@ -193,7 +197,7 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
   );
   add(
     'list',
-    'List files and directories inside the workspace. Results can be truncated.',
+    toolDescriptions.list.registered,
     params({ path: Type.Optional(path), ...projectField }, strict),
     async (_id, input, signal) => {
       const message = await fileRoot(input.project).list(checkedPath(input.path ?? '.'), signal);
@@ -202,7 +206,7 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
   );
   add(
     'grep',
-    'Find literal text in one relative file or a directory tree (path defaults to "."). Returns paths and 1-based line numbers for read.',
+    toolDescriptions.grep.registered,
     params({ query: text(256), path: Type.Optional(path), ...projectField }, strict),
     async (_id, input, signal) => {
       const message = await fileRoot(input.project).search(input.query, checkedPath(input.path ?? '.'), signal);
@@ -214,7 +218,9 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
     const selected = fileRoot(project);
     checkedPath(call.path);
     const canCommit = options.projectCommit?.(signal,'file');
-    const proposal = await selected.propose(call, signal);
+    const proposal = await selected.propose(call, signal, options.editSeries && tool==='edit'
+      ? (identity,before,after) => options.editSeries!.verify(call.id,identity,before,after)
+      : undefined);
     const detail = {
       file: proposal.path,
       before: proposal.before,
@@ -267,14 +273,14 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
   }
   add(
     'write',
-    'Create a new UTF-8 workspace file with user approval. Use edit for existing files.',
+    toolDescriptions.write.registered,
     params({ path, content: text(2 * 1024 * 1024, 0), ...projectField }, strict),
     (id, { project, ...input }, signal, staged) =>
       write({ id, name: 'create_file', ...input }, 'write', signal, staged, project),
   );
   add(
     'edit',
-    'Replace an exact unique text span in an existing workspace file with user approval.',
+    toolDescriptions.edit.registered,
     params({ path, oldText: text(2 * 1024 * 1024), newText: text(2 * 1024 * 1024, 0), ...projectField }, strict),
     (id, { project, ...input }, signal, staged) =>
       write({ id, name: 'edit_file', ...input }, 'edit', signal, staged, project),
@@ -282,7 +288,7 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
 
   add(
     'run_shell',
-    'Request approval for a specific shell command in a workspace-relative working directory. Shell commands can execute arbitrary host code. Optional timeoutMs (1000 to 86400000) sets the time limit; the default is 30000.' +
+    toolDescriptions.run_shell.registered +
       (options.projectExecution ? ' 托管命令在隔离副本中运行。临时文件用 $TMPDIR，在同一命令内核验，结束时清理。长期成果使用项目相对路径，只有成功集成的改动会保留。' : ''),
     params(
       {
@@ -344,7 +350,7 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
   const testRunner = new ProjectTestRunner(files);
   add(
     'run_tests',
-    'Run the current project package.json scripts.test after the user approves the exact script. No arguments.',
+    toolDescriptions.run_tests.registered,
     params({}, strict),
     async (id, _input, signal, _stage, operationId) => {
       const canCommit = options.projectCommit?.(signal);
@@ -364,6 +370,9 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
         },
         signal,
       );
+      const inspectionSignal = () => AbortSignal.any([signal, AbortSignal.timeout(2500)]);
+      const before = options.readFiles || options.readOnly || options.projectTransfer ? undefined :
+        await workCheckInputSnapshot(proposal.workspace, {}, inspectionSignal()).catch(() => undefined);
       const dispatch = (sandbox?: ProjectSandbox) => testRunner.execute(proposal, signal, options.isolatedShell, sandbox);
       const integrated = options.projectExecution && await executeProject(
         { ...options.projectExecution, effectOperation: operationId }, files.root, signal, dispatch, (result) => result.status === 'passed', canCommit,
@@ -376,15 +385,18 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
         ...(projectTestVersion && { projectTestVersion }),
       };
       const message = JSON.stringify(options.projectExecution ? details : result);
+      const binding = (!integrated || projectTestVersion) &&
+        await captureWorkTestReceipt(before, proposal.manifestHash, proposal.script, result, inspectionSignal());
+      const recorded = binding ? { ...details, workTestReceipt: binding } : details;
       if (result.status !== 'passed')
         throw new ToolFailure(
           message,
           result.status === 'cancelled' ? 'cancelled' : result.status === 'unknown' ? 'unknown' : 'error',
-          details,
+          recorded,
         );
       if (integrated && !projectTestVersion)
         throw new ToolFailure(message, integrated.change.status === 'unknown' ? 'unknown' : 'conflict', details);
-      return { message, details };
+      return { message, details: recorded };
     },
   );
 
@@ -400,7 +412,7 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
 
   add(
     'read_image',
-    'Read a workspace raster image (PNG, JPEG, GIF or WebP) and return it as an image for visual inspection. Use this instead of read when you need to see a screenshot, design, or test snapshot. Returns path, size and sha256 as text plus one image block.',
+    toolDescriptions.read_image.registered,
     params({ path }, strict),
     async (_id, input, signal) => {
       signal.throwIfAborted();
@@ -434,7 +446,7 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
   );
   add(
     'show_image',
-    'Show an existing workspace raster image in its preview card, with an optional caption.',
+    toolDescriptions.show_image.registered,
     params(
       {
         path: text(260),
@@ -458,7 +470,7 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
   );
   add(
     'verify_deliverable',
-    'Verify an actual workspace deliverable file. For PDF, inspect each page’s drawing instructions and extracted text with PDF.js, reporting page count, short previews and blank or unreadable pages. Pass pdf.pageCount for an exact count and pdf.footers as [{page,text?}] for bottom-of-page text inside the crop box (1-based pages). Each requiredText must occur on an individual page. Verify visual appearance separately. Also supports Office text, JSON, CSV and UTF-8 content, optional expectedSize and expectedSha256. Failures and unverified checks never count as success. Use a relative workspace path.',
+    toolDescriptions.verify_deliverable.registered,
     params(
       {
         path: options.readFiles ? Type.String({ enum: [...options.readFiles] }) : path,

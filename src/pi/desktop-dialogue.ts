@@ -5,6 +5,7 @@ import { desktopCalculation, type DesktopCalculation } from './freefall-plan';
 import { outgoingDraftTurn } from './companion-outgoing-dialogue';
 import { resolveNote, type DialogueNote, type NoteProgress, readNoteProgress } from './desktop-dialogue-note';
 import { quoteAssignment, quoteItems } from './desktop-dialogue-work';
+import type { QuoteWindow, QuoteWindowPage } from './work-quote-host';
 
 type Window = { bundleId: string; pid: number; window: string; title?: string };
 type Reading = Window & { value: number; subtotal?: number };
@@ -95,13 +96,53 @@ function formInstruction(raw: string, portion?: Datum) {
   return resolved;
 }
 
+type QuoteElement = {role?: unknown; label?: unknown; value?: unknown};
+const quotePageCounter = /^(?:第\s*(\d{1,6})\s*页\s*[/,、，]\s*共\s*(\d{1,6})\s*页|Page\s+(\d{1,6})\s+of\s+(\d{1,6}))$/iu;
+const quotePageNavigation = /^(?:上一页|下一页|前一页|后一页|上页|下页|previous page|next page)$/iu;
+const quotePageControl = /^(?:AXButton|AXLink|button|link)$/iu;
+const quotePageText = /^(?:AXStaticText|AXTextField|staticText|text|textField)$/iu;
+const pageLabel = (value: unknown) => typeof value === 'string' ? value.normalize('NFKC').trim() : '';
+
+function quotePagination(elements: readonly QuoteElement[]) {
+  let navigation = false;
+  const counters: (QuoteWindowPage | undefined)[] = [];
+  for (const element of elements) {
+    if (!element || typeof element.role !== 'string') continue;
+    const labels = [pageLabel(element.label), pageLabel(element.value)];
+    if (quotePageControl.test(element.role) && labels.some(text => quotePageNavigation.test(text))) navigation = true;
+    if (!quotePageText.test(element.role)) continue;
+    const matches = new Set(labels.flatMap(text => {
+      const match = quotePageCounter.exec(text);
+      return match ? [Number(match[1] ?? match[3]) + '/' + Number(match[2] ?? match[4])] : [];
+    }));
+    if (!matches.size) continue;
+    const [current, total] = [...matches][0].split('/').map(Number);
+    counters.push(matches.size === 1 && current >= 1 && current <= total ? {current, total} : undefined);
+  }
+  const page = counters.length === 1 ? counters[0] : undefined;
+  // Conflicting counters block completion without suggesting any specific page.
+  return {page, paginated: navigation || counters.length > 0 && page?.total !== 1};
+}
+
+function pendingQuotePages(page: QuoteWindowPage, unpriced: boolean) {
+  const {current, total} = page;
+  const range = (first: number, last: number) => first === last ? String(first) : first + '–' + last;
+  const missing = [current > 1 ? range(1, current - 1) : '', current < total ? range(current + 1, total) : '']
+    .filter(Boolean);
+  if (!missing.length) return '完整报价待核对';
+  return '第 ' + missing.join('、') + ' 页' + (unpriced ? ' · 本页金额待补' : '');
+}
+
 /** Personal only. A row is a record of independently checked results, never
  * consent. No microphone, image, AX tree, grant, message or profile is stored.
  * Resolution is read-only; a late result cannot overwrite a later turn. */
 export class DesktopDialogue {
   private turns = new WeakMap<DesktopTurn, Snapshot>();
   private awaitingDispatch = new Map<string, symbol>();
-  private quotes = new Map<string, { route: string; at: number; items: string[] }>();
+  private quotes = new Map<string, {
+    route: string; request: string; version: string; target?: string;
+    at: number; items: string[]; complete: boolean; page?: QuoteWindowPage; unpriced: boolean;
+  }>();
 
   constructor(private db: DatabaseSync, private now: () => number = Date.now) {
     db.exec(`CREATE TABLE IF NOT EXISTS pi_desktop_dialogue(
@@ -261,7 +302,7 @@ export class DesktopDialogue {
   stageObservation(turn: DesktopTurn, result: unknown): (() => void) | undefined {
     const snapshot = this.turns.get(turn);
     if (!snapshot) return;
-    const { owner, route } = snapshot;
+    const { owner, route, request } = snapshot;
     this.forgetObservation(owner);
     if (!snapshot.observedQuote || !result || typeof result !== 'object' ||
         !('elements' in result) || !Array.isArray(result.elements)) return;
@@ -278,12 +319,41 @@ export class DesktopDialogue {
     if (!items.length) return;
     const ticket = Symbol();
     const at = this.now();
+    const hasTotal = items.some(item => /^(?:报价合计|合计|总计|总金额|总价|应付金额)\s*[:：]?\s*(?:[¥\d]|CNY|RMB|USD)/iu.test(item));
+    const pagination = quotePagination(result.elements);
+    const unpriced = lines.some(line => typeof line === 'string' &&
+      /^(?:[\p{L}\p{N} _()-]{1,40}[:：]?\s*)?(?:另计|待定|未提供|未报价|未注明|待确认)[。.]?$/u.test(line.trim()));
+    const info = result as {pid?: unknown; window?: unknown};
+    const target = typeof info.pid === 'number' && Number.isSafeInteger(info.pid) && info.pid > 0 &&
+      typeof info.window === 'string' && info.window
+      ? createHash('sha256').update(JSON.stringify([info.pid, info.window])).digest('hex') : undefined;
+    // AX reads only represent the current window. Do not turn visible rows
+    // into a complete bill without a displayed total and no paging control.
+    const complete = !!target && hasTotal && !pagination.paginated && !unpriced;
+    const page = target ? pagination.page : undefined;
     this.awaitingDispatch.set(owner, ticket);
     return () => {
       if (this.awaitingDispatch.get(owner) !== ticket) return;
       this.awaitingDispatch.delete(owner);
-      this.quotes.set(owner, { route, at, items });
+      this.quotes.set(owner, { route, request, version: randomUUID(), target, at, items, complete, page, unpriced });
     };
+  }
+
+  /** The same scoped receipt used by 029. A changed route, expired
+   * observation or withdrawn display permission makes it unavailable. */
+  quoteWindow(owner: string, modelStamp: string): QuoteWindow | undefined {
+    const quote = this.quotes.get(owner);
+    if (!quote || !modelStamp || quote.route !== createHash('sha256').update(modelStamp).digest('hex')) return;
+    const age = this.now() - quote.at;
+    if (age >= 0 && age < 600_000) {
+      const {request, target, page} = quote;
+      const verifiedRows = quote.items.filter(item => /\d/u.test(item) &&
+        !/^(?:报价合计|合计|总计|总金额|总价|应付金额)/u.test(item));
+      return quote.complete
+        ? { state: 'read', request, target, verifiedRows, page, version: quote.version, text: quote.items.join('\n') }
+        : { state: 'paused', request, target, verifiedRows, page,
+          pending: page ? pendingQuotePages(page, quote.unpriced) : '完整报价待核对' };
+    }
   }
 
   forgetObservation(owner: string) {

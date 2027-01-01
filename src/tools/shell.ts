@@ -167,13 +167,14 @@ export function shellSegments(command: string): string[] {
 /** 任一段命中即整条拒绝；管道规则回退到整条命令判定。 */
 export function shellRisk(command: string): ShellBlocked | undefined {
   const segments = shellSegments(command);
-  const whole = normalize(command).toLowerCase();
+  const normalized = segments.map(segment => normalize(segment).toLowerCase());
+  const whole = segments.length > 1 ? normalize(command).toLowerCase() : undefined;
   for (const { rule, test } of rules) {
-    for (const segment of segments) {
-      if (!test(normalize(segment).toLowerCase())) continue;
-      return { blocked: true, error: `命令包含高危操作（${rule}），已拒绝执行。`, segment, rule };
+    for (let i = 0; i < segments.length; i++) {
+      if (!test(normalized[i])) continue;
+      return { blocked: true, error: `命令包含高危操作（${rule}），已拒绝执行。`, segment: segments[i], rule };
     }
-    if (segments.length > 1 && test(whole)) {
+    if (whole !== undefined && test(whole)) {
       return {
         blocked: true,
         error: `命令包含高危操作（${rule}），已拒绝执行。`,

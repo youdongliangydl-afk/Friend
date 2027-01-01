@@ -196,6 +196,7 @@ function ActionPreview({ action, input }: { action: string; input?: string }) {
 
 export function FreefallControls({ ownerId, activity, messages, call }: Props) {
   const { token, phase, app, title, bundle, input, action, reason, uncertain, rechecked, voice, expiresAt } = activity;
+  const inTicketOverlay = !!activity.ticket && phase !== 'private' && phase !== 'checking';
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
   const expired = usePermissionExpired(expiresAt);
@@ -219,6 +220,7 @@ export function FreefallControls({ ownerId, activity, messages, call }: Props) {
   const inline = phase === 'confirm' || phase === 'private' || phase === 'checking' || phase === 'changed';
   const pinned = !!source && place.anchor?.dataset.freefallMessage === source.id;
   useEffect(() => {
+    if (inTicketOverlay) return;
     mounted.current = true;
     const stop = () => {
       if (stopping.current || (live.current !== 'confirm' && live.current !== 'active')) return;
@@ -231,7 +233,7 @@ export function FreefallControls({ ownerId, activity, messages, call }: Props) {
       window.removeEventListener('pagehide', stop);
       queueMicrotask(() => { if (!mounted.current) stop(); });
     };
-  }, [ownerId, token, viewing]);
+  }, [ownerId, token, viewing, inTicketOverlay]);
   useEffect(() => { setError(''); setPending(false); sending.current = false; stopping.current = false; }, [phase, token]);
   async function respond(command: Command, scope: 'once' | 'session' = 'once') {
     if (sending.current || live.current !== phase) return;
@@ -292,6 +294,9 @@ export function FreefallControls({ ownerId, activity, messages, call }: Props) {
   };
   const microphone = muted ? '麦克风已关' : call?.active ? '请先确认麦克风状态' : '';
   const inaccessible = messages && !pinned;
+  // Ticket turns are issued by the local host and reviewed in the call overlay.
+  // The inline Pi approval belongs to a different request chain.
+  if (inTicketOverlay) return null;
   let content;
   if (phase === 'confirm' && inaccessible) {
     content = <div className="ff-state">

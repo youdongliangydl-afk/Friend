@@ -5,6 +5,8 @@ import { sources, sourceLabels, type CompanionAlert, type CompanionPrefs, type C
   type SourceKind, type SourceSample, type Preparation } from './companion-contract';
 import type { CompanionEvents, WorkOrigin } from './companion-events';
 import type { CompanionWatches } from './companion-watches';
+import { isReplyWatchAnchor } from './companion-reply-intent';
+import { buildRosterDraft } from './companion-roster-draft';
 import { watchFacts, watchOpportunity, watchSnapshot, type MeetingRead, type WatchFact } from './companion-watch-results';
 import type { CompanionGoals, GoalClaim } from './companion-goals';
 import type { Preparations } from './companion-preparations';
@@ -17,6 +19,8 @@ import type { PrivateWorkInput, PrivateWorkResult } from './companion-work';
 type Guard = { signal: AbortSignal; check:()=>void };
 type Options = {
   watches?:CompanionWatches; online?:()=>boolean;
+  replyWatch?:(owner:string,item:MatterWatch,reads:MeetingRead[],prefs:CompanionPrefs)=>boolean;
+  replyWatchCurrent?:(owner:string,item:MatterWatch)=>boolean;
   policy:CompanionPolicy; events:CompanionEvents; goals:CompanionGoals; preparations:Preparations;
   current:(owner:string)=>boolean; changed:()=>void; urgent:(owner:string,event:CompanionAlert)=>void;
   profile:(owner:string,prefs:CompanionPrefs)=>ProfileOption|undefined;
@@ -134,6 +138,7 @@ export class CompanionScheduler {
     const prefs=policy.get(owner);
     const due=goals.due(owner);
     const scan=prefs.proactive && (force||!!watchOnly||now>=this.nextScan);
+    if (!scan && this.opt.watches?.markReplyReminders(owner,prefs)) this.opt.changed();
     if(!scan && !due.length)return;
     if(scan && !watchOnly){
       const plan=proactivePlan(now,this.available(owner,prefs));
@@ -152,19 +157,31 @@ export class CompanionScheduler {
       remainingTokens(prefs.monthlyLimit,this.opt.preparations.monthlyUsage(owner));
   }
   private async readMeeting(owner:string,item:MatterWatch,guard:Guard) {
+    const reply=isReplyWatchAnchor(item.anchor);
+    const check=()=>{
+      guard.check();
+      if (reply && (!this.opt.replyWatch || !this.opt.replyWatchCurrent?.(owner,item))) throw superseded();
+    };
     const reads:MeetingRead[]=[];
     for (const target of item.targets) {
-      guard.check();
+      check();
       try {
-        const samples=await this.opt.read(owner,target.kind,guard,[target.object]);
+        const samples=await this.opt.read(owner,target.kind,{signal:guard.signal,check},[target.object]);
         reads.push({target,samples});
       } catch (e) {
-        guard.check();
+        check();
         this.sourceError(owner,target.kind,e);
         reads.push({target});
       }
     }
-    guard.check();
+    check();
+    if (reply) {
+      if (!this.opt.replyWatch) throw superseded();
+      const verified=this.opt.replyWatch(owner,item,reads,this.opt.policy.get(owner));
+      if (reads.every(read=>read.samples) && this.opt.watches!.current(owner,item))
+        this.opt.watches!.record(owner,item,[],[]);
+      return verified;
+    }
     const result=this.opt.watches!.recordMeeting(owner,item,reads);
     if (result.changed) this.opt.changed();
     return result.verified;
@@ -172,12 +189,22 @@ export class CompanionScheduler {
   // Confirmation reuses the coordinator's cancellation, owner and policy
   // guards. Never fall back to old evidence on a failed or partial reread.
   async refreshMeeting(owner:string,anchor:string) {
-    const {watches,policy}=this.opt;
-    if (!watches || this.closing || !this.opt.current(owner) || !watches.inquiry(owner,anchor)?.target) throw superseded();
-    if (this.active) throw Error('正在核对其他资料，请稍后重新确认。');
-    this.enter(owner);
+    const {watches}=this.opt;
+    if (!watches?.inquiry(owner,anchor)?.target) throw superseded();
     const item=watches.active(owner).find(r=>'meeting:'+r.item.id===anchor)?.item;
     if (!item?.meeting) throw superseded();
+    await this.refreshWatch(owner,item);
+  }
+  async refreshReply(owner:string,watchId:string) {
+    const item=this.opt.watches?.active(owner).find(r=>r.item.id===watchId)?.item;
+    if (!item || !isReplyWatchAnchor(item.anchor) || !this.opt.replyWatch) throw superseded();
+    await this.refreshWatch(owner,item);
+  }
+  private async refreshWatch(owner:string,item:MatterWatch) {
+    const {watches,policy}=this.opt;
+    if (!watches || this.closing || !this.opt.current(owner)) throw superseded();
+    if (this.active) throw Error('正在核对其他资料，请稍后确认。');
+    this.enter(owner);
     const revision=policy.revision(owner);
     const cancel=new AbortController();
     this.active={owner,cancel};this.watching={id:item.id,cancel};
@@ -222,7 +249,7 @@ export class CompanionScheduler {
       };
       let failure='无法核对所有跟进资料，请检查来源后恢复。';
       try {
-        if (item.meeting) {
+        if (item.meeting || isReplyWatchAnchor(item.anchor)) {
           attempts++;
           await this.readMeeting(owner,item,{signal,check});
           continue;
@@ -239,7 +266,16 @@ export class CompanionScheduler {
               target.kind==='lark'&&!target.object.startsWith('oc_'))) throw superseded();
           facts.push(...selected);
         }
+        check();
+        const samples=facts.map(f=>f.sample);
+        if (samples.some(sample=>fileCurrent(sample)?.()===false)) throw superseded();
+        if (this.opt.preparations.reconcileRecommendationSources(owner,samples,item.id)) this.opt.changed();
         const keys=watchSnapshot(facts);
+        if (item.condition || item.roster || buildRosterDraft(item.title,facts,this.now())) {
+          attempts++;
+          watches.record(owner,item,facts,keys);
+          continue;
+        }
         const inputs=facts.filter((f,i)=>!seen.includes(keys[i]) || (!f.reply && f.sample.kind!=='mail'));
         const op=watchOpportunity(item,inputs,seen,watchSnapshot(inputs));
         if (!op) {
@@ -254,7 +290,7 @@ export class CompanionScheduler {
         check();
         attempts++;
         await this.prepare(owner,prefs,model,{signal,check},op,{
-          estimate:plan.estimate,publish:(result,sessionId)=>watches.record(owner,item,inputs,keys,result,sessionId),
+          estimate:plan.estimate,publish:(result,sessionId)=>watches.record(owner,item,inputs,keys,result,sessionId,facts),
         });
       } catch {
         guard.check();
@@ -312,6 +348,7 @@ export class CompanionScheduler {
       if(this.opt.online?.()===false) throw Error('本机离线，未核对新资料。');
       await this.scanWatches(owner,prefs,model,guard,force,watchOnly);
       check();
+      if (this.opt.watches?.markReplyReminders(owner,prefs,watchOnly)) this.opt.changed();
       if (watchOnly) {this.ownerStatus=undefined;return;}
       remaining=this.available(owner,prefs);
       if (remaining<=0) throw Error(quota);
@@ -336,6 +373,8 @@ export class CompanionScheduler {
       }
       const interests=permits(prefs,model.identity,['memory']) ? this.opt.interests(owner,prefs) : [];
       if((prefs.focus.length||prefs.recentGoal)&&!interests.length&&!permits(prefs,model.identity,['memory'])) restricted=true;
+      check();
+      if (this.opt.preparations.reconcileRecommendationSources(owner,samples.filter(sample=>fileCurrent(sample)?.()!==false))) this.opt.changed();
       const conflicts=conflictOpportunities(samples,prefs,this.now());
       const notices=new Map(conflicts.map(o=>[o.key,o.notice]));
       const work=[...conflicts,...opportunities(prefs,samples,interests,this.now())].sort((a,b)=>b.score-a.score);
@@ -432,7 +471,7 @@ export class CompanionScheduler {
         const item=preparations.finish(lease,{result:{
         title:r.title,reason:r.reason,body:r.body,priority:op.priority,
         source:op.materials.length ? sourceLabels[op.kind]+' · '+op.label : op.label,
-        },used:consumed,binding});
+        },used:consumed,binding,material:op.materials.length===1&&op.materials[0].key===op.key?op.materials[0]:undefined});
         if(item&&goal&&!goals.complete(owner,goal,item.body,{title:item.title,reason:item.reason,sessionId:item.sessionId,version:item.version}))
           throw superseded();
         if(item&&!goal)events.saveOrigin(owner,item.id,origin);
@@ -453,6 +492,7 @@ export class CompanionScheduler {
     });
   }
   reference(owner:string,entry:Preparation):DataClass[] {
+    if (entry.invalidated) throw Error('资料已变化，请查看最新方案。');
     const origin=this.opt.events.origin(owner,entry.id);
     if(!origin || !this.validOrigin(owner,origin))throw Error('原始授权已变化，请重新核对资料范围。');
     return [...new Set<DataClass>(['chat',...origin.categories])];
@@ -463,7 +503,7 @@ export class CompanionScheduler {
     if(typeof text!=='string'||!text.trim()||text.length>2000)throw Error('请用 1～2000 字说明需要完善的内容。');
     if (this.opt.watches?.draft(owner,id)) return this.reviseDraft(owner,id,version,text,this.opt.watches);
     const item=preparations.get(owner,id);
-    if(!item||item.state!=='adopted'||item.version!==version)throw superseded();
+    if(!item||item.invalidated||item.state!=='adopted'||item.version!==version)throw superseded();
     const prefs=policy.get(owner),model=this.opt.profile(owner,prefs);
     if(!model)throw Error(noModel);
     const cancel=new AbortController();

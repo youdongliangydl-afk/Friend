@@ -15,6 +15,7 @@ import { sessionMetrics } from './session-metrics';
 import { readWidget, widgetReviewResult } from './widget';
 import { readQuote } from './message-quote';
 import { readPlanDocument } from './work-plan';
+import { workTestReceipt } from './work-check-evidence';
 
 // Import only types here. The Electron host can display an inactive session without starting Pi.
 export function readTranscript(file: string, dataDir: string, workspace: string, piSessionId?: string) {
@@ -273,6 +274,9 @@ export function displayMessage({ id, message }: SessionMessageEntry): Message | 
   const searchAttempts =
     message.toolName === 'academic_search' ? validSearchAttempts(extra.searchAttempts) : undefined;
   const shell = message.toolName === 'run_shell';
+  const test = message.toolName === 'run_tests' && extra.priorWorkspace !== true &&
+    (extra.status === 'ok' || extra.status === 'error') &&
+    workTestReceipt(extra.workTestReceipt);
   return {
     ...base,
     role: 'tool',
@@ -313,6 +317,9 @@ export function displayMessage({ id, message }: SessionMessageEntry): Message | 
       /^[a-f0-9]{64}$/.test(extra.operationId) && { testOperationId: extra.operationId }),
     ...(message.toolName === 'run_tests' && typeof extra.manifestHash === 'string' &&
       /^[a-f0-9]{64}$/.test(extra.manifestHash) && { testManifestHash: extra.manifestHash }),
+    ...(test && test.manifestHash === extra.manifestHash &&
+      (test.status === 'passed' ? extra.status === 'ok' && message.isError === false :
+        extra.status === 'error' && message.isError === true) && { workTestReceipt: test }),
     ...(message.toolName === 'run_tests' && !message.isError && typeof extra.projectTestVersion === 'string' &&
       { projectTestVersion: extra.projectTestVersion }),
     ...(shell && typeof extra.command === 'string' && { command: extra.command }),

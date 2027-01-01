@@ -42,7 +42,23 @@ export interface FreefallSession {
   expiresAt?: number;
   taskLabel?: string;
 }
+export interface FreefallTicketPermission {
+  token: string;
+  app: string;
+  title?: string;
+  label: string;
+  expiresAt: number;
+  status: 'active' | 'revoked' | 'expired' | 'windowChanged' | 'ended';
+}
+export interface FreefallTicketActivity {
+  label: string;
+  stage: 'review' | 'opening' | 'reading' | 'complete' | 'handedBack' | 'ambiguous';
+  result?: string;
+  canRemember?: true;
+  choices?: readonly { id: string; label: string }[];
+}
 export interface FreefallActivity {
+  ticket?: FreefallTicketActivity;
   similarAction?: string;
   reused?: true;
   token: string;
@@ -78,6 +94,7 @@ export interface FreefallActivity {
   reason?: string;
 }
 export interface MacState {
+  freefallTicketPermission?: FreefallTicketPermission;
   freefallSession?: FreefallSession;
   freefallReady?: boolean;
   chatSignals?: Partial<Record<ChatSource, ChatSignal>>;
@@ -108,6 +125,8 @@ export interface MacState {
 }
 export interface MacSettingAction {
   allowSimilar?: boolean;
+  rememberTicket?: boolean;
+  choiceId?: string;
   ownerId: string;
   token?: string;
   action:
@@ -115,6 +134,8 @@ export interface MacSettingAction {
     | 'perceptionDeny'
     | 'perceptionStop'
     | 'freefallRevoke'
+    | 'freefallTicketRevoke'
+    | 'freefallTicketChoose'
     | 'freefallAllow'
     | 'freefallStop'
     | 'freefallRecheck'

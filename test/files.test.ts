@@ -423,3 +423,29 @@ test('macOS protection changes block proposal, save and claim checks while recov
     execFileSync('/usr/bin/chflags', ['nouchg', path]);
   }
 });
+
+test('readback proof is issued only for the staged object, with all bytes intact after rename', async t => {
+  for (const mode of ['untouched','last byte changed','identical replacement'] as const) {
+    const {root,path}=fixture(t,'npm run dev\n'+'全量'.repeat(10000)+'end');
+    const files=new WorkspaceFiles(root,{
+      afterRename(proposal) {
+        if (mode==='last byte changed')writeFileSync(path,proposal.after.slice(0,-1)+'X');
+        if (mode==='identical replacement'){
+          renameSync(path,path+'.original');
+          writeFileSync(path,proposal.after);
+        }
+      }
+    });
+    const proposal=await files.propose(call);
+    const identities:string[]=[];
+    const result=files.execute(proposal,signal(),undefined,identity=>identities.push(identity));
+    if (mode==='untouched') {
+      assert.equal((await result).hash,checksum(readFileSync(path)));
+      assert.equal(identities.length,1);
+      assert(identities[0].length>0);
+    } else {
+      await assert.rejects(result,/无法确认执行回执/);
+      assert.deepEqual(identities,[]);
+    }
+  }
+});

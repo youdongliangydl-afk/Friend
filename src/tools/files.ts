@@ -441,7 +441,8 @@ export class WorkspaceFiles implements ToolExecutor {
     return this.readText(path).content;
   }
 
-  async propose(call: FileWriteCall, signal?: AbortSignal): Promise<FileProposal> {
+  async propose(call: FileWriteCall, signal?: AbortSignal,
+    onEditSnapshot?: (identity:string, before:string, after:string) => void): Promise<FileProposal> {
     signal?.throwIfAborted();
     if (call.name === 'create_file') {
       const after = call.content;
@@ -469,13 +470,15 @@ export class WorkspaceFiles implements ToolExecutor {
     const before = decode(current.bytes);
     const after = replaceOnce(before, call);
     const afterBytes = encode(after);
+    const afterHash = sha256(afterBytes);
+    onEditSnapshot?.(versionedFileIdentity(current.workspaceIdentity,current.stat),current.hash,afterHash);
     return Object.freeze({
       workspace: this.root,
       workspaceIdentity: current.workspaceIdentity,
       approvalIdentity: Object.freeze(approvalIdentity(current)),
       path: current.path,
       beforeHash: current.hash,
-      afterHash: sha256(afterBytes),
+      afterHash,
       before,
       after,
       diff: makeDiff(current.path, before, after),

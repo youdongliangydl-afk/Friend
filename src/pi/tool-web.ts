@@ -390,7 +390,7 @@ export function addWebTools(add: ToolFactory, options: PiToolsOptions & { academ
       {
         query: text(MAX_WEB_QUERY),
         count: Type.Optional(Type.Integer({ minimum: 1, maximum: MAX_WEB_COUNT })),
-        source: Type.Optional(Type.Union([Type.Literal('web'), Type.Literal('wikipedia')])),
+        source: Type.Optional(Type.Enum(['web', 'wikipedia'], { type: 'string' })),
       },
       strict,
     ),
@@ -415,10 +415,10 @@ export function addWebTools(add: ToolFactory, options: PiToolsOptions & { academ
           query: text(MAX_WEB_QUERY),
           count: Type.Optional(Type.Integer({ minimum: 1, maximum: MAX_WEB_COUNT })),
           source: Type.Optional(
-            Type.Union([Type.Literal('crossref'), Type.Literal('arxiv'), Type.Literal('arxiv_web')]),
+            Type.Enum(['crossref', 'arxiv', 'arxiv_web'], { type: 'string' }),
           ),
           fallbackSource: Type.Optional(
-            Type.Union([Type.Literal('crossref'), Type.Literal('arxiv'), Type.Literal('arxiv_web')]),
+            Type.Enum(['crossref', 'arxiv', 'arxiv_web'], { type: 'string' }),
           ),
         },
         strict,

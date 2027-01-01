@@ -5,7 +5,8 @@ import { useLayoutEffect, useMemo, useState } from 'react';
 import { Icon } from '../../renderer/Icons';
 import type { Message, View } from '../shared';
 import { CheckOutput, difference, quantity, MeasuredRepair } from './WorkCheckParts';
-import { checkEvidence, checkedSnapshot, retest, workChecks, measuredRepair, repairAdvice } from './work-issue-model';
+import { checkEvidence, checkedSnapshot, retest, workChecks, measuredRepair, repairAdvice, workCheckCaption, workCheckScope } from './work-issue-model';
+import { useWorkCheckVersion } from './useWorkCheckVersion';
 import './work-issue-panel.css';
 
 interface Props {
@@ -167,11 +168,14 @@ function Check({
     [view.messages, view.pending, view.session.workspace, row],
   );
   const { status, locations, code, comparison, region, problem, changed, user, truncated } = evidence;
-  const historical = !latest || changed;
+  const test = row.tool === 'run_tests';
+  const version = useWorkCheckVersion(view, row);
+  const historical = test ? version?.status !== 'current' && version?.status !== 'failed' : !latest || changed;
   const match = next && retest(view, row, next);
   const [caption, note] = captions[status];
   const failed = status === 'failed';
-  const test = row.tool === 'run_tests';
+  const current = test && workCheckCaption(status, version);
+  const scope = test && workCheckScope(version);
   const repair = previous && measuredRepair(view, previous, row);
   const advice = repairAdvice(evidence);
   const source = failed && region && region.width <= 4096 && region.height <= 8192 &&
@@ -181,22 +185,23 @@ function Check({
   const needsReview = latest && !!view.unresolved?.length;
   const canContinue = latest && !changed && failed && !needsReview;
   return (
-    <div className="wi-detail" data-issue-status={status}>
+    <div className="wi-detail" data-issue-status={current ? current.state : status}>
       <div className="wi-head">
         <span className="wi-symbol">
-          <Icon name={status === 'passed' ? 'check' : problem ? 'goal' : 'terminal'} size={17} />
+          <Icon name={version?.status === 'current' ? 'check' : problem ? 'goal' : 'terminal'} size={17} />
         </span>
         <h3>
-          {historical && '当时'}{failed ? (test ? '项目测试未通过' : '命令执行失败') : caption}
+          {current ? current.text : (historical ? '当时' : '') + (failed ? '命令执行失败' : caption)}
           {failed && comparison && !evidence.ambiguous && '，比目标' + difference(comparison)}
         </h3>
       </div>
-      {note && <p>{note}</p>}
+      {scope && <p className="work-test-scope">{scope}</p>}
+      {!test && note && <p>{note}</p>}
       {needsReview && <p className="wi-history">会话中仍有待核实的操作。查看技术详情后，请回到对话核实。</p>}
-      {historical && <p className="wi-history">
+      {historical && (!test || locations.length === 1 || (match && comparison)) && <p className="wi-history">
         {locations.length === 1 && <>{locations[0].path}{locations[0].line && ' · 第 ' + locations[0].line + ' 行'}　</>}
         {match && comparison ? '当时 ' + quantity(comparison.actual) + '　目标 ' + quantity(comparison.expected)
-          : '已有更新记录'}
+          : !test && '已有更新记录'}
       </p>}
       {match && (
         <button className="wr-retest" data-passed={match.after.status === 'passed'} type="button" onClick={() => revisit(match.after.row)}>
@@ -210,7 +215,7 @@ function Check({
         {advice && <p className="wi-fix-advice">{advice}</p>}
       </div>}
       {!region && advice && <p className="wi-fix-advice">{advice}</p>}
-      {comparison && !evidence.ambiguous && <Comparison {...comparison} />}
+      {comparison && !evidence.ambiguous && !(scope && version?.measurement) && <Comparison {...comparison} />}
       {problem && !region && !comparison && (
         <p>
           {locations.length
@@ -292,7 +297,7 @@ export function WorkIssuePanel(props: Props) {
   const snapshot = useMemo(() => row && checkedSnapshot(view, row), [row, view.messages, view.session, view.pending]);
   const options = useMemo(() => rows.map(m =>
     m.running ? ' · 进行中' : m.error ? ' · 异常' :
-      m.tool === 'run_tests' && checkEvidence(view, m).status === 'passed' ? ' · 通过' : ''),
+    m.tool === 'run_tests' && checkEvidence(view, m).status === 'passed' ? ' · 当时通过' : ''),
     [rows, view.pending]);
   useLayoutEffect(() => {
     if (!request) return;

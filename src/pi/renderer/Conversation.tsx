@@ -5,6 +5,7 @@ import { WorkExecutionResult } from './WorkExecution';
 import { DeliveryFigure, VerificationReceipt } from './DeliveryReader';
 import { SideChatMessages } from './SideChatHistory';
 import { DoroWelcome } from './DoroWelcome';
+import { WorkDeskReply } from './WorkDeskReply';
 import { FriendMark } from './FriendMark';
 import { Elapsed, LivePlan } from './LiveRun';
 import { PlanRequest, PlanSummary } from './WorkPlanDocument';
@@ -58,6 +59,9 @@ import {
   isPriorWorkspaceMessage,
 } from './workbench-diff-model';
 import { MessageQuoteCard } from './MessageQuoteCard';
+import { useAnswerVisualReply } from './AnswerVisualReply';
+import { completedVisualMessage } from '../answer-visual-message';
+import type { AnswerVisualConversation, ResolvedVisualReference } from '../answer-visual-contract';
 import { quoteMessage, resolveQuote } from '../message-quote';
 import { PersonalDeliveryReceipt, ReviewNotes } from './PersonalDeliveryReceipt';
 import { personalReportMessage, type PersonalDeliveryPresentation } from './personal-delivery-report';
@@ -1106,11 +1110,15 @@ function SentMaterial({ material }: { material: NonNullable<Message['materials']
 }
 function ChatMessage({
   initialEstimate,
+  answerVisualScope,
+  completedVisualReply,
+  onVisualQuote,
   sourceReceipts,
   plainTextInput,
   reportSource,
   reference,
   message,
+  botRoom,
   reactionMode,
   reactions = [],
   feedback,
@@ -1131,7 +1139,11 @@ function ChatMessage({
   retryWithoutReadImage,
 }: {
   message: Message;
+  botRoom?: { authors: ReadonlyMap<string, string>; speaker?: string };
   initialEstimate?: boolean;
+  answerVisualScope?: AnswerVisualConversation;
+  completedVisualReply?: boolean;
+  onVisualQuote?: (reference: ResolvedVisualReference) => void;
   sourceReceipts?: Message[];
   reactionMode?: 'assistant' | 'feedback';
   reactions?: string[];
@@ -1155,6 +1167,10 @@ function ChatMessage({
   openFile: (path: string, messageId?: string, line?: number) => void;
   openUrl: (url: string) => void;
 }) {
+  const articleRef = useRef<HTMLElement>(null);
+  const visualReply = useAnswerVisualReply({
+    articleRef, scope: answerVisualScope, message, completed: completedVisualReply === true, onQuote: onVisualQuote,
+  });
   const { id: sessionId, personal } = useContext(DeliverySession);
   const priorWorkspace = isPriorWorkspaceMessage(message);
   const body = useRef<HTMLDivElement>(null);
@@ -1267,12 +1283,12 @@ function ChatMessage({
   }
   const markdownLinks = {
     renderText: renderMention ? (part: string) => renderMention(message, part) : undefined,
-    onOpenUrl: openUrl,
+    onOpenUrl: botRoom ? undefined : openUrl,
     // Local links in a previous directory's answer must not resolve in the current workspace.
-    onOpenFile: priorWorkspace ? undefined : (path: string) => openFile(path, message.id),
+    onOpenFile: botRoom || priorWorkspace ? undefined : (path: string) => openFile(path, message.id),
     locateSnippet: priorWorkspace || personal || !sourceReceipts ? undefined
       : (source: string) => matchSnippet(source, sourceReceipts),
-    onOpenLine: priorWorkspace || personal ? undefined : (path: string, line: number) => {
+    onOpenLine: botRoom || priorWorkspace || personal ? undefined : (path: string, line: number) => {
       if (safeReadTargetPath(path)) openFile(path, message.id, line);
     },
   };
@@ -1286,13 +1302,14 @@ function ChatMessage({
         (reactionMode === 'assistant' ? ' pi-reaction-message' : '') +
         (reactionMode === 'feedback' && reactions.length ? ' has-feedback' : '')
       }
+      ref={articleRef}
       id={'msg-' + message.id}
       data-message-id={message.id}
       data-personal-delivery={message.personalDelivery?.id === message.id || undefined}
     >
       {message.role === 'assistant' && (
         <div className="pi-reply-heading">
-          <FriendMark size={27} /><strong>Friend</strong>
+          <FriendMark size={27} /><strong>{botRoom?.authors.get(message.id) ?? 'Friend'}</strong>
           <time>{formatTime(message.at)}</time>
           {initialEstimate && <span className="pi-card-initial">初始估算</span>}
         </div>
@@ -1394,7 +1411,8 @@ function ChatMessage({
           </div>
         )}
       {message.role === 'user' && reference}
-      {message.role === 'user' && message.replyTo && <MessageQuoteCard quote={message.replyTo} />}
+      {(message.role === 'user' || botRoom) && message.replyTo &&
+        <MessageQuoteCard quote={message.replyTo} author={botRoom?.authors.get(message.replyTo.id)} />}
       {message.role === 'user' && message.taskOrigin && (
         <span className="pi-task-origin">
           <Icon
@@ -1413,12 +1431,14 @@ function ChatMessage({
       <div className="pi-message-body" ref={body} hidden={refused && personal}
         onMouseUp={editing || message.error || message.running ? undefined : read}
         onKeyUp={editing || message.error || message.running ? undefined : read}>
-        {message.role === 'assistant' && message.error ? (
+        {visualReply.body}
+        {visualReply.showOriginal && (message.role === 'assistant' && message.error ? (
           !(refused && personal) && <details className="pi-model-error">
             <summary>{refused ? '查看错误详情' : '本次回复中断，查看错误详情'}</summary>
             <pre>{refused ? 'HTTP 403' : message.text}</pre>
           </details>
         ) : message.role === 'assistant' ? (
+          personal && message.workDesk ? <WorkDeskReply reply={message.workDesk}/> :
           reportSource && message.personalDelivery?.verification && message.personalDelivery.id === message.id ?
             <VerificationReceipt report={message.personalDelivery} /> :
           message.planDocument ? <PlanSummary document={message.planDocument} receipt={message} /> :
@@ -1496,7 +1516,7 @@ function ChatMessage({
               message.text && <UserText text={message.text} plain={plainTextInput} onOpenUrl={openUrl} />
             )}
           </>
-        )}
+        ))}
         <Evidence message={message} openFile={openFile} openUrl={openUrl} />
       </div>
       {personal && message.role === 'user' && !message.priorWorkspace && !editing &&
@@ -1596,6 +1616,7 @@ function ChatMessage({
               )}
             </>
           )}
+          {visualReply.menu}
         </div>
       )}
     </article>
@@ -1945,9 +1966,12 @@ export function Conversation({
   plainTextInput,
   expandTools,
   view,
+  botRoom,
   personalMainChat,
   readingMemory,
   readingCache,
+  answerVisualScope,
+  onVisualQuote,
   onQuote,
   onFork,
   onPromote,
@@ -1982,10 +2006,13 @@ export function Conversation({
   onDraft?: (text: string) => void;
   expandTools?: boolean;
   view: View;
+  botRoom?: { authors: ReadonlyMap<string, string>; speaker?: string };
   personalMainChat?: boolean;
   readingMemory?: { current: ConversationReading | undefined };
   readingCache?: Map<string, ConversationReading>;
   plainTextInput?: boolean;
+  answerVisualScope?: AnswerVisualConversation;
+  onVisualQuote?: (reference: ResolvedVisualReference) => void;
   onQuote: (message: Message, text: string) => void;
   onFork?: (message: Message, side: boolean) => void;
   onPromote?: () => void;
@@ -2397,7 +2424,13 @@ export function Conversation({
                   <Fragment key={view.session.id + ':' + group.message.id}>
                     {!personalMainChat && renderRelated?.(group.message)}
                     <ChatMessage
+                      botRoom={botRoom}
                       initialEstimate={cardLinks.estimates.has(group.message.id)}
+                      answerVisualScope={answerVisualScope}
+                      completedVisualReply={!!answerVisualScope &&
+                        !group.message.personalDelivery && !group.message.planDocument &&
+                        completedVisualMessage(group.message, view.messages, session.status)}
+                      onVisualQuote={onVisualQuote}
                       sourceReceipts={sources?.get(group.message.id)}
                       plainTextInput={personalMainChat || plainTextInput}
                       renderMention={renderMention}
@@ -2414,7 +2447,7 @@ export function Conversation({
                       reportSource={personalMainChat && group.message.personalDelivery ? group.message : undefined}
                       delivery={reportReceipts?.get(group.message.id)?.[0]?.presentation}
                       reactionMode={
-                        !session.archived &&
+                        !botRoom && !session.archived &&
                         group.message.role === 'assistant' &&
                         !group.message.error &&
                         !group.message.running &&
@@ -2477,7 +2510,7 @@ export function Conversation({
               {session.kind !== 'task' && <div className="pi-next-step-slot" />}
               {view.delta && (
                 <article className="pi-message pi-message-assistant is-streaming">
-                  <div className="pi-reply-heading"><FriendMark size={27} /><strong>Friend</strong></div>
+                  <div className="pi-reply-heading"><FriendMark size={27} /><strong>{botRoom?.speaker ?? 'Friend'}</strong></div>
                   <div className="pi-message-body">
                     <Markdown text={view.delta} onOpenUrl={onOpenUrl} onOpenFile={onOpenFile} />
                     <span className="pi-stream-cursor" aria-hidden="true" />
@@ -2496,7 +2529,7 @@ export function Conversation({
                         ? '正在等待模型回复'
                         : view.session.kind === 'assistant' && !personalMainChat
                           ? managerActivity(view.messages)
-                          : '正在处理'}
+                          : botRoom?.speaker ? botRoom.speaker + '正在处理' : '正在处理'}
                   …{!!since && <Elapsed since={since} />}
                 </div>
               )}

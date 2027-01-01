@@ -17,7 +17,10 @@ export function callSourceProcess(
   executable: string,
   args: string[],
   signal: AbortSignal,
-  options: { input?: string; timeout: number; maxBuffer: number; failure: string },
+  options: {
+    input?: string; timeout: number; maxBuffer: number; failure: string;
+    parseRejection?: (value: unknown) => unknown;
+  },
 ): Promise<unknown> {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
@@ -36,11 +39,17 @@ export function callSourceProcess(
       killSignal: 'SIGKILL',
       maxBuffer: options.maxBuffer,
       encoding: 'utf8',
-    }, (error, stdout) => {
+    }, (error, stdout, stderr) => {
       if (signal.aborted) return reject(signal.reason);
       if (!error) {
         try { return resolve(JSON.parse(stdout)); }
         catch { /* Raw output can contain private data. */ }
+      } else if (options.parseRejection && typeof error.code === 'number' && error.code > 0 &&
+          !error.killed && !error.signal && !stdout.trim()) {
+        try {
+          const rejection = options.parseRejection(JSON.parse(stderr));
+          if (rejection !== undefined) return resolve(rejection);
+        } catch { /* Ambiguous provider status follows the original failure path. */ }
       }
       reject(Error(options.failure));
     });

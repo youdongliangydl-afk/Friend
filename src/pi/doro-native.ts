@@ -1,5 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { launchComputer, splitWatchReply } from './computer-launch';
+import { ComputerStopUnknown, launchComputer, splitWatchReply } from './computer-launch';
 import { computerUseBundleName } from './profile-location';
 import { join } from 'node:path';
 import type { VoiceAction } from './doro-mac-types';
@@ -22,6 +22,7 @@ function reply(
   maxBytes = 256 * 1024,
   onReady?: () => void,
   cooperative = false,
+  confirmStopped = false,
 ) {
   return new Promise<Payload>((ok, fail) => {
     const parts: Buffer[] = [];
@@ -36,9 +37,16 @@ function reply(
         if (cooperative && child.exitCode === null) {
           // Let native code release an already pressed button before terminating.
           child.stdin.end();
-          const reap = setTimeout(() => child.kill('SIGKILL'), 1500);
+          const reap = setTimeout(() => {
+            child.kill('SIGKILL');
+            if (confirmStopped) fail(new ComputerStopUnknown());
+          }, 1500);
           reap.unref();
-          child.once('close', () => clearTimeout(reap));
+          child.once('close', code => {
+            clearTimeout(reap);
+            if (confirmStopped) fail(code === 0 ? Error(reason || '本次操作已停止。') : new ComputerStopUnknown());
+          });
+          if (confirmStopped) return;
         } else child.kill('SIGKILL');
         fail(Error(reason || 'Mac 操作未完成，请检查应用和系统权限。'));
       } else ok(result);
@@ -98,6 +106,8 @@ export function nativeWindow(
     | 'watchInput'
     | 'waitForIdle'
     | 'freefallTarget'
+    | 'ticketProbe'
+    | 'ticketOpen'
     | 'noteInspect'
     | 'noteAppend'
     | 'startForeground'
@@ -122,7 +132,7 @@ export function nativeWindow(
       onReady,
     );
   }
-  const cooperative = ['foregroundInput', 'startForeground', 'noteAppend', 'screenshot'].includes(action);
+  const cooperative = ['foregroundInput', 'startForeground', 'noteAppend', 'screenshot', 'ticketOpen'].includes(action);
   const child = helper('window', []);
   const result = reply(
     child,
@@ -131,6 +141,7 @@ export function nativeWindow(
     action === 'screenshot' ? 2100000 : undefined,
     onReady,
     cooperative,
+    action === 'ticketOpen',
   );
   const line = JSON.stringify(request) + '\n';
   if (cooperative) child.stdin.write(line);

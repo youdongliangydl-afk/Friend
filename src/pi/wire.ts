@@ -71,6 +71,8 @@ export type ToWorker =
       context?: string;
       transientContext?: string;
       recheckContext?: true;
+      /** Only the stored user memory for a direct Work turn. Never restored on a background wake. */
+      recheckWorkMemory?: true;
       companionData?: DataClass[];
       recall?: string;
       text: string;

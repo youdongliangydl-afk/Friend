@@ -106,6 +106,24 @@ function withText(message: AgentMessage, original: unknown, text: string): Agent
  * or paginated read, or different file version breaks reuse (A -> B -> A never reuses A).
  */
 export function compactReadEvidence(messages: AgentMessage[], scope?: readonly string[]): AgentMessage[] {
+  // A single read between boundaries cannot reuse any earlier content. Avoid
+  // reparsing potentially large JSON receipts every time another step is sent.
+  // Delegated reads still need their per-file completeness annotation.
+  if (!scope?.length) {
+    let previous: Record<string, unknown> | undefined;
+    let pair = false;
+    for (const m of messages) {
+      if (m.role === 'assistant') continue;
+      const current = m.role === 'toolResult' && m.toolName === 'read' && m.isError !== true
+        ? record(m.details) : undefined;
+      // verified() requires any supplied file to equal the receipt path. Missing
+      // file fields on legacy receipts are ambiguous, so keep the full check.
+      if (previous && current && (previous.file === undefined || current.file === undefined ||
+          previous.file === current.file)) { pair = true; break; }
+      previous = current;
+    }
+    if (!pair) return messages;
+  }
   let evidence: Evidence | undefined;
   const output: AgentMessage[] = [];
   let changed = false;

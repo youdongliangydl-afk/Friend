@@ -59,6 +59,10 @@ test('Pi worker pack references only the official SDK bundle', async () => {
   assert.ok(!workerMod.external?.some((s: string) => /^typebox(?:\/value)?$/.test(s)));
 
   const workerCode = await readFile(join(dist, 'worker.mjs'), 'utf8');
+  assert.ok(workerMod.external?.includes('undici'), 'web and proxy transports must ship with the worker');
+  assert.doesNotMatch(workerCode, /(?:from|import)\s*['"]undici['"]/, 'direct model sessions must not eagerly load Undici');
+  assert.match(workerCode, /else if \(preloading\) \{[^]*?void import\(['"]undici['"]\)/,
+    'preload the HTTP stack before a proxied first prompt, without receiving settings');
   assert.ok(workerCode.includes(sdkAlias), 'worker.mjs must import the relative SDK bundle');
   assert.equal(
     [...workerCode.matchAll(/import\(\s*['"]\.\/openai-completions\.mjs['"]\s*\)/g)].length,
@@ -115,4 +119,19 @@ test('Pi worker pack references only the official SDK bundle', async () => {
   const bundle = await import(sdkBundle);
   for (const name of runtimeNames)
     assert.ok(Object.hasOwn(bundle, name), `SDK bundle missing runtime export: ${name}`);
+});
+
+test('static utility build preserves native runtime and provider isolation', async () => {
+  const build = await readJson(join(dist, 'build-info.json'));
+  const worker = build.modules['dist-pi/worker.mjs'];
+  assert(worker.external.includes(sdkAlias));
+  assert(worker.external.includes(providerAlias));
+  for (const name of ['diff','@earendil-works/pi-ai','@earendil-works/pi-ai/utils/transcript',
+    '@earendil-works/pi-ai/api/simple-options','@earendil-works/pi-schema','@earendil-works/pi-schema/formats'])
+    assert(!worker.external.includes(name),name);
+  assert(worker.inputs.some((s: string) => s.startsWith('node_modules/diff/')));
+  assert(worker.inputs.some((s: string) => s.endsWith('/pi-ai/dist/utils/transcript.js')));
+  assert(!worker.inputs.some((s:string) => s.includes('/pi-coding-agent/')));
+  for (const route of ['anthropic-messages','google-generative-ai','openai-responses'])
+    assert(worker.external.includes('@earendil-works/pi-ai/api/'+route));
 });

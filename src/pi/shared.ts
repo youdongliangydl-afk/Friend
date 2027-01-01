@@ -97,6 +97,9 @@ export interface Message {
   /** Host receipt identity and approved project test manifest, never parsed from stdout. */
   testOperationId?: string;
   testManifestHash?: string;
+  workTestReceipt?: import('./work-check-contract').WorkTestReceipt;
+  /** Local Personal presentation only. Never part of a model's history or a Work transcript. */
+  workDesk?: import('./work-desk-contract').WorkDeskReply;
   /** Terminal command metadata from run_shell started and completed messages. */
   command?: string;
   cwd?: string;
@@ -260,6 +263,8 @@ export interface MessageQuote {
   role: 'user' | 'assistant';
   text: string;
   clipped?: boolean;
+  visualOnly?: true;
+  visuals?: import('./answer-visual-contract').ResolvedVisualReference[];
 }
 export interface DraftRestoreRequest {
   withdraw?: true;
@@ -836,6 +841,10 @@ export interface ShellJobOutput extends ShellJob {
 }
 
 export interface Bridge {
+  bots?: import('./bots-contract').BotAct;
+  botsChanged?(cb: () => void): () => void;
+  answerVisual(request: import('./answer-visual-contract').AnswerVisualRequest):
+    Promise<import('./answer-visual-contract').AnswerVisual | null | void>;
   companion(request: import('./companion-contract').CompanionRequest): Promise<import('./companion-contract').CompanionView>;
   companionChanged(cb: () => void): () => void;
   assistantWork<R extends import('./assistant-work-access').AssistantWorkRequest>(
@@ -916,6 +925,8 @@ export interface Bridge {
   searchMessages(query: string, ids: string[]): Promise<SearchPage>;
   pickWorktreePath(id: string): Promise<string | undefined>;
   openWorktreeProject(id: string, path: string): Promise<void>;
+  workChecks(request: import('./work-check-contract').WorkCheckRequest): Promise<import('./work-check-contract').WorkCheckResults>;
+  workDesk(request: import('./work-desk-contract').WorkDeskAction): Promise<void>;
   workGit(id: string, request: import('./work-git-contract').WorkGitRequest):
     Promise<import('./work-git-contract').WorkGitResult>;
   terminal(

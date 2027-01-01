@@ -135,7 +135,7 @@ test('a missing or invalid address has an inline correction and never counts as 
       value: { view: current, run, cards: outgoingCards(messages, current) },
     }, createElement(OutgoingReply, { id: reply.id })));
   };
-  assert.match(render(''), /已保存 · 待补充.*收件人邮箱<input/);
+  assert.match(render(''), /已保存 · 待补充.*收件人邮箱<input.*disabled=""[^>]*>核对发送内容/);
   assert.doesNotMatch(render(''), /正文已起草|补充收件人邮箱后/);
   assert.match(render('oops@'), /请填写一个完整的收件人邮箱/);
 });

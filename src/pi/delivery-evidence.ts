@@ -1,11 +1,10 @@
 import { createHash } from 'node:crypto';
 import { basename, extname, isAbsolute, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { stripVTControlCharacters } from 'node:util';
 import { extractOfficeText } from '../desktop/office-text';
 import { projectVersion } from '../tools/project-integration';
 import { sameVersionedWorkspace, WorkspaceFiles } from '../tools/files';
-import { shellSegments } from '../tools/shell';
+import { nonExecutingTestOption, reportOnlyCommand, testOutputState } from './work-check-test-output';
 import { inquiryOnly } from './delivery-change';
 import { DELIVERY_DOCUMENT_LIMIT, deliveryDocumentBytesAllowed, isArchivedDeliveryVersion } from './delivery-document';
 import { inspectPdfDelivery, previewPdfDelivery, type PdfDeliveryCheck, type PdfDeliveryFacts } from './delivery-pdf';
@@ -367,7 +366,6 @@ export function archiveIntegratedDocuments(
 
 // Shell execution alone can run arbitrary work. Only an explicitly selected test command
 // or a recognizable test runner is considered, and its real tool exit must be successful.
-const nonExecutingTestOption = /(?:^|\s)['"]?(?:-h|--help|--version|--list(?:Tests|-tests)?|--collect-?only|--co|--test-name-pattern|--dry-run|--if-present)(?=['"]?(?:\s|=|$))/iu;
 const packageTestCommand = /^(?:npm|pnpm|yarn)\s+(?:run\s+)?test(?:\s|$)/u;
 
 function isTestCommand(command: string, selected: readonly string[]) {
@@ -384,24 +382,6 @@ function toolReport(message: Message): Record<string, unknown> | undefined {
     const parsed = JSON.parse(message.text);
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
   } catch { /* The caller treats a missing report as unverified. */ }
-}
-
-function testOutputState(output: string): 'failed' | 'empty' | undefined {
-  const text = stripVTControlCharacters(output);
-  // Read the runner's summary rather than matching words in a test name or console log.
-  const node = [...text.matchAll(/^([#ℹ])[ \t]+tests[ \t]+(\d+)[ \t]*\r?\n(?:\1[ \t]+suites[ \t]+\d+[ \t]*\r?\n)?\1[ \t]+pass[ \t]+(\d+)(?:[ \t]*\r?\n\1[ \t]+fail[ \t]+(\d+))?/gmu)];
-  const jest = /^(?:Test Suites|Tests):[^\r\n]*\b[1-9]\d*[ \t]+failed(?=[ \t]*(?:,|$))/mu;
-  const pytest = /^[ \t=]*(?:\d+ \w+, )*[1-9]\d* failed(?:, [^\r\n]+)? in \d+(?:\.\d+)?s[ \t=]*$/mu;
-  const unittest = /^FAILED \((?:failures|errors)=[1-9]\d*\b/mu;
-  if (node.some((summary) => Number(summary[4]) > 0) || jest.test(text) || pytest.test(text) || unittest.test(text))
-    return 'failed';
-  if (node.length) return node.every((summary) => summary[2] === '0' || summary[3] === '0') ? 'empty' : undefined;
-  if (/^[ \t]*(?:no tests? (?:(?:were )?(?:found|run|collected|executed)|ran)|(?:ran|running|collected|executed)[ \t]+0[ \t]+(?:tests?|items?)|0 tests? (?:passed|run|collected))\b|^[ \t]*[#ℹ]?[ \t]*(?:tests?|passes|pass|passed)[ \t]*[:=]?[ \t]*0[ \t]*$|^[ \t]*未(?:发现|运行|执行)测试/imu.test(text))
-    return 'empty';
-}
-
-function reportOnlyCommand(command: string) {
-  return shellSegments(command).every((part) => /^(?:[:#]|true(?:\s|$)|exit\s+0(?:\s|$)|(?:echo|printf)(?:\s|$))/u.test(part));
 }
 
 function packageScriptRanTests(workspace: string, message: Message, report?: Record<string, unknown>) {

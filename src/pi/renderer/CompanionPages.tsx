@@ -1,3 +1,4 @@
+import { PreparationChange } from './PreparationChange';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon, type IconName } from '../../renderer/Icons';
 import { Markdown } from '../../renderer/ui';
@@ -12,7 +13,7 @@ import { WatchMatter } from './PersonalWatch';
 import { watchStates } from './personal-watch';
 
 type PreparedProps = CompanionProps & {
-  onMatters?: () => void;
+  onMatters?: (target?: string) => void;
   gallery?: ReturnType<typeof usePreparationGallery>;
   focusedId?: string;
 };
@@ -130,6 +131,9 @@ function Gallery({ view, run, onChat, onMatters, gallery, focusedId }: PreparedP
   const visible = ready.filter(row => personalMatches(query, row.title, row.source, row.reason, when(row.published)));
   // Pin the reviewed edition. Never let an in-place refresh approve an unseen replacement.
   const item = ready.find(row => row.id === selected?.id && row.version === selected.version);
+  const newer = item?.invalidated?.latestId && ready.find(row => row.id === item.invalidated?.latestId && !row.invalidated);
+  const linked = item?.invalidated?.watchId && view.watches?.find(w =>
+    w.id === item.invalidated?.watchId && w.result && !w.result.dismissed);
   useLayoutEffect(() => {
     if (selected) {
       heading.current?.focus({ preventScroll: true });
@@ -213,7 +217,7 @@ function Gallery({ view, run, onChat, onMatters, gallery, focusedId }: PreparedP
             disabled={action.pending} onClick={event => choose(row, event.currentTarget)}>
             <span className="preparation-cover" data-cover={coverFor(row.id)} aria-hidden="true" />
             <strong>{unread.has(row.id) && <i className="gallery-dot" aria-label="未读" />}{row.title}</strong>
-            <span className="gallery-source" title={row.source}>{row.source}</span>
+            <span className="gallery-source" title={row.source}>{row.invalidated ? '建议已失效' : row.source}</span>
             <span className="gallery-meta">{date(row)}<span>预览 <Icon name="forward" size={13} /></span></span>
           </button>)}
         </div>}
@@ -221,7 +225,7 @@ function Gallery({ view, run, onChat, onMatters, gallery, focusedId }: PreparedP
           <div className="companion-prepared__empty">
             <EmptyArt />
             <h2>{view.busy ? '正在核对资料' : '暂时没有新推荐'}</h2>
-            {onMatters && <button type="button" className="companion-button" onClick={onMatters}>查看我的事项</button>}
+            {onMatters && <button type="button" className="companion-button" onClick={() => onMatters()}>查看我的事项</button>}
           </div>)}
       </div>
     </div>
@@ -233,7 +237,9 @@ function Gallery({ view, run, onChat, onMatters, gallery, focusedId }: PreparedP
         {item && <span className="preparation-cover" data-cover={coverFor(item.id)} aria-hidden="true" />}
         {item?.reason && <small className="gallery-source" title={item.source}>{item.source}</small>}
         <h2 ref={heading} tabIndex={-1}>{item?.title ?? '推荐暂不可用'}</h2>
-        {item ? <>
+        {item?.invalidated ? <PreparationChange item={item} onLatest={newer
+          ? () => setSelected({ id: newer.id, version: newer.version })
+          : linked && onMatters ? () => onMatters(linked.id) : undefined}/> : item ? <>
           <div className="gallery-basis">
             <details><summary><Icon name="source" size={15} />准备依据</summary>
               <div>{item.reason && <p>{item.reason}</p>}<span>{item.source}</span></div>
@@ -245,7 +251,7 @@ function Gallery({ view, run, onChat, onMatters, gallery, focusedId }: PreparedP
         </> : <p role="status">成果已更新、到期或移除。请在画廊中重新选择。</p>}
         <Message error={action.error} />
       </article>
-      {item && <footer>
+      {item && !item.invalidated && <footer>
         <button type="button" className="companion-button" disabled={action.pending || !!hidden}
           onClick={() => { gallery.ignore(item); close(); }}>忽略</button>
         <button type="button" className="companion-button is-primary" disabled={action.pending}
@@ -257,7 +263,7 @@ function Gallery({ view, run, onChat, onMatters, gallery, focusedId }: PreparedP
 
 function matterEntries(view: CompanionView, query: string) {
   const all = !query.trim();
-  const watches = (view.watches ?? []).filter(watch => all || personalMatches(query,
+  const watches = (view.watches ?? []).filter(watch => !watch.anchor.startsWith('reply-watch-')).filter(watch => all || personalMatches(query,
     watch.title, watchStates[watch.state], watch.reason ?? '', when(watch.deadline), watch.result?.summary ?? '',
     ...watch.targets.map(t => t.object), ...(watch.result?.drafts ?? []).map(d => d.title),
     ...(watch.archived ?? []).map(d => d.title)));
@@ -358,8 +364,10 @@ export function CompanionMatters({ view, run, onChat, onSettings, query = '', fo
           summary={['来自「为你准备」', when(item.adoptedAt)].filter(Boolean).join(' · ')}
           badge={<Badge tone="green"><Icon name="check" size={15} />已采用</Badge>}>
           <span className="preparation-cover adopted-cover" data-cover={coverFor(item.id)} aria-hidden="true" />
-          <PreparationBody item={item} />
-          <button type="button" className="companion-button is-link" onClick={() => onChat(item)}>回主对话继续<Icon name="forward" size={15} /></button>
+          {item.invalidated ? <PreparationChange item={item}/> : <>
+            <PreparationBody item={item} />
+            <button type="button" className="companion-button is-link" onClick={() => onChat(item)}>回主对话继续<Icon name="forward" size={15} /></button>
+          </>}
         </MatterRow>)}
     </section>}
     {!!archives.length && <section className="companion-matters__group">
@@ -404,6 +412,10 @@ function ChatPreparation({ item, view, run, onDismiss }: Pick<ChatProps, 'view' 
     });
   }
 
+  if (item.invalidated) return <section className="companion-chat-card">
+    <ReferenceChip title={item.title} onDismiss={onDismiss} />
+    <PreparationChange item={item} />
+  </section>;
   return <section className="companion-chat-card" aria-label="当前引用的成果" aria-busy={action.pending}>
     <div className="companion-chat-heading">
       <ReferenceChip title={item.title} onDismiss={onDismiss} />

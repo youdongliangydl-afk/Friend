@@ -726,6 +726,7 @@ export function Workbench({
             <WorkRepository
               key={JSON.stringify([id, view.session.workspace])}
               sessionId={id}
+              workspace={view.session.workspace!}
               revision={view.session.status + ':' + (changes.at(-1)?.id ?? '')}
             />
           ) : <Empty text="此会话无法打开 Git 仓库" />)}

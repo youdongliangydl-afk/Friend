@@ -44,6 +44,20 @@ export interface OutgoingInquiry {
 }
 
 export const inquiryAnchor = (anchor: string) => anchor.startsWith('meeting:');
+export const linkedOutgoingAnchor = (anchor: string) => anchor.startsWith('invitation:');
+
+export type OutgoingRevision = { previous: CompanionOutgoingDraft; canRestore: boolean };
+export type OutgoingPrivacy = { noEntryCode: true; blocked: boolean };
+export type OutgoingRecipientLabel = { label: string };
+
+/** Supplied only by the host. Private values are never projected to the client. */
+export interface LinkedOutgoingRules {
+  noEntryCode?: true;
+  privateTerms?: readonly string[];
+  addressee?: string;
+  requiresVerifiedRecipient?: true;
+  summary?: string;
+}
 
 export interface SavedOutgoingDraft {
   anchor: string;
@@ -54,6 +68,13 @@ export interface SavedOutgoingDraft {
   submittedBy?: { sender: string; label: string };
   needsUpdate?: true;
   inquiryRevision?: string;
+  displayVersion?: number;
+  revision?: OutgoingRevision;
+  privacy?: OutgoingPrivacy;
+  correctionOf?: string;
+  addressee?: string;
+  recipient?: OutgoingRecipientLabel;
+  requiresVerifiedRecipient?: true;
 }
 
 export type DraftLocation = { anchor: string; version: number };
@@ -62,6 +83,10 @@ export type CompanionOutgoingCommand =
   | { op: 'outgoingInquiry'; location: DraftLocation; revision: string; body: string; review: boolean }
   | { op: 'outgoingSave'; location: DraftLocation; draft: CompanionOutgoingDraft }
   | { op: 'outgoingRevise'; location: DraftLocation; body: string; instruction: string }
+  | { op: 'outgoingRestore'; location: DraftLocation }
+  | { op: 'outgoingDiscardCorrection'; location: DraftLocation }
+  | { op: 'outgoingFindRecipients'; location: DraftLocation }
+  | { op: 'outgoingChooseRecipient'; location: DraftLocation; id: string; draft: CompanionOutgoingDraft }
   | { op: 'outgoingPreview'; location?: DraftLocation; draft: CompanionOutgoingDraft }
   | { op: 'outgoingConfirm' | 'outgoingCancel' | 'outgoingVerify' | 'outgoingStop'; id: string };
 
@@ -75,6 +100,19 @@ export interface CompanionOutgoingPreview {
   sender: string;
   senderLabel: string;
   expires: number;
+  displayVersion?: number;
+  revision?: OutgoingRevision;
+  privacy?: OutgoingPrivacy;
+}
+
+export interface OutgoingSubmission {
+  anchor?: string;
+  version?: number;
+  draft: CompanionOutgoingDraft;
+  recipient?: string;
+  sender: string;
+  senderLabel: string;
+  summary?: string;
 }
 
 export interface CompanionOutgoingReceipt {
@@ -87,6 +125,7 @@ export interface CompanionOutgoingReceipt {
   verificationBlocked?: true;
   checkedAt?: number;
   verification?: 'matching' | 'missing' | 'unavailable';
+  submission?: OutgoingSubmission;
 }
 
 export interface CompanionOutgoingView {
@@ -95,6 +134,8 @@ export interface CompanionOutgoingView {
   revisionText?: string;
   available: CompanionOutgoingKind[];
   larkChats: string[];
+  recipientChoices?: { anchor: string; options: { id: string; label: string; detail?: string }[] };
+  discardedCorrections?: string[];
   mailScope?: string;
   preview?: CompanionOutgoingPreview;
   /** Short-lived navigation feedback. Never used as a delivery authorization. */

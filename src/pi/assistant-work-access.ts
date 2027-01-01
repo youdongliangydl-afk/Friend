@@ -397,6 +397,13 @@ export function ordinarySearchAllowed(s: Session, ancestor = false): boolean {
   return s.kind === 'task' && !!s.taskId && !!s.takeover && !s.parentId && !s.isChild;
 }
 
+/** One-off Personal checks can name independent Work chats, never an assignment or its history. */
+export function ordinaryWorkLookupAllowed(s: Session, tasks: readonly Task[]) {
+  return ordinarySearchAllowed(s) && s.kind === 'chat' && !s.archived && !s.temporary && !s.takeover &&
+    !s.parentId && !s.isChild && !s.sideChat && !s.detachedAssignment && s.agentMode !== 'create' &&
+    !tasks.some(task => task.sessionId === s.id || task.runs.some(run => run.sessionId === s.id));
+}
+
 export class AssistantWorkAccess {
   constructor(private readonly host: AssistantWorkHost) {}
 

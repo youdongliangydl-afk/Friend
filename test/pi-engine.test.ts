@@ -1,4 +1,5 @@
 import { builtinMode } from '../src/pi/mode-types';
+import { toToolDeclaration } from '@earendil-works/pi-ai/utils/transcript';
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -8,7 +9,9 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -23,6 +26,7 @@ import { displayMessage, readHistory, readHistoryView, readTranscript } from '..
 import { isHttp413Error } from '../src/pi/renderer/error-retry';
 import { LOOP_BLOCKED_TEXT, LOOP_LIMIT_TEXT, LOOP_NOTICE_TEXT } from '../src/pi/round-budget';
 import { defaultContextWindow } from '../src/pi/shared';
+import { createPiTools } from '../src/pi/tools';
 import type { FromWorker, ToWorker } from '../src/pi/wire';
 
 type Init = Extract<ToWorker, { type: 'init' }>;
@@ -532,6 +536,168 @@ test('Pi worker persists SDK entry ids, images, model changes, fork boundaries a
   assert.doesNotMatch(readFileSync(ready.file, 'utf8'), /fixture-key-not|changed-fixture-secret/);
   assert.equal(existsSync(join(home, '.pi')), false);
 });
+
+for (const mode of ['standard', 'ptc']) {
+  test(`Pi plan approval stays distinct from file permission with brief help in ${mode} mode`, async (t) => {
+    const { start, actions, requests, workspace, dataDir } = await fixture(t);
+    const w = start({ agentMode: builtinMode(mode) });
+    const ready = await w.wait('ready');
+    const before = readdirSync(workspace).sort();
+    const args = {
+      title: 'a'.repeat(100), summary: 'Test a proposal', scope: 'A single new file',
+      publication: 'Local only', approach: 'Create a note', verification: 'Read it back', risks: 'A name conflict',
+      steps: [{ id: 'create', text: 'Create one note', status: 'pending' }],
+    };
+    const name = 'confirm_plan';
+    actions.push({ name, args: { ...args, title: args.title + 'a' } }, { name, args }, { name, args },
+      { name: 'write', args: { path: 'note.txt', content: 'test' } }, 'No changes');
+    w.prompt('Ask for a plan decision before writing');
+    const plan = (await w.wait('request')).request;
+    assert.equal(plan.tool, name);
+    assert.equal(plan.risk, 'plan');
+    assert.equal(requests.length, 2);
+    assert.match(requests[0].body.tools?.find(t => t.function.name === name)?.function.description ?? '',
+      /Nonempty fields .*title 100/);
+    w.send({ type: 'answer', id: plan.id, value: true });
+    const confirmed = (await w.wait('request')).request;
+    assert.equal(confirmed.tool, name);
+    assert.notEqual(confirmed.id, plan.id);
+    w.send({ type: 'answer', id: confirmed.id, value: true, confirmedBy: 'user' });
+    const write = (await w.wait('request')).request;
+    assert.equal(write.tool, 'write');
+    assert.notEqual(write.id, confirmed.id);
+    assert.deepEqual(readdirSync(workspace).sort(), before);
+    w.send({ type: 'answer', id: write.id, value: false });
+    assert.equal((await w.wait('settled')).error, undefined);
+    actions.push({ name, args }, 'Stopped');
+    w.prompt('Request another plan decision');
+    const next = (await w.wait('request')).request;
+    assert.equal(next.tool, name);
+    assert.notEqual(next.id, plan.id);
+    w.send({ type: 'answer', id: next.id, value: false });
+    assert.equal((await w.wait('settled')).error, undefined);
+    const results = readHistory(ready.file, dataDir, workspace, ready.piSessionId).filter(m => m.role === 'tool');
+    assert.deepEqual(results.map(m => [m.tool, m.error]), [[name, true], [name, true], [name, false], ['write', true], [name, true]]);
+    assert.match(results[0].text, /title/);
+    assert.equal(results[1].outcome, 'rejected');
+    assert.deepEqual(JSON.parse(results[2].text).steps, args.steps);
+    assert.equal(JSON.parse(results[2].text).status, 'approved');
+    assert.deepEqual(results.slice(3).map(m => m.outcome), ['rejected', 'rejected']);
+    assert.equal(w.events.filter(e => e.type === 'request').length, 4);
+    assert.deepEqual(readdirSync(workspace).sort(), before);
+  });
+
+  test(`Pi low-frequency tools preserve execution and stored declarations in ${mode} mode`, async (t) => {
+    const { start, actions, requests, home, workspace, dataDir } = await fixture(t);
+    const options = { agentMode: builtinMode(mode) };
+    const path = 'hello.txt';
+    const text = 'scope=o\nscope=[ok]\n';
+    const outsideText = 'scope=[ok] private-outside-fixture';
+    writeFileSync(join(workspace, path), text);
+    writeFileSync(join(home, 'outside.txt'), outsideText);
+    const originalFiles = readdirSync(workspace).sort();
+    const query = 'scope=[ok]';
+    const sha256 = createHash('sha256').update(text).digest('hex');
+    const expected = { path, expectedSize: Buffer.byteLength(text), expectedSha256: sha256, requiredText: [query] };
+    const steps = [
+      { id: 'search', text: 'Find the literal', status: 'completed' },
+      { id: 'verify', text: 'Check the deliverable', status: 'in_progress' },
+    ];
+    const worker = start(options);
+    const ready = await worker.wait('ready');
+    const calls = [
+      { name: 'update_plan', args: { steps } },
+      { name: 'update_plan', args: { steps: [{ ...steps[0], id: 'a'.repeat(49) }] } },
+      { name: 'update_plan', args: { steps: Array.from({ length: 13 }, (_, i) => ({ ...steps[0], id: `step-${i}` })) } },
+      { name: 'grep', args: { path, query } },
+      { name: 'grep', args: { path: '../outside.txt', query } },
+      { name: 'verify_deliverable', args: expected },
+      { name: 'verify_deliverable', args: { ...expected, expectedSize: 1, expectedSha256: '0'.repeat(64), requiredText: ['no such text'] } },
+      { name: 'verify_deliverable', args: { path: '../outside.txt' } },
+    ];
+    actions.push(calls, 'Tool checks are complete');
+    worker.prompt('Check the local text and record progress');
+    assert.equal((await worker.wait('settled')).error, undefined);
+    assert.equal(requests.length, 2);
+    assert.ok(!worker.events.some((event) => event.type === 'request'));
+
+    const names = ['update_plan', 'grep', 'verify_deliverable'];
+    const advertised = requests[0].body.tools?.map((tool) => tool.function.name) ?? [];
+    assert.ok(names.every((name) => advertised.includes(name)));
+    assert.equal(advertised.includes('codemode'), mode === 'ptc');
+    const history = () => readHistory(ready.file, dataDir, workspace, ready.piSessionId);
+    const results = history().filter((message) => message.role === 'tool');
+    assert.deepEqual(results.map((message) => [message.tool, message.error]), calls.map((call, index) => [
+      call.name, ![0, 3, 5].includes(index),
+    ]));
+    const [saved, longId, tooMany, match, outsideGrep, verified, mismatch, outsideVerify] = results;
+    assert.deepEqual(saved.planSteps, steps);
+    assert.deepEqual(JSON.parse(saved.text), { status: 'saved', steps });
+    assert.match(longId.text, /steps(?:\.0|\[0\])\.id/);
+    assert.match(tooMany.text, /\bsteps\b/);
+    assert.equal(longId.planSteps, undefined);
+    assert.equal(tooMany.planSteps, undefined);
+    const search = JSON.parse(match.text);
+    assert.deepEqual(search.matches, [{ path, line: 2, text: query }]);
+    assert.equal(search.truncated, false);
+    const proof = JSON.parse(verified.text);
+    assert.equal(proof.verified, true);
+    assert.equal(proof.readable, true);
+    assert.equal(proof.path, path);
+    assert.equal(proof.size, expected.expectedSize);
+    assert.equal(proof.sha256, sha256);
+    assert.deepEqual(proof.checks.map((check: { name: string; status: string }) => [check.name, check.status]),
+      ['path', 'readable', 'size', 'sha256', 'content', 'requiredText'].map((name) => [name, 'passed']));
+    const failed = JSON.parse(mismatch.text);
+    assert.equal(failed.verified, false);
+    assert.equal(failed.readable, true);
+    assert.deepEqual(failed.checks.filter((check: { status: string }) => check.status === 'failed')
+      .map((check: { name: string }) => check.name), ['size', 'sha256', 'requiredText']);
+    for (const result of [outsideGrep, outsideVerify]) assert.ok(!result.text.includes(outsideText));
+
+    const feedback = requests[1].body.messages as { role: string; tool_call_id?: string; content?: unknown }[];
+    for (const result of results) {
+      const returned = feedback.find((message) => message.role === 'tool' && message.tool_call_id === result.callId);
+      assert.equal(returned?.content, result.text, `${result.tool} must report its actual result to the model`);
+    }
+    assert.ok(!JSON.stringify(feedback).includes(outsideText));
+
+    const registered = createPiTools({ workspace, web: { provider: 'duckduckgo' } })
+      .filter((tool) => names.includes(tool.name)).map(toToolDeclaration);
+    const declarations = () => readTranscript(ready.file, dataDir, workspace, ready.piSessionId).branch.flatMap((entry) =>
+      entry.type === 'message' && entry.message.role === 'system'
+        ? entry.message.toolsAdded?.filter((tool) => names.includes(tool.name)) ?? []
+        : [],
+    );
+    const byName = (tools: typeof registered) => tools.toSorted((a, b) => a.name.localeCompare(b.name));
+    assert.equal(registered.length, names.length);
+    assert.deepEqual(byName(declarations()), byName(registered));
+
+    actions.push({ name: 'write', args: { path: 'approval-required.txt', content: 'proof' } }, 'Write declined');
+    worker.prompt('Ask before creating another file');
+    const { request } = await worker.wait('request');
+    assert.equal(request.tool, 'write');
+    assert.ok(!existsSync(join(workspace, 'approval-required.txt')));
+    worker.send({ type: 'answer', id: request.id, value: false });
+    assert.equal((await worker.wait('settled')).error, undefined);
+    assert.equal(history().find((message) => message.callId === request.callId)?.outcome, 'rejected');
+    assert.deepEqual(readdirSync(workspace).sort(), originalFiles);
+    assert.equal(readFileSync(join(workspace, path), 'utf8'), text);
+    assert.equal(readFileSync(join(home, 'outside.txt'), 'utf8'), outsideText);
+
+    const beforeReopen = history();
+    worker.send({ type: 'close' });
+    await once(worker.child, 'exit');
+    const reopened = start({ ...options, file: ready.file, piSessionId: ready.piSessionId });
+    const restored = await reopened.wait('ready');
+    assert.deepEqual(restored.messages, JSON.parse(JSON.stringify(beforeReopen)));
+    assert.ok(names.every((name) => restored.tools.includes(name)));
+    actions.push('The same session resumed');
+    reopened.prompt('Resume from the saved progress');
+    assert.equal((await reopened.wait('settled')).error, undefined);
+    assert.deepEqual(byName(declarations()), byName(registered));
+  });
+}
 
 test('Pi consumes duplicate queued messages in native order, handles ask, cancels approval, and clears aborted inputs', async (t) => {
   const { start, workspace, actions, requests } = await fixture(t);
@@ -3088,4 +3254,147 @@ test('R5 template receipt is visible in its turn only while ordinary history and
   const afterRestart = JSON.stringify(requests.at(-1)?.body.messages);
   assert.doesNotMatch(afterRestart, /PRIVATE_FORMAT_RECEIPT/);
   assert.match(afterRestart, /ORDINARY_TOOL_RECEIPT/);
+});
+
+test('edit series stops on steer and never reuses a superseded decision', async t => {
+  const {host,id,workspace,actions,pending,settled,requests} = await correctingChat(t);
+  const path='hello.txt', name=join(workspace,path);
+  const edits=['one','two','three'].map(key=>({oldText:key+'=0',newText:key+'=1'}));
+  writeFileSync(name,'one=0\ntwo=0\nthree=0\n');
+  actions.push({name:'read',args:{path}},{name:'edit',args:{path,edits}},'stopped','verified');
+  host.send({type:'send',id,text:'Update three settings'});
+  const first=await pending();
+  host.answer(id,first.id,true);
+  const second=await pending();
+  assert.equal(second.callId,first.callId+'_e2');
+  assert.equal(readFileSync(name,'utf8'),'one=1\ntwo=0\nthree=0\n');
+  host.send({type:'send',id,text:'Stop editing. Keep only the first change.',mode:'steer'});
+  assert.throws(()=>host.answer(id,second.id,true),/失效/);
+  const final=await settled();
+  assert.equal(final.pending.length,0);
+  assert.equal(readFileSync(name,'utf8'),'one=1\ntwo=0\nthree=0\n');
+  assert.match(JSON.stringify(requests.slice(2)),/Stop editing/);
+  const decisions=host.catalog.db.prepare('SELECT id,actor,approved FROM decisions ORDER BY rowid').all();
+  assert.deepEqual(decisions.map(r=>({...r})),[
+    {id:first.id,actor:'user',approved:1},{id:second.id,actor:'superseded',approved:0}]);
+});
+
+test('edit series detects same-byte file replacement between read and proposal and reverts to normal single edits', async t=>{
+  const {start,workspace,actions,requests}=await fixture(t);
+  const path='hello.txt',file=join(workspace,path),backup=join(workspace,'moved.txt');
+  const text='one=0\ntwo=0\n';
+  const edits=['one','two'].map(k=>({oldText:k+'=0',newText:k+'=1'}));
+  writeFileSync(file,text);
+  const w=start({agentMode:builtinMode('standard')});
+  const ready=await w.wait('ready');
+  let release!:()=>void;
+  const gate=new Promise<void>(resolve=>{release=resolve});
+  actions.push({name:'read',args:{path}},{name:'edit',args:{path,edits},beforeTool:gate},'unchanged');
+  w.prompt('update two settings');
+  for(let i=0;i<500 && requests.length<2;i++)await delay(10);
+  assert.equal(requests.length,2);
+  assert.match(JSON.stringify(requests.at(-1)?.body.tools),/edits array/);
+  renameSync(file,backup);writeFileSync(file,text);release();
+  assert.equal((await w.wait('settled')).error,undefined);
+  assert(!w.events.some(e=>e.type==='request'));
+  assert.equal(readFileSync(file,'utf8'),text);
+  assert.match(JSON.stringify(requests[2].body.messages),/文件版本或提案已变化/);
+  assert.doesNotMatch(JSON.stringify(requests[2].body),/forestEditGroup/);
+  assert.deepEqual(requests[0].body.tools,requests[1].body.tools);
+  assert.deepEqual(requests[0].body.tools,requests[2].body.tools);
+  assert.match(JSON.stringify(requests[2].body.messages),/call_2_e2/);
+  assert.match(readFileSync(ready.file,'utf8'),/forestEditGroup/);
+  actions.push({name:'edit',args:{path,...edits[0]}},'done');
+  w.prompt('only change one');
+  const {request} = await w.wait('request');
+  assert.equal(request.kind,'approval');
+  w.send({type:'answer',id:request.id,value:true,confirmedBy:'user'});
+  await w.wait('settled');
+  assert.equal(readFileSync(file,'utf8'),'one=1\ntwo=0\n');
+});
+
+test('edit series invalid, ambiguous and mixed proposals do not start an edit or get approval', async t=>{
+  const {start,workspace,actions,requests}=await fixture(t);
+  const path='hello.txt',file=join(workspace,path),text='one=0\ntwo=0\n';
+  writeFileSync(file,text);
+  const w=start({agentMode:builtinMode('standard')});await w.wait('ready');
+  const read={name:'read',args:{path}};
+  const item={oldText:'one=0',newText:'one=1'};
+  const invalid=[{path,edits:[item,{oldText:'two=0',newText:'two=\0'}]},{path,edits:[item,item]},{path,edits:[item],...item},
+    {path,edits:[{oldText:'=0',newText:'=1'}]},{path,edits:[item,{oldText:'one=1',newText:'one=2'}]}];
+  for(const [i,args] of invalid.entries()){
+    actions.push(read,{name:'edit',args},'error recorded');
+    w.prompt('check proposal '+i);
+    assert.equal((await w.wait('settled')).error,undefined);
+    assert.equal(readFileSync(file,'utf8'),text);
+    assert(!w.events.some(e=>e.type==='request'));
+    assert.match(JSON.stringify(requests.at(-1)?.body.messages),/Validation failed for tool/);
+  }
+});
+
+test('edit series abort withdraws only the pending approval and cannot replay remaining edits on restart', async t=>{
+  const {start,workspace,actions,requests}=await fixture(t);
+  const path='hello.txt',file=join(workspace,path);
+  const text='one=0\ntwo=0\nthree=0\n';
+  const edits=['one','two','three'].map(k=>({oldText:k+'=0',newText:k+'=1'}));
+  writeFileSync(file,text);
+  const opts={agentMode:builtinMode('standard')};
+  const w=start(opts);
+  const ready=await w.wait('ready');
+  actions.push({name:'read',args:{path}},{name:'edit',args:{path,edits}});
+  w.prompt('change three');
+  const first=(await w.wait('request')).request;
+  assert.equal(first.kind,'approval');
+  w.send({type:'answer',id:first.id,value:true,confirmedBy:'user'});
+  const second=(await w.wait('request')).request;
+  assert.equal(second.kind,'approval');
+  assert.equal(second.callId,first.callId+'_e2');
+  w.send({type:'abort'});
+  assert.equal((await w.wait('cancel')).id,second.id);
+  assert.equal((await w.wait('settled')).aborted,true);
+  w.send({type:'answer',id:second.id,value:true,confirmedBy:'user'});
+  w.send({type:'close'});await once(w.child,'exit');
+  assert.equal(requests.length,2);
+  assert.equal(readFileSync(file,'utf8'),text.replace('one=0','one=1'));
+  assert.equal(w.events.filter(e=>e.type==='request').length,2);
+  const reopened=start({...opts,file:ready.file,piSessionId:ready.piSessionId});
+  const recovered=await reopened.wait('ready');
+  assert.equal(recovered.messages.filter(m=>m.tool==='edit'&&m.outcome==='ok').length,1);
+  actions.push('already stopped');
+  reopened.prompt('report status');
+  assert.equal((await reopened.wait('settled')).error,undefined);
+  assert.equal(requests.length,3);
+  assert(!reopened.events.some(e=>e.type==='request'));
+  assert.equal(readFileSync(file,'utf8'),text.replace('one=0','one=1'));
+});
+
+test('wire edit singleton retains per-item approval without granting a multi-edit from a stale or absent read', async t => {
+  const {start,workspace,actions,requests}=await fixture(t);
+  const path='hello.txt',file=join(workspace,path);
+  const before='north=11\nsouth=12\n';
+  writeFileSync(file,before);
+  const edits=[{oldText:'north=11',newText:'north=20'},{oldText:'south=12',newText:'south=40'}];
+  const w=start({agentMode:builtinMode('standard')});
+  await w.wait('ready');
+  actions.push({name:'edit',args:{path,edits}},'need a fresh read');
+  w.prompt('review the proposal');
+  assert.equal((await w.wait('settled')).error,undefined);
+  assert.equal(readFileSync(file,'utf8'),before);
+  assert(!w.events.some(e=>e.type==='request'));
+  actions.push({name:'edit',args:{path,edits:edits.slice(0,1)}},'one change');
+  w.prompt('handle one edit');
+  const q=(await w.wait('request')).request;
+  assert.equal(q.kind,'approval');
+  assert.equal(q.before,before);
+  assert.equal(q.after,before.replace('north=11','north=20'));
+  w.send({type:'answer',id:q.id,value:true,confirmedBy:'user'});
+  assert.equal((await w.wait('settled')).error,undefined);
+  assert.equal(readFileSync(file,'utf8'),q.after);
+  actions.push({name:'read',args:{path,maxChars:4}},{name:'edit',args:{path,edits:[
+    {oldText:'north=20',newText:'north=30'},edits[1]]}},'incomplete');
+  w.prompt('partial data');
+  assert.equal((await w.wait('settled')).error,undefined);
+  assert.equal(readFileSync(file,'utf8'),q.after);
+  assert.equal(w.events.filter(e=>e.type==='request').length,1);
+  assert.equal(new Set(requests.map(r=>JSON.stringify(r.body.tools))).size,1);
 });

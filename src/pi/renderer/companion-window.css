@@ -292,6 +292,18 @@ html[data-companion-overlay] #root { overflow-y: auto; scrollbar-width: thin; }
 .companion-operation-session button { color:var(--pi-brand); }
 .companion-operation-detail .desktop-scope { padding:5px 0; }
 .companion-operation-detail .desktop-scope:empty { display:none; }
+.companion-ticket { overflow-wrap: anywhere; }
+.companion-ticket-copy { min-width: 0; display: grid; gap: 2px; }
+.companion-ticket-copy small, .companion-ticket-scope dt { color: var(--pi-secondary); }
+.companion-ticket-scope { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; margin: 0; font-size: 13px; }
+.companion-ticket-scope dd { margin: 0; }
+.companion-ticket-scope time { font-variant-numeric: tabular-nums; }
+.companion-ticket-remember { display: flex; align-items: center; gap: 7px; min-height: 28px; }
+.companion-ticket-remember input { accent-color: var(--overlay-action); margin: 0; flex: none; }
+.companion-ticket-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px;
+  padding: 8px 11px; border: 1px solid var(--pi-line); border-radius: 12px; }
+.companion-ticket-row > :first-child { flex: 1 1 120px; }
+.companion-ticket .companion-operation-actions button { white-space: normal; }
 @media(max-width:440px) {
   .companion-operation-actions button { font-size:13px; padding-inline:6px; }
   .companion-overlay-call-controls { gap:4px; }

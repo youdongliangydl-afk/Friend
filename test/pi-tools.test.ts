@@ -870,3 +870,26 @@ test('grep scopes a hit to one file and read uses the same CR/CRLF lines, withou
     assert.equal((await call('grep', { query: '命中', path: name })).isError, true);
   assert.equal((await call('list', { path })).isError, true);
 });
+
+test('compact plan and search enums preserve each exact set of choices and reject other values', async t => {
+  const { workspace } = await fixture(t);
+  const tools = createPiTools({ workspace, goal: true, web: { provider: 'duckduckgo' } });
+  const { Check } = await import('typebox/value');
+  for (const [name, field, choices] of [
+    ['update_plan', 'steps.items.properties.status', ['pending', 'in_progress', 'completed']],
+    ['confirm_plan', 'steps.items.properties.status', ['pending', 'in_progress', 'completed']],
+    ['finish_goal', 'status', ['completed', 'blocked']],
+    ['web_search', 'source', ['web', 'wikipedia']],
+    ['academic_search', 'source', ['crossref', 'arxiv', 'arxiv_web']],
+    ['academic_search', 'fallbackSource', ['crossref', 'arxiv', 'arxiv_web']],
+  ] as const) {
+    const tool = tools.find(tool => tool.name === name);
+    assert(tool, name);
+    let schema = tool.parameters;
+    for (const key of ['properties', ...field.split('.')]) schema = Reflect.get(schema, key);
+    assert.deepEqual(JSON.parse(JSON.stringify(schema)), { type: 'string', enum: choices });
+    for (const value of choices) assert(Check(schema, value));
+    for (const value of [null, false, 1, '', 'other', choices[0].toUpperCase(), [choices[0]], {}])
+      assert(!Check(schema, value));
+  }
+});

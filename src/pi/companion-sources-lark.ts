@@ -1,15 +1,29 @@
 import { accessSync, constants, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { SourceSample } from './companion-contract';
+import { applyLarkContactMetadata, larkChatDirectContact, larkContactMetadataTarget, recordLarkChatContacts } from './companion-contacts';
 import { larkTargets } from './companion-sources-scope';
 import { callSourceProcess, sourceDigest, sourceRecord, sourceText, sourceTime, type CheckSource } from './companion-sources-process';
 
-export type CompanionLarkCli = (args: string[], signal: AbortSignal, failure: string) => Promise<unknown>;
+export type CompanionLarkCli = (
+  args: string[], signal: AbortSignal, failure: string, options?: { readRejection?: true },
+) => Promise<unknown>;
 const signIn = '请先安装飞书官方 lark-cli 并确认已登录用户身份。';
 const chatDenied = '飞书会话读取失败，请核对会话 ID、当前账号的成员权限和 lark-cli 消息读取权限。';
 const docDenied = '飞书文档读取失败，请核对链接、当前账号的文档权限和 lark-cli 文档读取权限。';
 
-export const runCompanionLarkCli: CompanionLarkCli = (args, signal, failure) => {
+function sendRejection(value: unknown) {
+  const result = sourceRecord(value);
+  const failure = sourceRecord(result.error);
+  const data = sourceRecord(result.data);
+  if (result.ok === false && (result.identity === undefined || result.identity === 'user') &&
+      typeof failure.code === 'number' && Number.isInteger(failure.code) && failure.code >= 100_000 &&
+      result.message_id === undefined && data.message_id === undefined && failure.message_id === undefined) {
+    return { ok: false, identity: 'user', error: { code: failure.code } };
+  }
+}
+
+export const runCompanionLarkCli: CompanionLarkCli = (args, signal, failure, options) => {
   let executable: string | undefined;
   for (const prefix of ['/opt/homebrew', '/usr/local']) {
     try {
@@ -24,7 +38,11 @@ export const runCompanionLarkCli: CompanionLarkCli = (args, signal, failure) => 
     } catch { /* Try the next standard installation location. */ }
   }
   if (!executable) throw Error(signIn);
-  return callSourceProcess(executable, args, signal, { timeout: 18_000, maxBuffer: 2 * 1024 * 1024, failure });
+  const readRejection = options?.readRejection && args[0] === 'im' && args[1] === '+messages-send' &&
+    args[2] === '--as' && args[3] === 'user';
+  return callSourceProcess(executable, args, signal, {
+    timeout: 18_000, maxBuffer: 2 * 1024 * 1024, failure, ...(readRejection && { parseRejection: sendRejection }),
+  });
 };
 
 export async function companionLarkUser(cli: CompanionLarkCli, signal: AbortSignal, check: CheckSource) {
@@ -44,6 +62,44 @@ export async function companionLarkUser(cli: CompanionLarkCli, signal: AbortSign
 
 export async function companionLarkAccount(cli: CompanionLarkCli, signal: AbortSignal, check: CheckSource) {
   return (await companionLarkUser(cli, signal, check)).identity;
+}
+
+/** Resolve metadata for exact conversation IDs already read under the current grant. */
+export async function enrichLarkContactChoices(
+  samples: readonly SourceSample[], signal: AbortSignal, check: CheckSource,
+  currentIdentity: (identity: string) => boolean, cli: CompanionLarkCli = runCompanionLarkCli,
+) {
+  const samplesByChat = new Map<string, SourceSample>();
+  for (const sample of samples) {
+    const object = larkContactMetadataTarget(sample);
+    if (object) samplesByChat.set(object, sample);
+  }
+  if (!samplesByChat.size) return;
+  const verifyAccount = async () => {
+    if (!currentIdentity(await companionLarkAccount(cli, signal, check)))
+      throw Error('飞书登录账号已变化，请重新确认读取范围。');
+  };
+  await verifyAccount();
+  let data: Record<string, unknown>;
+  try {
+    // Read-only chat context lookup used by the official CLI. Never search or list chats.
+    data = larkData(await cli([
+      'api', 'POST', '/open-apis/im/v1/chats/batch_query', '--as', 'user',
+      '--params', JSON.stringify({ user_id_type: 'open_id' }),
+      '--data', JSON.stringify({ chat_ids: [...samplesByChat.keys()] }), '--format', 'json',
+    ], signal, chatDenied), chatDenied);
+  } catch {
+    signal.throwIfAborted();
+    check();
+    return;
+  }
+  await verifyAccount();
+  check();
+  if (!Array.isArray(data.items)) return;
+  for (const [object, sample] of samplesByChat) {
+    const details = data.items.map(sourceRecord).filter(item => item.chat_id === object);
+    if (details.length === 1) applyLarkContactMetadata(sample, details[0]);
+  }
 }
 
 function larkData(value: unknown, failure: string) {
@@ -71,8 +127,10 @@ export function incomingLarkMessages(sample: SourceSample) {
 }
 // Sender names in rendered transcripts are untrusted. Keep structured author
 // and one-to-one evidence on the original message, outside model materials.
-const authors = new WeakMap<SourceSample,{object:string;sender:string;body:string;direct:boolean}>();
+type LarkReplyAuthor = { object: string; sender: string; body: string; direct: boolean; replyTo?: string; threadRoot?: string };
+const authors = new WeakMap<SourceSample, LarkReplyAuthor>();
 export const larkReplyAuthor=(sample:SourceSample)=>authors.get(sample);
+const larkMessageId = (value: unknown) => typeof value === 'string' && /^om_[A-Za-z0-9_-]{4,128}$/.test(value) ? value : undefined;
 
 async function readChat(id: string, self: string, cli: CompanionLarkCli, signal: AbortSignal, check: CheckSource): Promise<SourceSample | undefined> {
   check();
@@ -111,6 +169,7 @@ async function readChat(id: string, self: string, cli: CompanionLarkCli, signal:
       if (message.msg_type==='text' && (person.sender_type===undefined || person.sender_type==='user') &&
           (person.id===undefined || person.id===author) && !text.endsWith('…')) {
         authors.set(reply,{object:id,sender:author,body:text,
+          replyTo:larkMessageId(message.reply_to ?? message.parent_id),threadRoot:larkMessageId(message.root_id),
           direct:data.chat_id===id && data.chat_mode==='p2p' && person.sender_type==='user'});
       }
     }
@@ -126,7 +185,23 @@ async function readChat(id: string, self: string, cli: CompanionLarkCli, signal:
     text: lines.reverse().join('\n'), at: latest, categories: ['apps'],
   };
   incoming.set(sample, replies);
+  recordLarkChatContacts(sample, id, self, data);
   return sample;
+}
+
+/** Shared by recipient selection and its fresh pre-submit check. Caller supplies only an authorized chat ID. */
+export async function verifyLarkContactRecipient(
+  object: string, self: { identity: string; openId: string }, signal: AbortSignal, check: CheckSource,
+  cli: CompanionLarkCli = runCompanionLarkCli,
+) {
+  if (!/^oc_[A-Za-z0-9_-]{4,125}$/.test(object)) return undefined;
+  const sample = await readChat(object, self.openId, cli, signal, check);
+  const account = await companionLarkAccount(cli, signal, check);
+  if (account !== self.identity) throw Error('飞书登录账号已变化，请重新确认读取范围。');
+  if (!sample) return undefined;
+  await enrichLarkContactChoices([sample], signal, check, identity => identity === self.identity, cli);
+  check();
+  return larkChatDirectContact(sample);
 }
 
 type DocumentTarget = Extract<ReturnType<typeof larkTargets>[number], { type: 'document' }>;

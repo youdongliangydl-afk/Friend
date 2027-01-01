@@ -1,0 +1,146 @@
+.personal-invitation {
+  --companion-edge: var(--pa-edge, var(--pi-line));
+  --companion-card: var(--pa-card, var(--pi-paper));
+  --companion-link: var(--pa-accent, var(--pi-brand));
+  min-width: 0;
+  display: grid;
+  gap: 10px;
+  padding: 13px 15px;
+  border: 1px solid var(--companion-edge);
+  border-radius: 12px;
+  background: var(--companion-card);
+  color: var(--pi-ink);
+  font-size: var(--appearance-size, 14px);
+  line-height: 1.48;
+  overflow-wrap: anywhere;
+}
+
+.personal-invitation header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
+  flex-wrap: wrap;
+}
+
+.personal-invitation :is(h3, p, dl, dd, ul) { margin: 0; }
+.personal-invitation h3 { font-size: 1.08em; font-weight: 650; }
+.personal-invitation header > span { color: var(--pi-secondary); font-size: .91em; }
+
+.personal-invitation :is(.personal-invitation__facts, .personal-invitation__evidence) {
+  display: grid;
+  gap: 4px;
+}
+
+.personal-invitation :is(.personal-invitation__facts, .personal-invitation__evidence) > div {
+  display: grid;
+  grid-template-columns: minmax(0, 4.15em) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 3px 10px;
+}
+
+.personal-invitation :is(.personal-invitation__facts, .personal-invitation__evidence) dt { color: var(--pi-secondary); }
+.personal-invitation .personal-invitation__evidence > div { grid-template-columns: minmax(0, min(38%, 11.5em)) minmax(0, 1fr); }
+.personal-invitation .personal-invitation__evidence {
+  border-block-start: 1px solid var(--companion-edge);
+  font-size: .93em;
+  padding-block-start: 8px;
+}
+
+.personal-invitation__source {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--companion-link);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.personal-invitation__source:hover:not(:disabled) { text-decoration: underline; }
+.personal-invitation__source:disabled { opacity: .6; cursor: default; }
+.personal-invitation__source span { flex: none; }
+.personal-invitation__source[aria-expanded=true] span { transform: rotate(90deg); }
+.personal-invitation :is(button, textarea, .personal-invitation__original, .personal-invitation__original-body):focus-visible {
+  outline: 2px solid var(--companion-link);
+  outline-offset: 2px;
+}
+
+.personal-invitation__original {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--pi-surface);
+}
+
+.personal-invitation__original-body {
+  max-height: min(240px, 38vh);
+  overflow: auto;
+  min-width: 0;
+  white-space: pre-wrap;
+}
+
+.personal-invitation__original header button { min-height: 25px; padding: 3px 6px; }
+.personal-invitation__issues, .personal-invitation__options { display: grid; gap: 7px; padding: 0; list-style: none; }
+.personal-invitation__issues li > p + p { margin-top: 3px; }
+.personal-invitation .personal-invitation__options {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10em), 1fr));
+  margin-block-start: 5px;
+}
+
+.personal-invitation__options > li {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid var(--companion-edge);
+}
+
+.personal-invitation__options span { font-size: .91em; color: var(--pi-secondary); }
+.personal-invitation__actions { display: flex; gap: 5px 7px; flex-wrap: wrap; }
+.personal-invitation__actions .companion-button { white-space: normal; }
+.personal-invitation__answer { display: grid; gap: 6px; min-width: 0; }
+.personal-invitation__answer textarea {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 7px 9px;
+  border: 1px solid var(--companion-edge);
+  border-radius: 8px;
+  resize: vertical;
+  font: inherit;
+  background: var(--pi-paper);
+  color: var(--pi-ink);
+}
+
+.personal-invitation__draft { white-space: pre-wrap; }
+.personal-invitation__error { color: var(--pi-danger); }
+.personal-invitation__changes {
+  display: grid;
+  gap: 3px;
+  margin: 0 0 8px;
+  color: var(--pi-secondary);
+  font-size: .93em;
+  overflow-wrap: anywhere;
+}
+
+.personal-invitation__changes > div {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 3px 9px;
+}
+
+.personal-invitation__changes dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 6px;
+  min-width: 0;
+  margin: 0;
+}
+.personal-invitation__changes strong { color: var(--pi-ink); }

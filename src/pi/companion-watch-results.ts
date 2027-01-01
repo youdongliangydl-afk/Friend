@@ -5,6 +5,7 @@ import { materialTime } from './companion-conflicts';
 import { incomingLarkMessages, larkReplyAuthor } from './companion-sources-lark';
 import { mailReplyAuthor } from './companion-sources-mac';
 import { meetingDateMatches, meetingTime } from './companion-meeting';
+import { countEvidence, firstCount, shortfallEvidence, watchConditionSource, watchReplyDeadline, type WatchReplyDeadline } from './companion-watch-rules';
 import { boundedText, object } from './companion-work-artifact';
 
 export type WatchFact = { sample:SourceSample; reply:boolean };
@@ -36,10 +37,46 @@ export function watchFacts(samples:SourceSample[], target:WatchTarget, since:num
       if (sample.kind === 'calendar') {
         const busy = materialTime(sample,now);
         if (busy) facts.push({sample:{...busy,validUntil:sample.validUntil},reply:false});
-      } else facts.push({sample,reply:chat});
+      } else {
+        const mail = sample.kind === 'mail' && !!mailReplyAuthor(sample) &&
+          !/^(?:fw|fwd|转发)\s*[:：]/iu.test(sample.title) &&
+          (/^(?:re|回复)\s*[:：]/iu.test(sample.title) || !!target.filter);
+        facts.push({sample,reply:chat || mail});
+      }
     }
   }
   return facts;
+}
+
+export function watchCount(facts: WatchFact[]) {
+  const readings = facts.flatMap(({ sample }) => {
+    if (!watchConditionSource(sample.kind)) return [];
+    const author = larkReplyAuthor(sample);
+    const found = countEvidence(author?.body ?? sample.text);
+    return found ? [{ ...found, sample, origin: author?.object ?? sample.key }] : [];
+  }).sort((a, b) => b.sample.at - a.sample.at);
+  const [latest] = readings;
+  if (latest && !readings.some(r => r.count !== latest.count &&
+    (r.origin !== latest.origin || r.sample.at === latest.sample.at))) return latest;
+}
+
+export function thresholdResult(item: MatterWatch, reading: NonNullable<ReturnType<typeof watchCount>>, at: number): WatchResult {
+  const { count, quote, sample } = reading;
+  const room = shortfallEvidence(larkReplyAuthor(sample)?.body ?? sample.text, count);
+  const summary = '报名 ' + count + ' 人，' + (room ? '按 ' + room.name + ' 还差 ' + (count-room.seats) + ' 座' : '达到提醒条件');
+  const asksVenue = /(?:拟|起草|草稿).{0,36}(?:场地|场馆|座位|负责人)|(?:场地|场馆|座位).{0,20}(?:询问|拟稿)/u.test(item.title);
+  const minimum = firstCount(item.condition!);
+  const source = { title: sample.title, at: sample.at, ...(sample.url && { url: sample.url }) };
+  return {
+    id: randomUUID(), at, kind: 'change', summary,
+    evidence: [{ ...source, quote }, ...(room && !quote.includes(room.quote) ? [{ ...source, quote: room.quote }] : [])],
+    drafts: asksVenue ? [{
+      id: randomUUID(), watchId: item.id, sessionId: randomUUID(), title: '询问草稿',
+      body: '你好，目前已报名 ' + count + ' 人。请问场地能否容纳这些参加者？如果需要调整，可否提供可选场地和可用时间？谢谢。',
+      reason: '已达到 ' + minimum + ' 人', source: sample.title, state: 'ready', version: 1,
+      priority: 'normal', created: at, published: at, expires: Math.min(item.deadline, sample.validUntil ?? Infinity),
+    }] : [],
+  };
 }
 
 export function watchSnapshot(facts:WatchFact[]) {
@@ -103,6 +140,7 @@ export function watchOpportunity(item:MatterWatch, facts:WatchFact[], previous:s
     '返回约定的外层 JSON，body 为以下结构的 JSON 字符串。内外 evidence 都用相同的资料编号和逐字引用。',
     '{"kind":"change 或 reply","summary":"一句话说清变化和待决定事项","evidence":[{"source":1,"quote":"原文"}],"drafts":[{"title":"简短名称","body":"可直接使用的全文"}]}',
     'reply 必须引用新到达的 incoming。change 准备两种可用方案，reply 准备一份回复草稿，均只供预览。不要杜撰姓名、人数或来源。',
+    '来信要求在某时答复但没写明哪天时，回复草稿先问具体日期。不要用来信日期填补缺失的答复日期。',
     '超出数量限制时还须在 body 内提供 comparison 对象，current 和 limit 是可由引文直接查到的非负整数，当前值必须大于上限。',
     'comparison 还包括 kind（座位用 seats，其余用 count）、unit（超出的计量单位，座位用“个座位”）、label（事件名称及时间）、details（可选条件和不确定处）。',
   ].join('\n');
@@ -146,12 +184,15 @@ export function watchResult(item:MatterWatch, body:string, facts:WatchFact[], pr
     if (!sample.text.includes(excerpt) || excerpt.length<Math.min(4,sample.text.length)) throw invalid();
     const relevant=!prior.includes(keys[source-1]) && (kind==='reply' ? reply : !reply);
     signatures.push(reply ? digest(sample.title,compact(sample.text)) : digest(sample.key,compact(excerpt)));
-    return {relevant,evidence:{title:sample.title,quote:excerpt,at:sample.at,
+    const original = (sample.kind === 'lark' ? larkReplyAuthor(sample) : sample.kind === 'mail' ? mailReplyAuthor(sample) : undefined)?.body;
+    const replyDeadline = kind === 'reply' && relevant && original ? watchReplyDeadline(original, sample.at, sample.scene) : undefined;
+    return {relevant,replyDeadline,evidence:{title:sample.title,quote:excerpt,at:sample.at,
       ...(sample.url && {url:sample.url}),...(reply && relevant && {original:sample.text})}};
   });
   if (!checked.some(entry=>entry.relevant)) throw invalid();
-  const evidence=checked.sort((a,b)=>Number(b.relevant)-Number(a.relevant)||b.evidence.at-a.evidence.at)
-    .map(row=>row.evidence);
+  checked.sort((a,b)=>Number(b.relevant)-Number(a.relevant)||b.evidence.at-a.evidence.at);
+  const evidence=checked.map(row=>row.evidence);
+  const replyDeadline: WatchReplyDeadline | undefined = checked[0]?.replyDeadline;
   const compare = comparison(row.comparison,evidence.map(e=>e.quote));
   const summary = boundedText(row.summary,800);
   const source = [...new Set(evidence.map(e=>e.title))].join(' · ');
@@ -165,6 +206,6 @@ export function watchResult(item:MatterWatch, body:string, facts:WatchFact[], pr
   return {
     signature:kind==='change' && compare ? digest(kind,compare.kind,compare.current,compare.limit,compare.unit)
       : digest(kind,[...new Set(signatures)].sort()),
-    result:{id:item.result?.id??randomUUID(),at,kind,summary,evidence,drafts,...(compare&&{comparison:compare})},
+    result:{id:item.result?.id??randomUUID(),at,kind,summary,evidence,drafts,...(compare&&{comparison:compare}),...(replyDeadline&&{replyDeadline})},
   };
 }

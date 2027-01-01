@@ -342,6 +342,13 @@ export class PiHost {
   perceptionDispatch?: (owner: string, request: string | undefined, route: string, tickets: string[]) => Promise<boolean>;
   draftOnly?: (s: StoredSession) => boolean;
   companionAllows?: (session: StoredSession, profileId: string | undefined, classes: DataClass[]) => boolean;
+  botUserMemory?: (entry: 'personal' | 'work') => string;
+  answerVisualReference?: (id: string, ref: import('./answer-visual-contract').VisualReference) =>
+    import('./answer-visual-contract').ResolvedVisualReference;
+  private visualQuoteResolver(id: string) {
+    return this.answerVisualReference && ((ref: import('./answer-visual-contract').VisualReference) =>
+      this.answerVisualReference!(id, ref));
+  }
   conversationContext?: (id: string, refs: import('./conversation-reference').ConversationRef[]) =>
     { text: string; current: () => boolean };
   desktopContext?: (session: StoredSession, requestId: string) => CompanionContext | undefined;
@@ -1554,6 +1561,23 @@ export class PiHost {
     if (binding) this.reviewUsage.bind(s.id, requestId, binding);
   }
 
+  private turnBotMemory(s: StoredSession, r: Runner, input: Extract<ToWorker, { type: 'send' }>, scheduled?: boolean) {
+    if (!this.botUserMemory || scheduled || input.internal || input.taskOrigin || input.taskReference ||
+        input.replyTo || input.recheckContext || input.childReport || input.recoveryReview || r.waitGrantTurn === input.id ||
+        input.personalTurn === 'coordination' || s.archived || s.parentId || s.isChild || s.taskId ||
+        s.projectDiagnosis || s.privateAssignmentHistory || s.detachedAssignment || s.takeover ||
+        s.managed || s.readFiles || this.extension.managed?.(s) || this.extension.isDelegatedChild?.(s) ||
+        this.extension.unattended?.(s)) return '';
+    const entry = s.kind === 'assistant' && this.companionModelAllowed(s, s.profileId, ['memory'])
+      ? 'personal' : workSkillSession(s) ? 'work' : undefined;
+    try {
+      return entry ? this.botUserMemory(entry) : '';
+    } catch {
+      // The optional memory store can fail independently of the user's chat.
+      return '';
+    }
+  }
+
   private post(s: StoredSession, r: Runner, cmd: ToWorker) {
     if ((cmd.type === 'send' || cmd.type === 'quotaResume') && this.extension.matterExecutionAllowed?.(s) === false)
       throw Error('整个事项已暂停或取消，请回主对话核对。');
@@ -1599,6 +1623,11 @@ export class PiHost {
     if (cmd.type === 'send') {
       if (cmd.recheckContext && r.companionContextChecks?.get(cmd.id)?.() !== true)
         throw Error(companionContextChanged);
+      const userInput = cmd;
+      const botMemory = this.turnBotMemory(s, r, userInput, timed);
+      // Pi revalidates per-input context at provider dispatch, including after
+      // queueing, so a revoke or edit also invalidates memory on an unrun turn.
+      const memoryCurrent = botMemory ? () => this.turnBotMemory(s, r, userInput, timed) === botMemory : undefined;
       if (route && !cmd.internal) {
         const context = this.transientContext?.(s, cmd.id) ?? this.desktopContext?.(s, cmd.id);
         const transient: CompanionContext | undefined = typeof context === 'string'
@@ -1607,22 +1636,30 @@ export class PiHost {
           ? this.recallNotes(s, this.catalog.queueItem(cmd.id, s.id)?.text ?? '') : undefined;
         const instructions = s.kind === 'assistant' && this.companionModelAllowed(s, s.profileId, ['memory'])
           ? this.config.get().personalization?.instructions : undefined;
-        const memory = [instructions && '用户明确设置的工作偏好：' + instructions, recall].filter(Boolean).join('\n\n');
+        const memory = [instructions && '用户明确设置的工作偏好：' + instructions, recall, botMemory]
+          .filter(Boolean).join('\n\n');
         const classes = companionData(['chat'], cmd.companionData, transient?.classes, memory ? ['memory'] : undefined);
         this.assertCompanionModel(s, s.profileId, classes, route, cmd.id);
         const id = cmd.id;
         const turn = this.modelTurn?.allows(s, s.profileId, id) ? this.modelTurn : undefined;
         // Use the worker's existing per-input context guard to recheck before every model request.
         const existing = r.companionContextChecks?.get(id);
-        const recheck = turn || transient?.current || existing;
+        const recheck = turn || transient?.current || existing || memoryCurrent;
         if (recheck) {
           const current = () => (!turn || (this.modelTurn === turn && turn.allows(s, s.profileId, id))) &&
-            (!existing || existing()) && (!transient?.current || transient.current());
+            (!existing || existing()) && (!transient?.current || transient.current()) &&
+            (!memoryCurrent || memoryCurrent());
           if (!current()) throw Error(companionContextChanged);
           (r.companionContextChecks ??= new Map()).set(id, current);
         }
         cmd = { ...cmd, recall: memory || undefined, transientContext: transient?.text ?? cmd.transientContext,
           companionData: classes, recheckContext: recheck ? true : cmd.recheckContext };
+      } else if (memoryCurrent) {
+        (r.companionContextChecks ??= new Map()).set(cmd.id, memoryCurrent);
+        // Use transient facts on normal Work turns so editing the queued
+        // recall cannot accidentally drop the memory authorization guard.
+        cmd = { ...cmd, transientContext: [cmd.transientContext, botMemory].filter(Boolean).join('\n\n'),
+          ...(s.kind === 'chat' && !cmd.transientContext ? { recheckWorkMemory: true } : { recheckContext: true }) };
       }
       cmd = { ...cmd, ...this.catalog.inputs.dispatch(s, cmd.id, r.inputWorkspace) };
       try { this.bindReviewUsage(s, cmd.id); } catch { /* Telemetry cannot block dispatch. */ }
@@ -2545,7 +2582,8 @@ export class PiHost {
 
   recoverDraftMaterials(s: StoredSession, draft: Pick<import('./shared').QueueItem, 'attachments' | 'replyTo'>, requestId?: string) {
     return this.draftMaterials.recover(s, draft,
-      quote => resolveQuote(quote, this.view(s.id).messages.filter(m => !m.priorWorkspace)), requestId);
+      quote => resolveQuote(quote, this.view(s.id).messages.filter(m => !m.priorWorkspace),
+        this.visualQuoteResolver(s.id)), requestId);
   }
 
   freezeAttachments(s: StoredSession, attachments: string[], requireCanonical = false, targetId?: string) {
@@ -2627,7 +2665,7 @@ export class PiHost {
       this.assertCompanionModel(s, s.profileId, companionClasses, undefined, id);
     }
     const replyTo =
-      input.replyTo === undefined ? undefined : resolveQuote(input.replyTo, this.view(s.id).messages);
+      input.replyTo === undefined ? undefined : resolveQuote(input.replyTo, this.view(s.id).messages, this.visualQuoteResolver(s.id));
     if (replyTo && !text) throw Error('请输入对引用消息的回复。');
     if (replyTo && input.replyTo) this.draftMaterials.verifyQuote(s,input.replyTo,replyTo,id);
     const mode = input.mode ?? this.config.get().defaultMode;

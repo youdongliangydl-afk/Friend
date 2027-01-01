@@ -69,7 +69,7 @@ test('P09 uses only currently watched objects, honors exclusions, and never turn
   assert.match(blocked, /主动工作未开启.*仅查这次/s);
   assert.doesNotMatch(blocked, /允许持续跟进/);
   assert.match(draw({ ...view, used: 96 }), /预算不足/);
-  assert.match(draw({ ...view, prefs: { ...view.prefs, modelGrants: {} } }), /允许所选模型/);
+  assert.match(draw({ ...view, prefs: { ...view.prefs, modelGrants: {} } }), /待授权 · 对话与应用/);
 });
 
 test('main conversation merges only authorized matter changes and stable one-shot cards without touching host messages', () => {
@@ -120,6 +120,6 @@ test('P11 verifies exact version and owner before editing, and P16 groups archiv
   const next = { ...view, watches: [active] };
   assert.equal(companionMatterCount(next, '上一版清单'), 1);
   assert.match(render(h(CompanionMatters, { view: next, run: forbidden, onChat: forbidden, onSettings: forbidden,
-    focusedId: watch.id })), /本机离线.*最后核对时间.*范围.*合成日历.*期限.*允许做的事.*核对后恢复.*修改范围.*结束跟进.*剩余 36%.*查看用量.*上一版清单/s);
+    focusedId: watch.id })), /本机离线.*最后核对时间.*范围.*合成日历.*期限.*核对资料和拟稿.*核对后继续.*修改范围.*结束跟进.*剩余 36%.*查看用量.*上一版清单/s);
   assert.deepEqual(watchUpdate(active, 'resume'), { op: 'watchUpdate', id: watch.id, version: watch.version, action: 'resume' });
 });

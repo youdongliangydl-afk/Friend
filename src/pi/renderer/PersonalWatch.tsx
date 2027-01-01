@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../../renderer/Icons';
 import { remainingTokens } from '../companion-budget';
 import type {
@@ -7,8 +7,11 @@ import type {
 import { goalDateField, goalWhen } from './goal-proposal';
 import { FriendMark } from './FriendMark';
 import { errorText } from './personal-bridge';
+import { firstCount, validWatchCondition, watchConditionSource, type WatchCondition } from '../companion-watch-rules';
+import { PersonalMatterPauseButton } from './PersonalMatterPause';
+import { isReplyWatchAnchor } from '../companion-reply-intent';
 import {
-  sameTarget, targetName, watchOptions, watchStates, watchUnavailable, type WatchRequest,
+  sameTarget, suggestedWatchTargets, targetName, watchOptions, watchStates, watchUnavailable, type WatchRequest,
 } from './personal-watch';
 
 export type WatchProps = { view: CompanionView; run: CompanionRun };
@@ -49,9 +52,9 @@ export function WatchAuthor({ at }: { at: number }) {
   </div>;
 }
 
-function ScopeRows({ targets }: { targets: WatchTarget[] }) {
+function ScopeRows({ targets, view }: { targets: WatchTarget[]; view: CompanionView }) {
   return <ul className="watch-sources">{targets.map(t => <li key={JSON.stringify([t.kind, t.object])}>
-    <span>{targetName(t)}</span>{t.filter && <small>只关注含「{t.filter}」的内容</small>}
+    <span>{targetName(t, view)}</span>{t.filter && <small>只关注含「{t.filter}」的内容</small>}
   </li>)}</ul>;
 }
 
@@ -65,21 +68,38 @@ type ProposalProps = WatchProps & {
 export function WatchProposal({ view, run, request, close, settings, once }: ProposalProps) {
   const { act, pending, error } = useWatchAction({ view, run });
   const changing = 'version' in request;
-  const choices = watchOptions(view);
+  const requiresCondition = !!request.condition || !changing && !!request.askCondition;
+  const choices = watchOptions(view).filter(target => !requiresCondition || watchConditionSource(target.kind));
   // Only an unambiguous scope can be prefilled. Choosing more sources always
   // requires a second, explicit review of the exact set.
   const [chosen, select] = useState<WatchTarget[]>(() =>
-    changing ? request.targets : choices.length === 1 ? choices : []);
+    changing ? request.targets : suggestedWatchTargets(choices, request.title));
   const [time, setTime] = useState(() => goalDateField(request.deadline));
-  const [editing, edit] = useState(changing || !time || !chosen.length);
+  const [operator, setOperator] = useState<WatchCondition['operator']>(request.condition?.operator ?? 'atLeast');
+  const [quantity, setQuantity] = useState(request.condition ? String(request.condition.threshold) : '');
+  const [editing, edit] = useState(changing || !time || !chosen.length || (!changing && !!request.askCondition));
+  const condition = requiresCondition && /^\d+$/u.test(quantity) ?
+    { kind: 'attendeeCount' as const, operator, threshold: Number(quantity) } : undefined;
+  const validCondition = !requiresCondition || validWatchCondition(condition);
+  useEffect(() => {
+    if ('version' in request) return;
+    if (request.condition) {
+      setOperator(request.condition.operator);
+      setQuantity(String(request.condition.threshold));
+    }
+    if (request.deadline !== undefined) setTime(goalDateField(request.deadline));
+    if (request.supplemented?.length && request.condition && request.deadline !== undefined && chosen.length === 1) edit(false);
+  }, [request.condition, request.deadline]);
   const [review, pin] = useState(view.revision);
-  const unavailable = watchUnavailable(view);
+  const unavailable = watchUnavailable(view) ?? (!choices.length ?
+    { message: '待授权 · 报名资料', section: '应用与服务' as const } : undefined);
   const stale = chosen.some(t => !choices.some(choice => sameTarget(t, choice)));
   const targets = chosen.filter(t => choices.some(choice => sameTarget(t, choice)));
   const normalized = targets.map(({ kind, object, filter }) =>
     ({ kind, object, ...(filter?.trim() && { filter: filter.trim() }) }));
   const deadline = Date.parse(time);
-  const valid = deadline > Date.now() && goalDateField(deadline) === time;
+  const validTime = deadline > Date.now() && goalDateField(deadline) === time;
+  const valid = validTime && validCondition;
   const picking = editing || !valid || stale || review !== view.revision;
   const oneShot = !changing && once && <button type="button" className="companion-button is-plain"
     disabled={pending || stale || (!!choices.length && !targets.length)}
@@ -93,8 +113,9 @@ export function WatchProposal({ view, run, request, close, settings, once }: Pro
       edit(false);
       return;
     }
-    void act(changing ? { ...watchUpdate(request, 'change'), deadline, targets }
-      : { op: 'watchCreate', anchor: request.anchor, title: request.title, deadline, targets }, next => {
+    const scope = { deadline, targets: normalized, ...(condition && { condition }) };
+    void act(changing ? { ...watchUpdate(request, 'change'), ...scope }
+      : { op: 'watchCreate', anchor: request.anchor, title: request.title, ...scope }, next => {
         const saved = next.watches?.find(w => w.anchor === request.anchor);
         if (!saved || (changing && saved.version <= request.version))
           throw Error('跟进范围已变化，请重新核对。');
@@ -103,14 +124,14 @@ export function WatchProposal({ view, run, request, close, settings, once }: Pro
   }
   return <section className="watch-panel watch-proposal" aria-label="核对跟进范围" aria-busy={pending}>
     <header>
-      <strong>{picking ? '跟进范围' : '持续跟进'}</strong>
+      <strong>{requiresCondition ? (picking ? '跟进条件' : '待你允许') : (picking ? '跟进范围' : '持续跟进')}</strong>
       <button type="button" className="companion-button is-plain" onClick={close} disabled={pending}>
         {changing ? '取消修改' : '取消'}</button>
     </header>
     {picking ? <>
       {!!choices.length && <div className="watch-choices">{choices.map(choice => {
         const target = chosen.find(item => sameTarget(item, choice));
-        const name = targetName(choice);
+        const name = targetName(choice, view);
         return <div key={JSON.stringify([choice.kind, choice.object])}>
           <label><input type="checkbox" checked={!!target} disabled={pending || (!target && targets.length >= 8)}
             onChange={() => select(target ? targets.filter(item => item !== target) : [...targets, choice])}/>
@@ -128,11 +149,23 @@ export function WatchProposal({ view, run, request, close, settings, once }: Pro
         <input type="datetime-local" aria-label="跟进到" value={time} min={goalDateField(Date.now())}
           disabled={pending} onChange={event => setTime(event.target.value)}/>
       </label>}
-      {time && !valid && <p role="status">请选择将来的截止时间。</p>}
+      {time && !validTime && <p role="status">请选择将来的截止时间。</p>}
+      {requiresCondition && <div className="watch-condition-fields">
+        {!request.condition && !quantity && <label htmlFor={'condition-' + request.anchor}>到多少人再提醒你？</label>}
+        <select aria-label="提醒条件" value={operator} disabled={pending}
+          onChange={event => setOperator(event.target.value === 'above' ? 'above' : 'atLeast')}>
+          <option value="atLeast">达到</option><option value="above">超过</option></select>
+        <input id={'condition-' + request.anchor} aria-label="提醒人数" type="text" inputMode="numeric"
+          maxLength={15} value={quantity} disabled={pending}
+          onChange={event => setQuantity(event.target.value)}/><span>人</span>
+      </div>}
     </> : <>
       <div className="watch-proposal-source">
-        <span>来源</span><ScopeRows targets={targets}/>
+        <span>来源</span><ScopeRows targets={targets} view={view}/>
       </div>
+      {condition && <dl className="watch-review-lines">
+        <dt>提醒条件</dt><dd>达到 {firstCount(condition)} 人时提醒一次</dd>
+      </dl>}
       <p className="watch-proposal-end"><span>跟进到</span>{goalWhen(deadline)}</p>
       <p className="watch-permissions">仅整理资料和起草 · 发送、预订、付费需确认</p>
     </>}
@@ -143,10 +176,11 @@ export function WatchProposal({ view, run, request, close, settings, once }: Pro
     <div className="watch-actions">
       {!unavailable && <button type="button" className="companion-button is-primary"
         disabled={pending || !valid || !targets.length} onClick={submit}>
-        {picking ? '核对范围' : changing ? '确认修改' : '允许持续跟进'}
+        {picking ? (requiresCondition ? '核对' : '核对范围') : changing ? '确认修改' :
+          requiresCondition ? '允许跟进' : '允许持续跟进'}
       </button>}
       {!picking && <button type="button" className="companion-button" disabled={pending}
-        onClick={() => edit(true)}>修改范围</button>}
+        onClick={() => edit(true)}>{requiresCondition ? '修改条件' : '修改范围'}</button>}
       {oneShot}
     </div>
     {error && <p className="companion-error" role="alert">{error}</p>}
@@ -157,6 +191,10 @@ export function WatchScope({ watch, onOpen }: { watch: MatterWatch; onOpen: () =
   return <div className="watch-receipt">
     <Icon name="schedule" size={16}/>
     <span>{watchStates[watch.state]} · {goalWhen(watch.deadline)} 截止</span>
+    {watch.condition && <span className="watch-progress-line">
+      {watch.progress && <>最新报名 {watch.progress.count} 人<span aria-hidden="true"> · </span></>}
+      {watch.condition.operator === 'above' ? '超过' : '达到'} {watch.condition.threshold} 人提醒
+    </span>}
     <button className="companion-button is-link" type="button" onClick={onOpen}>查看跟进安排<Icon name="forward" size={13}/></button>
   </div>;
 }
@@ -182,19 +220,19 @@ export function WatchMatter({ watch, view, run, onSettings }: WatchProps & {
             <dt>范围</dt><dd><ul className="watch-sources">{watch.meeting.parties.map(p =>
               <li key={p.id}><span>{p.name} · {p.role}</span>
                 <small>{p.revoked ? '已撤权' : p.target
-                  ? targetName(p.target) + ' · ' + p.sender + ' · 只关注「' + p.target.filter + '」' : '手动粘贴'}</small>
+                  ? targetName(p.target, view) + ' · ' + p.sender + ' · 只关注「' + p.target.filter + '」' : '手动粘贴'}</small>
               </li>)}</ul></dd>
-          </> : <><dt>范围</dt><dd><ScopeRows targets={watch.targets}/></dd></>}
+          </> : <><dt>范围</dt><dd><ScopeRows targets={watch.targets} view={view}/></dd></>}
           <dt>期限</dt><dd>{goalWhen(watch.deadline)}</dd>
-          <dt>允许做的事</dt><dd>整理资料、准备草稿</dd>
+          {watch.condition && <><dt>提醒条件</dt><dd>达到 {firstCount(watch.condition)} 人时提醒一次</dd></>}
+          {watch.progress && <><dt>最新报名</dt><dd>{watch.progress.count} 人</dd></>}
+          <dt>授权</dt><dd>核对资料和拟稿</dd>
         </dl>
         {open && <div className="watch-actions">
-          <button type="button" className="companion-button is-primary"
-            disabled={pending || watch.deadline <= Date.now()}
-            onClick={() => void act(watchUpdate(watch, watch.state === 'active' ? 'pause' : 'resume'))}>
-            {watch.state === 'active' ? '暂停这件事' : '核对后恢复'}</button>
-          {!watch.meeting && <button type="button" className="companion-button" disabled={pending || watch.deadline <= Date.now()}
-            onClick={() => edit(true)}>修改范围</button>}
+          <PersonalMatterPauseButton target={{ kind: 'watch', id: watch.id }} paused={watch.state === 'paused'}
+            view={view} run={run} disabled={pending || watch.deadline <= Date.now()}/>
+          {!watch.meeting && !isReplyWatchAnchor(watch.anchor) && <button type="button" className="companion-button" disabled={pending || watch.deadline <= Date.now()}
+            onClick={() => edit(true)}>{watch.condition ? '修改条件' : '修改范围'}</button>}
           <button type="button" className="companion-button is-plain" disabled={pending}
             onClick={() => void act(watchUpdate(watch, 'stop'))}>结束跟进</button>
         </div>}

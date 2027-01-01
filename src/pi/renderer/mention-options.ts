@@ -8,7 +8,7 @@ export type MentionOption = {
   group: string;
   label: string;
   detail?: string;
-  kind: 'file' | 'agent' | 'skill' | 'matter' | 'task' | 'delivery' | 'local' | 'conversation' | 'wholeConversation';
+  kind: 'file' | 'agent' | 'bot' | 'skill' | 'matter' | 'task' | 'delivery' | 'local' | 'conversation' | 'wholeConversation';
   value: string;
 };
 
@@ -49,6 +49,16 @@ function matches(haystack: string, terms: string[]) {
   if (!terms.length) return true;
   const text = fold(haystack);
   return terms.every((term) => text.includes(term));
+}
+
+export function botMentionOptions(
+  members: readonly Pick<import('../bots-contract').Bot, 'id' | 'name' | 'duty'>[], query: string,
+): MentionOption[] {
+  const terms = queryTerms(query);
+  return members.filter(bot => matches(bot.name + '\n' + bot.duty, terms)).map(bot => ({
+    key: 'bot:' + bot.id, group: '讨论组成员', label: bot.name, detail: bot.duty,
+    kind: 'bot', value: bot.id,
+  }));
 }
 
 function basename(path: string) {

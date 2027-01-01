@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
@@ -289,4 +290,29 @@ it('授权路径内仅标记已核实长度和版本的完整文本，原始回�
     const sample = [readMessage('entry', { ...r, ...altered })];
     assert.equal(compactReadEvidence(sample, [r.path]), sample);
   }
+});
+
+it('isolated reads need no JSON decoding but scoped reads still get completeness checks', () => {
+  const base = readMessage('a');
+  const separated = [base, assistantMessage(), userMessage(), readMessage('b')];
+  assert.equal(compactReadEvidence(separated), separated);
+  assert.equal(compactReadEvidence(separated, []), separated);
+  const input = [readMessage('scoped', receipt({ sha256: createHash('sha256').update(CONTENT_A).digest('hex') }))];
+  assert.equal(parseText(compactReadEvidence(input, ['src/a.ts'])[0]).complete, true);
+});
+
+it('file hints only rule out different paths, with missing metadata falling back to full comparison', () => {
+  const a = readMessage('a');
+  const b = readMessage('b', receipt({ path: 'b.txt' }));
+  const unknown = readMessage('c', receipt(), { details: { status: 'ok' } });
+  const cases = [[a, unknown], [unknown, a], [b, a, assistantMessage(), unknown]];
+  for (const rows of cases) {
+    const projected = compactReadEvidence(rows);
+    assert.equal(parseText(projected.at(-1)!).unchanged, true);
+  }
+  const rows = [a, assistantMessage(), b, a];
+  assert.equal(compactReadEvidence(rows), rows);
+  const bad = readMessage('d', receipt(), { details: { status: 'ok', file: 'not-the-same' } });
+  const mismatched = [a, bad, a];
+  assert.equal(compactReadEvidence(mismatched), mismatched);
 });

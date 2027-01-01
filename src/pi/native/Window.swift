@@ -3,6 +3,7 @@ import ScreenCaptureKit
 import Carbon.HIToolbox
 import CryptoKit
 import ApplicationServices
+import Security
 
 // MARK: - 契约与限制
 
@@ -248,7 +249,7 @@ enum DesktopPrivacy {
     case legacy, guarded, authorized
 
     static func policy(action: String, request: [String: Any]) throws -> DesktopPrivacy {
-        let allowed = ["freefallTarget", "startForeground", "foregroundInput", "watchInput",
+        let allowed = ["freefallTarget", "startForeground", "foregroundInput", "watchInput", "ticketProbe", "ticketOpen",
                        "noteInspect", "noteAppend"].contains(action)
             || (action == "inspect" && request["singleWindow"] as? Bool == true)
             || (action == "screenshot" && request["scope"] != nil)
@@ -743,7 +744,7 @@ private func parseRequest() throws -> Request {
     guard let action = dict["action"] as? String, !action.isEmpty else {
         throw fail("缺少操作类型")
     }
-    monitorStdin = bridge == nil && ["foregroundInput", "startForeground", "noteAppend", "screenshot"].contains(action)
+    monitorStdin = bridge == nil && ["foregroundInput", "startForeground", "noteAppend", "screenshot", "ticketOpen"].contains(action)
     var pid: pid_t?
     if let rawPid = dict["pid"], !(rawPid is NSNull) {
         guard CFGetTypeID(rawPid as AnyObject) != CFBooleanGetTypeID(),
@@ -1755,6 +1756,232 @@ private func perceptionTarget(_ req: Request) throws -> [String: Any] {
                        "width": logicalPoints(size.width), "height": logicalPoints(size.height)]]
 }
 
+// MARK: - Signed ticket-window contract
+
+private struct TicketCard {
+    let key: String
+    let title: String
+    let session: String
+    let button: AXUIElement?
+    let detail: AXUIElement?
+
+    var metadata: [String: Any] {
+        ["key": key, "title": title, "session": session, "canOpen": button != nil]
+    }
+}
+
+private func verifiedTicketProvider(_ request: Request) throws -> (TargetApp, String)? {
+    guard let front = NSWorkspace.shared.frontmostApplication,
+          let allowed = request.input["providers"] as? [[String: String]], allowed.count <= 8 else {
+        throw ForegroundError.invalid
+    }
+    let host = bridge?.hostPid ?? getppid()
+    let app: NSRunningApplication
+    if front.processIdentifier == host {
+        if let pid = request.pid {
+            guard let bound = NSRunningApplication(processIdentifier: pid) else { throw ForegroundError.changed }
+            app = bound
+        } else {
+            let running = allowed.compactMap { $0["bundleId"] }.flatMap { bundle in
+                NSRunningApplication.runningApplications(withBundleIdentifier: bundle).filter {
+                    !$0.isTerminated && $0.isFinishedLaunching && $0.activationPolicy == .regular
+                }
+            }
+            guard running.count == 1, let unique = running.first else { return nil }
+            app = unique
+        }
+    } else { app = front }
+    guard let bundle = app.bundleIdentifier else { return nil }
+    let matches = allowed.filter { $0["bundleId"] == bundle }
+    guard matches.count == 1, let team = matches[0]["teamId"] else { return nil }
+    let pid = app.processIdentifier
+    guard bundle.range(of: #"^[A-Za-z0-9._-]{3,128}$"#, options: .regularExpression) != nil,
+          team.range(of: #"^[A-Z0-9]{10}$"#, options: .regularExpression) != nil,
+          request.pid == nil || request.pid == pid,
+          request.input["bundleId"] == nil || request.input["bundleId"] as? String == bundle
+    else { throw ForegroundError.changed }
+    var code: SecCode?
+    var requirement: SecRequirement?
+    let selector = [kSecGuestAttributePid as String: pid] as CFDictionary
+    let expression = "anchor apple generic and identifier \"" + bundle + "\" and certificate leaf[subject.OU] = \"" + team + "\""
+    guard SecCodeCopyGuestWithAttributes(nil, selector, [], &code) == errSecSuccess, let code,
+          SecRequirementCreateWithString(expression as CFString, [], &requirement) == errSecSuccess, let requirement,
+          SecCodeCheckValidity(code, [], requirement) == errSecSuccess else { throw ForegroundError.changed }
+    return (try targetApp(expectedPid: pid), team)
+}
+
+// Traverse metadata alone until the provider's dedicated surface is found.
+// The surface and its cards have direct, typed children. Never enumerate the
+// contents of a ticket-code node or fall back to a generic window inspection.
+private func ticketSurface(_ window: AXUIElement) throws -> AXUIElement {
+    var remaining = 160
+    var found: AXUIElement?
+    func visit(_ node: AXUIElement, _ depth: Int) throws {
+        remaining -= 1
+        guard remaining >= 0, depth <= 10 else { throw ForegroundError.changed }
+        if axBool(node, attrHidden) == true { return }
+        let role = axString(node, attrRole) ?? "", subrole = axString(node, attrSubrole) ?? ""
+        guard !isSheetLike(role, subrole) else { throw ProtectedDesktopStep.privateInput }
+        let id = axString(node, attrIdentifier)
+        if id == "friend.ticket.readonly.v1" {
+            guard found == nil, role == "AXGroup" else { throw ForegroundError.changed }
+            found = node
+        } else if !["AXWebArea", "AXImage", "AXSecureTextField"].contains(role) {
+            for child in axChildren(node) { try visit(child, depth + 1) }
+        }
+    }
+    try visit(window, 0)
+    guard let found else { throw ForegroundError.changed }
+    return found
+}
+
+private func ticketChild(_ children: [AXUIElement], id: String, role: String) throws -> AXUIElement? {
+    let matches = children.filter { axString($0, attrIdentifier) == id && axBool($0, attrHidden) != true }
+    guard matches.count <= 1 else { throw ForegroundError.changed }
+    guard let match = matches.first else { return nil }
+    guard axString(match, attrRole) == role else { throw ForegroundError.changed }
+    return match
+}
+
+private func ticketText(_ children: [AXUIElement], id: String, privacy: DesktopPrivacy) throws -> String? {
+    guard let node = try ticketChild(children, id: id, role: "AXStaticText"),
+          let text = axString(node, attrValue), !text.isEmpty, text.utf16.count <= 80,
+          text.trimmingCharacters(in: .whitespacesAndNewlines) == text,
+          text.rangeOfCharacter(from: .controlCharacters) == nil,
+          text.range(of: #"(?:票码|二维码|验证码|密码|口令|银行卡)|[0-9a-zA-Z_-]{12,}|\d{7,}"#, options: .regularExpression) == nil,
+          !privacy.blocks(text) else { return nil }
+    return text
+}
+
+private func ticketCards(_ surface: AXUIElement, app: TargetApp, privacy: DesktopPrivacy) throws -> [TicketCard] {
+    let children = axChildren(surface)
+    guard children.count <= 48 else { throw ForegroundError.changed }
+    let prefix = "friend.ticket.reservation."
+    var keys = Set<String>()
+    var cards: [TicketCard] = []
+    for child in children where axBool(child, attrHidden) != true {
+        guard let identity = axString(child, attrIdentifier), identity.hasPrefix(prefix) else { continue }
+        let id = String(identity.dropFirst(prefix.count))
+        guard axString(child, attrRole) == "AXGroup",
+              id.range(of: #"^[A-Za-z0-9_-]{12,80}$"#, options: .regularExpression) != nil else { throw ForegroundError.changed }
+        let key = NoteIdentity.hash(app.bundleId + "\u{0}" + id)
+        guard keys.insert(key).inserted else { throw ForegroundError.changed }
+        let fields = axChildren(child)
+        guard fields.count < 32,
+              let title = try ticketText(fields, id: "friend.ticket.title", privacy: privacy),
+              let session = try ticketText(fields, id: "friend.ticket.session", privacy: privacy)
+        else { throw ForegroundError.changed }
+        let button = try ticketChild(fields, id: "friend.ticket.open-details", role: "AXButton")
+        let detail = try ticketChild(fields, id: "friend.ticket.details", role: "AXGroup")
+        guard (button == nil) != (detail == nil) else { throw ForegroundError.changed }
+        if let button {
+            guard axBool(button, attrEnabled) == true, axString(button, attrTitle) == "查看详情",
+                  axActions(button).contains(kAXPressAction as String) else { throw ForegroundError.changed }
+        }
+        cards.append(TicketCard(key: key, title: title, session: session, button: button, detail: detail))
+    }
+    guard cards.count <= 24 else { throw ForegroundError.changed }
+    return cards
+}
+
+private func ticketLookup(_ request: Request) throws -> [String: Any] {
+    guard request.input["allowSensitive"] == nil else { throw ForegroundError.invalid }
+    guard let (app, team) = try verifiedTicketProvider(request) else {
+        if request.pid == nil { return ["supported": false] }
+        throw ForegroundError.changed
+    }
+    guard ForegroundSafety.available, AXIsProcessTrusted() else { throw ForegroundError.permission }
+    let privacy = DesktopPrivacy.guarded
+    let pinned = try focusedWindow(appPid: app.pid, metadataOnly: true)
+    func checkWindow(allowHost: Bool) throws {
+        try checkHost()
+        guard ForegroundSafety.available, AXIsProcessTrusted() else { throw ForegroundError.permission }
+        guard ForegroundSafety.unlocked else { throw ForegroundError.locked }
+        try guardPrivateFocus(app.pid, privacy)
+        let current = try focusedWindow(appPid: app.pid, metadataOnly: true)
+        try privacy.checkTitle(current.title)
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let host = bridge?.hostPid ?? getppid()
+        guard (front == app.pid || (allowHost && front == host)),
+              current.number != nil, current.fingerprint == pinned.fingerprint,
+              request.window == nil || request.window == current.fingerprint,
+              CFEqual(current.element, pinned.element) else { throw ForegroundError.changed }
+    }
+    func cards(allowHost: Bool) throws -> [TicketCard] {
+        try checkWindow(allowHost: allowHost)
+        return try ticketCards(ticketSurface(pinned.element), app: app, privacy: privacy)
+    }
+    let all = try cards(allowHost: true)
+    let key = request.input["ticketKey"] as? String
+    if request.action == "ticketProbe" {
+        var reply: [String: Any] = ["pid": Int(app.pid), "window": pinned.fingerprint, "title": pinned.title,
+            "app": app.name, "bundleId": app.bundleId, "teamId": team, "tickets": all.map(\.metadata)]
+        if let key, let detail = all.first(where: { $0.key == key })?.detail {
+            let children = axChildren(detail)
+            guard children.count <= 24 else { throw ForegroundError.changed }
+            reply["entry"] = try ticketText(children, id: "friend.ticket.entrance", privacy: privacy)
+        }
+        try checkWindow(allowHost: true)
+        return reply
+    }
+
+    guard request.input["freefall"] as? String == FreefallDrive.revision, FreefallDrive.ready,
+          request.pid == app.pid, request.window == pinned.fingerprint,
+          let key, let picked = all.first(where: { $0.key == key }), let button = picked.button,
+          request.input["ticketTitle"] as? String == picked.title, request.input["ticketSession"] as? String == picked.session,
+          let position = axPoint(button, attrPosition), let size = axSize(button, attrSize), size.width >= 2, size.height >= 2,
+          let origin = axPoint(pinned.element, attrPosition), let windowSize = axSize(pinned.element, attrSize)
+    else { throw ForegroundError.changed }
+    let frame = CGRect(origin: origin, size: windowSize)
+    let x = floor(position.x - origin.x + size.width / 2)
+    let y = floor(position.y - origin.y + size.height / 2)
+    guard x.isFinite, y.isFinite, frame.contains(CGPoint(x: origin.x + x, y: origin.y + y)) else {
+        throw ForegroundError.changed
+    }
+
+    let monitor = try ForegroundInput(request.input, checkHost: checkHost, validateControl: { leaf, window in
+        var node = leaf
+        for _ in 0...maxDepth {
+            if CFEqual(node, button) { return }
+            let role = axString(node, attrRole) ?? "", subrole = axString(node, attrSubrole) ?? ""
+            guard !CFEqual(node, window), !isSheetLike(role, subrole), !pressableRoles.contains(role),
+                  let parent = axCopy(node, kAXParentAttribute as String), CFGetTypeID(parent) == AXUIElementGetTypeID()
+            else { throw ForegroundError.changed }
+            node = axElement(parent)
+        }
+        throw ForegroundError.changed
+    })
+    // A human click on Friend's approval card can give Friend focus. Only its
+    // authenticated host can yield to the window already bound by the approval.
+    if NSWorkspace.shared.frontmostApplication?.processIdentifier != app.pid {
+        let deadline = ContinuousClock.now + .seconds(2)
+        while try ForegroundSafety.idleSeconds() < 1 {
+            try monitor.check()
+            try checkWindow(allowHost: true)
+            guard ContinuousClock.now < deadline else { throw ForegroundError.interrupted }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+        try monitor.prepare(app.pid, pinned.element, afterIdle: false) { try checkWindow(allowHost: true) }
+    }
+    func validate() throws {
+        let latest = try cards(allowHost: false).first { $0.key == key }
+        guard latest?.title == picked.title, latest?.session == picked.session,
+              let live = latest?.button, CFEqual(live, button),
+              axPoint(live, attrPosition) == position, axSize(live, attrSize) == size else { throw ForegroundError.changed }
+        try monitor.verify(app.pid, pinned.element)
+    }
+    let poster = try CGEventPoster(pid: app.pid, marker: monitor.marker) { event, mouse in
+        guard mouse, frame.contains(event.location) else { throw ForegroundError.changed }
+        try monitor.mouse(event, pid: app.pid, window: pinned.element, validate: validate)
+        freefallPosted = true
+    }
+    defer { poster.releaseHeldInput() }
+    let count = try FreefallDrive.execute(["inputAction": "click", "x": Int(x), "y": Int(y)], pid: app.pid,
+                                          frame: frame, poster: poster, check: validate)
+    try monitor.check()
+    return ["ok": true, "route": "freefall", "freefall": FreefallDrive.revision, "events": count, "dryRun": false]
+}
+
 private func permissionStatus() -> [String: Any] {
     var status: [String: Any] = [
         "freefall": ["revision": FreefallDrive.revision, "ready": FreefallDrive.ready, "native": true],
@@ -1808,6 +2035,8 @@ private func handle(_ req: Request) throws -> [String: Any] {
     case "waitForIdle":
         let idle = try ForegroundSafety.waitForIdle(checkHost: checkHost)
         return ["idle":idle, "stillBusy": !idle]
+    case "ticketProbe", "ticketOpen":
+        return try ticketLookup(req)
     case "watchInput":
         let monitor = try ForegroundInput(req.input, checkHost: checkHost, validateControl: { try validateForegroundControl($0, $1, req.privacy) })
         let (app, window) = try foregroundTarget(req)

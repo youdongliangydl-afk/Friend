@@ -3,7 +3,8 @@ import { Icon } from '../../renderer/Icons';
 import { GitIcon } from './GitIcon';
 import type { Message, View } from '../shared';
 import { MeasuredRepair } from './WorkCheckParts';
-import { checkAfterEdit, checkEvidence, retest, workChecks, measuredRepair } from './work-issue-model';
+import { checkAfterEdit, checkEvidence, retest, workChecks, measuredRepair, workCheckCaption, workCheckScope } from './work-issue-model';
+import { useWorkCheckVersion } from './useWorkCheckVersion';
 import { htmlPath } from './work-preview-model';
 import { isAppliedFileChange, type ChangeTurn, type DiffResult } from './workbench-diff-model';
 import type { WorkbenchSelection } from './Workbench';
@@ -249,7 +250,11 @@ export function WorkOutput({ view, onTrace }: { view: View; onTrace: (id: string
   const event = view.messages.findLast(
     (m) => m.role === 'tool' && !m.priorWorkspace && (m.tool === 'run_tests' || m.tool === 'run_shell'),
   );
+  const version = useWorkCheckVersion(view, event);
   if (!event) return null;
+  const test = event.tool === 'run_tests';
+  const caption = test && workCheckCaption(checkEvidence(view, event).status, version);
+  const scope = test && workCheckScope(version);
   let text = event.text;
   if (text.startsWith('{') && text.length < 200000) {
     try {
@@ -264,9 +269,9 @@ export function WorkOutput({ view, onTrace }: { view: View; onTrace: (id: string
     <details className="work-output" key={event.id}>
       <summary>
         <Icon name="terminal" size={14} />
-        {event.tool === 'run_tests' ? '最近的项目测试' : '最近的终端记录'}
+        {test ? '最近的项目测试' : '最近的终端记录'}
         <span>
-          {event.running
+          {caption ? caption.text : event.running
             ? '执行中'
             : event.error
               ? '有异常'
@@ -275,6 +280,7 @@ export function WorkOutput({ view, onTrace }: { view: View; onTrace: (id: string
                 : '查看输出'}
         </span>
       </summary>
+      {scope && <p className="work-test-scope">{scope}</p>}
       <pre>
         {event.command && event.command + '\n'}
         {text.slice(0, 12000)}
@@ -312,32 +318,29 @@ export function WorkReview({
   const [details, expand] = useState(false);
   const [code, reveal] = useState(false);
   const last = turn.changes.at(-1);
+  const run = last && isAppliedFileChange(last) ? checkAfterEdit(view, last) : undefined;
+  const recent = workChecks(view, true);
+  const current = !!run && (latest || recent.find(m => m.tool === 'run_tests') === run);
+  const version = useWorkCheckVersion(view, run, current);
   if (!last || !isAppliedFileChange(last)) return null;
   const diff = last.truncated ? undefined : lookup(last);
   const excerpt = diff && 'parts' in diff ? diff.parts.filter((p) => p.added || p.removed).slice(0, 2) : [];
   const page = turn.changes.findLast((m) => htmlPath(m.file))?.file;
-  const run = checkAfterEdit(view, last);
   const check = run && checkEvidence(view, run);
-  const recent = workChecks(view, true);
   const previous = run && recent[recent.indexOf(run) + 1];
   const match = actions.daily && run && previous && recent.includes(run) ? retest(view, previous, run) : undefined;
-  const repair = run && previous && recent.includes(run) && measuredRepair(view, previous, run);
+  const showRecordedEffect = !version || version.status === 'current';
+  const repair = run && previous && recent.includes(run) && showRecordedEffect && measuredRepair(view, previous, run);
   const editIndex = view.messages.indexOf(last);
   const preview = page && !view.messages.some((m, index) => m.role === 'tool' &&
     ((m.applied && m.file === page) || m.tool === 'run_shell') && index > editIndex);
   const daily = actions.daily;
   const comparison = check?.ambiguous ? undefined : check?.comparison;
-  const result =
-    check?.status === 'passed'
-      ? '本次项目测试通过'
-      : check?.status === 'timeout'
-        ? '项目测试超时'
-        : check?.problem
-          ? '项目测试未通过'
-          : '检查记录';
-  const reason = comparison
+  const caption = check && workCheckCaption(check.status, version, !current);
+  const scope = workCheckScope(version);
+  const reason = version?.status === 'failed' && !version.measurement && comparison
     ? ` · 实测 ${comparison.actual.value}${comparison.actual.unit} / 目标 ${comparison.expected.operator}${comparison.expected.value}${comparison.expected.unit}`
-    : check?.code
+    : version?.status === 'failed' && check?.code
       ? ' · ' + check.code
       : '';
   if (!grouped && !check && !page && !excerpt.length) return null;
@@ -357,7 +360,7 @@ export function WorkReview({
         </header>
       )}
       {repair && repair.after.path === last.file && <MeasuredRepair pair={repair} />}
-      {!repair && daily && match && match.after.path === last.file && (
+      {!repair && daily && match && showRecordedEffect && match.after.path === last.file && (
         <p className="wr-effect">第 {match.after.line} 行 · 实测从 {match.before.actual.value} {match.before.actual.unit} 变为 {match.after.actual.value} {match.after.actual.unit}</p>
       )}
       {!!excerpt.length && (!daily || code) && (
@@ -384,16 +387,12 @@ export function WorkReview({
             打开文件 ↗
           </button>
         )}
-        {check && run &&
+        {caption && run &&
           (!recent.includes(run) ? (
-            <span data-check={check.status}>
-              {!latest && '当时 · '}{result}
-              {reason}
-            </span>
+            <span data-check={caption.state}>{caption.text}{reason}</span>
           ) : (
-            <button onClick={() => actions.checks(run.id)} data-check={check.status}>
-              {!latest && '当时 · '}{result}
-              {reason} ›
+            <button onClick={() => actions.checks(run.id)} data-check={caption.state}>
+              {caption.text}{reason} ›
             </button>
           ))}
         {daily && !!excerpt.length && <button aria-expanded={code} onClick={() => reveal(!code)}>
@@ -409,6 +408,7 @@ export function WorkReview({
           </button>
         )}
       </div>
+      {scope && !repair && <p className="work-test-scope">{scope}</p>}
     </section>
   );
 }

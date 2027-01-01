@@ -1,3 +1,4 @@
+import { toolDescriptions } from './tool-descriptions';
 import { Type } from 'typebox';
 import { createHash } from 'node:crypto';
 import { chartOptionError, planStepsError, validShowTitle, type PlanStep } from '../contracts';
@@ -22,11 +23,7 @@ const planSchema = params(
         {
           id: text(48),
           text: text(240),
-          status: Type.Union([
-            Type.Literal('pending'),
-            Type.Literal('in_progress'),
-            Type.Literal('completed'),
-          ]),
+          status: Type.Enum(['pending', 'in_progress', 'completed'], { type: 'string' }),
         },
         strict,
       ),
@@ -98,7 +95,7 @@ export function addContextTools(add: ToolFactory, options: PiToolsOptions): void
   );
   add(
     'update_plan',
-    'Persist task progress as ordered plan steps. This updates progress only, and does not grant execution permission.',
+    toolDescriptions.update_plan.registered,
     planSchema,
     async (id, { steps }) => {
       const planSteps = checkedPlan(steps);
@@ -111,7 +108,7 @@ export function addContextTools(add: ToolFactory, options: PiToolsOptions): void
   );
   add(
     'confirm_plan',
-    'Submit one detailed Markdown plan for user approval. Provide a short title and summary, scope, publication (whether publishing or sending is planned), approach, pending steps, verification criteria and risks. Do not write the plan to the project. File and command permissions remain separate.',
+    toolDescriptions.confirm_plan.registered,
     params({
       ...planSchema.properties,
       title: Type.Optional(text(100)),
@@ -162,7 +159,7 @@ export function addContextTools(add: ToolFactory, options: PiToolsOptions): void
 
   add(
     'show_chart',
-    'Display a JSON ECharts option as a chart card. No JavaScript functions or external effects.',
+    toolDescriptions.show_chart.registered,
     params(
       {
         title: Type.Optional(text(120, 0)),
@@ -229,7 +226,7 @@ export function addGoalTool(add: ToolFactory) {
     'Report the verified outcome of the current goal. Use completed only after checking all deliverables and supply nonempty evidence in the evidence field. Use blocked only for a concrete obstacle requiring external input. Include supporting evidence or the blocking condition.',
     params(
       {
-        status: Type.Union([Type.Literal('completed'), Type.Literal('blocked')]),
+        status: Type.Enum(['completed', 'blocked'], { type: 'string' }),
         summary: text(4000),
         evidence: Type.Optional(text(4000)),
       },

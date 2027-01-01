@@ -24,6 +24,7 @@ test('watch cards keep previews inert, submit exact versions, and separate one-o
       import {PersonalFollowups} from './PersonalContinuity';
       import {usePreparationGallery} from './preparation-gallery';
       import './personal-watch.css';
+      import './personal-matter-pause.css';
       import './app.css';
       import './app-chat.css';
       import './personal-air.css';
@@ -39,9 +40,10 @@ test('watch cards keep previews inert, submit exact versions, and separate one-o
         evidence:[{title:'报名表',quote:'参与 32 人',at:now},{title:'场地说明',quote:'原定场地座位 24 个',at:now}],
         comparison:{kind:'seats',current:32,limit:24,label:'周六 14:00　·　读书会',unit:'个座位',details:'B 厅能坐 40 人，周六档期还没确认。'},
         drafts:[sample,{...sample,id:'other',title:'候补名单',body:'甲\\n乙\\n丙\\n完整的最后一条'}]};
-      const reply = {id:'answer',kind:'reply',at:now,summary:'用户回复有空，还没有预订。',
-        evidence:[{title:'联络人',at:now,quote:'还请确认',original:'完整回信，请在今天 18:00 前确认。'}],
+      const reply = {id:'answer',kind:'reply',at:now,summary:'林岚说 B 厅有空，还未预订。',
+        evidence:[{title:'林岚',at:now,quote:'周六下午有空，还未预订。',original:'完整回信，请在下午六点前确认。'}],
         drafts:[{...sample,title:'回复草稿'}]};
+      const condition = {kind:'attendeeCount',operator:'above',threshold:36};
       const watch = {id:'follow',anchor:'request',title:'请持续关注报名资料',state:'active',version:4,created:now,deadline,
         targets:[{kind:'calendar',object:'活动日历'}]};
       const prefs = {modelId:'model',proactive:true,monthlyLimit:100,modelGrants:{model:['apps','chat']},
@@ -52,6 +54,10 @@ test('watch cards keep previews inert, submit exact versions, and separate one-o
         const updated = structuredClone(window.current);
         const subject = updated.watches[0];
         if(command.op==='watchCreate') updated.watches=[{...watch,...command}];
+        if(command.op==='matterPause' && command.action==='preview') updated.matterPauses=[{
+          target: command.target, related:[], title:'报名资料', phase:'paused',
+          steps:[{id:'watch-step',label:'报名资料',state:'ready'}],review:{ticket:'pending-resume',expires:deadline},
+        }];
         if(command.op==='adopt'){
           const item=subject.result.drafts.find(d=>d.id===command.id);
           item.state='adopted';item.version++;
@@ -68,17 +74,35 @@ test('watch cards keep previews inert, submit exact versions, and separate one-o
         status:'proposed',at:now+30000,expiresAt:deadline,createdAt:now,comparisons:[],
         sources:[{label:'人数',path:'出席.csv',basis:'有效行'}]};
       function Fixture({page}) {
-        const selected = {...watch,result:page==='reply'?reply:seats};
+        const selected = {...watch,result:page.startsWith('reply')?structuredClone(reply):seats};
+        if(page==='reply-deadline') selected.result.replyDeadline={quote:'下午六点前'};
+        if(page==='reply-nudge') {
+          selected.result.replyDeadline={quote:'今天 18:00 前',at:now+25*60_000};
+          selected.result.replyReminderAt=now;
+        }
+        if(page==='condition-quiet'||page==='condition-result') {
+          selected.condition=condition;
+          selected.progress={count:page==='condition-quiet'?35:37,at:now};
+          selected.result=page==='condition-quiet'?undefined:{...seats,summary:'报名 37 人，按 A 厅还差 14 座',
+            comparison:undefined,evidence:[{title:'报名表',quote:'目前已有 37 人报名。A 厅只有 23 座。',at:now}],drafts:[sample]};
+        }
         if(page==='paused') Object.assign(selected,{state:'paused',reason:'本机离线',lastChecked:now});
-        const [view,setView] = useState({...base,watches:page==='ask'?[]:[selected]});
+        const proposal=page==='ask'||page==='condition-review'||page==='condition-ask';
+        const scoped=page.startsWith('condition') ? {...base,prefs:{...prefs,grants:{
+          files:{watch:true,enabled:true,scope:'/tmp/读书会报名资料'},
+        }}}:base;
+        const [view,setView] = useState({...scoped,watches:proposal?[]:[selected]});
         const [edit,revise] = useState();
         const [plan,setPlan] = useState(once);
         window.replace=setView; window.current=view;
         const gallery = usePreparationGallery(view,run);
-        const card=page==='ask'
-          ? {id:'ask',at:now,type:'ask',title:watch.title,
-            request:{anchor:watch.anchor,title:watch.title,deadline,created:now,owner:'self'}}
-          : {id:'card',at:now,type:'result',watch:view.watches[0]};
+        const title=page==='condition-review'?'帮我留意一下，超过 36 人再提醒。':
+          page==='condition-ask'?'帮我留意一下报名表，人多了提醒我。':watch.title;
+        const card=proposal
+          ? {id:'ask',at:now,type:'ask',title,
+            request:{anchor:watch.anchor,title,deadline,created:now,owner:'self',
+              ...(page==='condition-review'&&{condition}),...(page==='condition-ask'&&{askCondition:true})}}
+          : {id:'card',at:now,type:page==='condition-quiet'?'scope':'result',title:watch.title,watch:view.watches[0]};
         if(page==='once')return <div className="watch-once">
           <PersonalFollowups inline ownerId="self" plans={[plan]} selected={plan.id} show={()=>{}}
             submit={async cmd=>{calls.push(cmd);setPlan({...plan,token:'next',status:cmd.op==='confirm'?'scheduled':'revoked'})}}/>
@@ -207,13 +231,19 @@ test('watch cards keep previews inert, submit exact versions, and separate one-o
   await button('停止跟进').click();
   assert.deepEqual((await events()).map((e:{action:string})=>e.action), ['handled','stop']);
   await draw('active');
-  await button('暂停这件事').click();
+  await button('暂停整个事项').click();
   await draw('paused');
-  await button('核对后恢复').waitFor();
+  await button('核对后继续').waitFor();
   await shot('paused');
-  await button('核对后恢复').click();
+  await button('核对后继续').click();
+  await button('继续报名资料').click();
   await button('结束跟进').click();
-  assert.deepEqual((await events()).map((e:{action:string})=>e.action), ['pause','resume','stop']);
+  assert.deepEqual(await events(), [
+    {op:'matterPause',target:{kind:'watch',id:'follow'},action:'pause'},
+    {op:'matterPause',target:{kind:'watch',id:'follow'},action:'preview'},
+    {op:'matterPause',target:{kind:'watch',id:'follow'},action:'resume',ticket:'pending-resume',steps:['watch-step']},
+    {op:'watchUpdate',id:'follow',version:4,action:'stop'},
+  ]);
   await draw('once');
   await button('查看一次授权详情').click();
   assert.deepEqual(await events(), []);
@@ -228,5 +258,28 @@ test('watch cards keep previews inert, submit exact versions, and separate one-o
   assert.deepEqual(await events(), [
     {op:'confirm',ownerId:'self',id:'one',token:'token'}, {op:'revoke',ownerId:'self',id:'one',token:'next'},
   ]);
+  await draw('condition-review');
+  await page.getByText('达到 37 人时提醒一次').waitFor();
+  await shot('p14-review');
+  assert.deepEqual(await events(), []);
+  await draw('condition-ask');
+  await page.getByText('到多少人再提醒你？').waitFor();
+  await page.setViewportSize({width:350,height:800});
+  await shot('p14-question');
+  await draw('condition-quiet');
+  await page.getByText(/最新报名 35 人/).waitFor();
+  assert.equal(await button('看询问草稿').count(),0);
+  await shot('p15-quiet');
+  await draw('condition-result');
+  await button('看询问草稿').waitFor();
+  await shot('p15-crossed');
+  await draw('reply-deadline');
+  await page.getByText('日期待核对').waitFor();
+  await shot('p17-undated');
+  await draw('reply-nudge');
+  await page.getByRole('status').filter({hasText:'还有'}).waitFor();
+  await shot('p30-deadline');
+  await button('暂时不用').click();
+  assert.deepEqual(await events(), [{op:'watchUpdate',id:'follow',version:4,action:'snoozeReply'}]);
   assert.deepEqual(errors, []);
 });

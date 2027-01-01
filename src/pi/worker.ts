@@ -105,6 +105,9 @@ if (isMainThread) {
       process.exit(1);
     // Warm the primary protocol module in parallel; a load failure never blocks init.
     void import('@earendil-works/pi-ai/api/openai-completions').catch(() => {});
+    // As before, preload the HTTP stack without receiving any session or proxy settings.
+    // Otherwise a proxied first request would load it synchronously after the user sends.
+    void import('undici').catch(() => {});
     void loadEngine().catch(() => {
       if (!engine) process.exit(1);
     });

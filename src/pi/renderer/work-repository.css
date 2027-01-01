@@ -20,7 +20,8 @@
     outline-offset: 1px;
   }
   & :is(small, .pwr-message) { color: var(--pi-secondary); font-size: 13px; }
-  & :is(.pwr-message, .pwr-error) { padding-block: 8px; }
+  & :is(.pwr-message, .pwr-error, .pwr-status) { padding-block: 8px; }
+  & .pwr-status { font-size: 13px; font-weight: 550; }
   & .pwr-error { color: var(--git-red); white-space: pre-wrap; user-select: text; }
   & :is(pre, code) { font: 13px/1.65 Menlo, Monaco, monospace; user-select: text; }
   & pre { max-height: 38vh; overflow: auto; padding: 9px 13px; }
@@ -104,7 +105,7 @@
     overflow: hidden;
     & > header { min-height: 40px; padding: 6px 13px; border-bottom: 1px solid var(--pi-line); font-size: 13px; }
     & > header small { margin-left: auto; flex: none; }
-    & > header select { flex: 1; border: 0; }
+    & > header select { flex: 1; border: 0; text-overflow: ellipsis; }
     & > p { padding-inline: 13px; }
   }
   & .pwr-code {
@@ -205,6 +206,7 @@
     & .pwr-name { flex-wrap: wrap; gap: 5px; }
     & .pwr-name span:first-of-type { flex: 1 1 90px; }
     & .pwr-diff > header { flex-wrap: wrap; }
+    & .pwr-diff > header select { flex-basis: 115px; }
     & .pwr-pair { flex-wrap: wrap; }
     & .pwr-pair input { min-width: 90px; }
     & .pwr-actions small { flex-basis: 100%; }

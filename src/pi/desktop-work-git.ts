@@ -1,4 +1,6 @@
 import { lstatSync, realpathSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { join } from 'node:path';
 import { canOpenWorkRepository } from './work-repository-guard';
 import type { Session } from './shared';
 import type { WorkGitHook, WorkGitPushPreview, WorkGitRequest, WorkGitResult, WorkGitWriteRequest } from './work-git-contract';
@@ -17,6 +19,13 @@ function directoryKey(session: Session) {
   const stat = lstatSync(path, { bigint: true });
   if (!stat.isDirectory() || realpathSync.native(path) !== path) throw Error('项目目录不可用。');
   return JSON.stringify([path, String(stat.dev), String(stat.ino), String(stat.birthtimeNs)]);
+}
+
+function worktreeIdentity(directory: string, workspace: string) {
+  const metadata = lstatSync(join(workspace, '.git'), { bigint: true, throwIfNoEntry: false });
+  const key = metadata && [String(metadata.dev), String(metadata.ino), String(metadata.birthtimeNs),
+    metadata.isDirectory() ? '' : String(metadata.mtimeNs)];
+  return createHash('sha256').update(JSON.stringify([directory, key])).digest('hex');
 }
 
 function prompt(request: WorkGitWriteRequest, preview?: WorkGitPushPreview): [string, string] | undefined {
@@ -53,8 +62,11 @@ export function desktopWorkGit(host: RepositoryHost) {
     switch (request.op) {
       case 'history': case 'commit-diff': case 'push-preview':
       case 'status': case 'diff': case 'branches': case 'worktrees': {
+        const identity = request.op === 'push-preview' || request.op === 'worktrees'
+          ? undefined : worktreeIdentity(directory, workspace);
         const result = await host.execute(workspace, request, current);
         if (!current()) return stale();
+        if (identity && identity !== worktreeIdentity(directory, workspace)) return stale();
         const previous = reviews.get(id);
         if (result.ok && (result.op === 'status' || result.op === 'diff')) {
           const { version, hooks = [] } = result.op === 'status' ? result.status : result.diff.status;
@@ -68,6 +80,12 @@ export function desktopWorkGit(host: RepositoryHost) {
           if (!previous || previous.directory !== directory || previous.version !== result.preview.statusVersion) return stale();
           reviews.set(id, { ...previous, preview: result.preview });
         }
+        if (!result.ok || !identity) return result;
+        if (result.op === 'status') return { ...result, status: { ...result.status, worktreeIdentity: identity } };
+        if (result.op === 'diff')
+          return { ...result, diff: { ...result.diff, status: { ...result.diff.status, worktreeIdentity: identity } } };
+        if (result.op === 'history' || result.op === 'commit-diff' || result.op === 'branches')
+          return { ...result, worktreeIdentity: identity };
         return result;
       }
       case 'stage': case 'unstage': case 'commit': case 'push':

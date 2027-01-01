@@ -103,6 +103,10 @@ test('Friend uses public configuration and keeps compatibility exceptions local'
   assert.deepEqual(names('buildResolver'), [
     based + /^@earendil-works\/pi-coding-agent$/ + ' -> ' + sdk,
     based + /^@earendil-works\/pi-ai\/api\/openai-completions$/ + ' -> ./openai-completions.mjs',
+    // Exact public static utilities only. Worker pack checks their resulting
+    // graph and requires providers and the official SDK to remain separate.
+    based + /^(?:@earendil-works\/pi-ai(?:\/utils\/transcript|\/api\/simple-options)?|diff)$/ + ' -> <entry map>',
+    based + /^@earendil-works\/pi-schema(?:\/formats)?$/ + ' -> <entry map>',
     based + /^typebox(?:\/value)?$/ + ' -> <entry map>',
     based + /^openai$/ + ' -> <package openai>',
   ].sort());

@@ -143,7 +143,9 @@ test('M02 说发吧只打开对象与完整正文，双击、重放和重开不�
   const { id, draft } = h.view().preview!;
   assert.deepEqual(draft, letter);
   const html = render(h.view());
-  for (const expected of [letter.to, letter.body, actor.sender, '返回修改', '取消', '确认发送']) assert.ok(html.includes(expected));
+  for (const expected of [letter.to, letter.body, actor.label, '返回修改', '取消', '确认发送这一次'])
+    assert.ok(html.includes(expected), expected);
+  assert.doesNotMatch(html, /ou_sender/);
   assert.equal(h.submitted.length, 0);
   const sending = h.confirm(id);
   await assert.rejects(h.confirm(id), /正在处理/);
@@ -251,7 +253,10 @@ test('口述换人清除旧路由，回复内出现新对象也只能等本人�
   const { active, cards } = dialogueDrafts(messages, h.view());
   assert.equal(cards.size, 1);
   assert.deepEqual(active?.draft, { kind: 'lark', body: '您好。', to: '' });
-  assert.match(render(h.view(), messages), /请选择收件会话/);
+  const html = render(h.view(), messages);
+  assert.match(html, /查找收件人/);
+  assert.match(html, /disabled="">核对发送内容<\/button>/);
+  assert.doesNotMatch(html, /oc_alpha|oc_beta|确认发送这一次/);
   h.expire();
   const manual = { ...letter, to: 'oc_beta', body: '本人已改好的正文。' };
   await h.save(manual);

@@ -1,0 +1,35 @@
+.pi-matter-pause {
+  flex: 1 0 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  margin-block: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--pi-line);
+  border-radius: 12px;
+  color: var(--pi-ink);
+  overflow-wrap: anywhere;
+}
+
+.pi-matter-pause header,
+.pi-matter-pause__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.pi-matter-pause header strong { font-weight: 600; }
+.pi-matter-pause header span,
+.pi-matter-pause dd { color: var(--pi-secondary); }
+
+.pi-matter-pause dl { margin: 8px 0; }
+.pi-matter-pause dl div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 12px;
+  padding-block: 2px;
+}
+.pi-matter-pause dd { margin: 0; }
+.pi-matter-pause p { margin: 6px 0 0; color: var(--pi-secondary); }

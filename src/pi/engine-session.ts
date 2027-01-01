@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { InMemoryCredentialStore, lazyStream } from '@earendil-works/pi-ai';
-import type { SimpleStreamOptions, TranscriptContext } from '@earendil-works/pi-ai';
+import type { AssistantMessage, AssistantMessageEvent, SimpleStreamOptions, TranscriptContext } from '@earendil-works/pi-ai';
 import {
   createAgentSession,
   CURRENT_SESSION_VERSION,
@@ -33,7 +33,15 @@ import type { ToWorker } from './wire';
 
 export type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
 export type Init = Extract<ToWorker, { type: 'init' }>;
-export type BeforeStream = (context: TranscriptContext, options?: SimpleStreamOptions) => SimpleStreamOptions | undefined;
+type FinalizeReply = (message: AssistantMessage) => AssistantMessage;
+export type BeforeStream = (context: TranscriptContext, options?: SimpleStreamOptions,
+  onReply?: (fn: FinalizeReply) => void) => SimpleStreamOptions | undefined;
+
+async function* finalizeStream(stream: AsyncIterable<AssistantMessageEvent>, finish: FinalizeReply) {
+  for await (const event of stream) {
+    yield event.type === 'done' ? { ...event, message: finish(event.message) } : event;
+  }
+}
 type ModelAuthorization = (config: OpenAIConfig, context: TranscriptContext) => (signal?: AbortSignal) => Promise<void>;
 
 function ensureDirectory(dir: string) {
@@ -186,14 +194,18 @@ export async function connectModelRuntime(
       streamSimple: (model, context, options) => {
         // Run the session guard before capturing or dispatching a request. Pi may
         // recover from an extension error by continuing with the original context.
-        if (beforeStream) options = beforeStream(context, options);
+        let finish: FinalizeReply | undefined;
+        if (beforeStream) options = beforeStream(context, options, fn => { finish = fn; });
         const attempts = usage?.stream(source);
         const capture = injected && captureContext(model, context, injected(), binding?.service);
         const streamOptions = capture?.options(options) ?? options;
         const authorizeDispatch = authorize?.(config, context);
         return lazyStream(
           model,
-          () => streamConfiguredModel(model, context, streamOptions, captureQuota, config.modelProxy, attempts, authorizeDispatch, config.mmx),
+          async () => {
+            const stream = await streamConfiguredModel(model, context, streamOptions, captureQuota, config.modelProxy, attempts, authorizeDispatch, config.mmx);
+            return finish ? finalizeStream(stream,finish) : stream;
+          },
           capture && { onEvent: event => {
             if (event.type === 'done') capture.finish(event.message);
           } },

@@ -11,10 +11,10 @@ import {
 } from './companion-window-contract';
 import type { ContinuousAudioEvent } from './continuous-audio';
 import type { VoiceActionRequest, VoiceReference, VoiceSignal } from './personal-voice-contract';
-import { PersonalVoiceService, type VoiceDevice, type VoiceOutgoing } from './personal-voice-service';
+import { PersonalVoiceService, type VoiceActionTurn, type VoiceDevice, type VoiceOutgoing } from './personal-voice-service';
 import type { Message } from './shared';
 import { overlayBounds, type OverlayDraft, type OverlayOperation } from './companion-window-contract';
-import type { FreefallSession, VoiceAction } from './doro-mac-types';
+import type { FreefallSession, FreefallTicketPermission, VoiceAction } from './doro-mac-types';
 
 export { normalizeCompanionShortcut } from './companion-window-contract';
 
@@ -39,7 +39,7 @@ export type CompanionWindowOptions = {
   preferences: () => CompanionPrefs;
   appearance?: () => CompanionWindowView['appearance'];
   messages: (owner: string) => readonly Message[];
-  send: (turn: CompanionWindowSend) => void;
+  send: (turn: CompanionWindowSend, current?: () => boolean) => void | Promise<void>;
   capture: (input: SenseCheck & { manual?: boolean; target?: SenseWindow; textOnly: true }) => Promise<ContextSnippet | undefined>;
   listWindows: (input: SenseCheck) => Promise<SenseWindow[]>;
   voiceDevice: (emit: (event: ContinuousAudioEvent) => void) => VoiceDevice;
@@ -47,24 +47,29 @@ export type CompanionWindowOptions = {
   voiceVerify?: (owner: string, reference: VoiceReference) => boolean;
   voiceTakeOver?: (owner: string, text: string) => boolean;
   voiceAllowSensitive?: (owner: string) => boolean;
-  endVoiceDesktop?: (owner: string, requests: ReadonlySet<string>) => void;
+  endVoiceDesktop?: (owner: string, requests: ReadonlySet<string>, callId: string) => void;
+  voiceActionTurn?: VoiceActionTurn;
   voiceOutgoing?: VoiceOutgoing;
   voiceBlocked: () => boolean;
   openMain: (draft?: OverlayDraft) => void;
   operation?: (owner: string) => OverlayOperation | undefined;
   session?: (owner: string) => FreefallSession | undefined;
   revokeSession?: (owner: string, token: string) => void;
+  ticketPermission?: (owner: string) => FreefallTicketPermission | undefined;
+  revokeTicketPermission?: (owner: string, token: string) => void | Promise<void>;
+  chooseTicket?: (owner: string, token: string, choiceId: string) => void | Promise<void>;
+  dismissTicket?: (owner: string, token: string) => void | Promise<void>;
   reviewOperation?: (owner: string, token: string) => void;
-  allowOperation?: (owner: string, token: string) => void | Promise<void>;
+  allowOperation?: (owner: string, token: string, rememberTicket?: true) => void | Promise<void>;
   allowPerception?: (owner: string, token: string) => void | Promise<void>;
-  stopOperation?: (owner: string, token: string) => void;
+  stopOperation?: (owner: string, token: string) => void | Promise<void>;
   dictate?: (action: VoiceAction, current: () => boolean) => Promise<{text?:string}>;
   pasteImage?: (owner: string, data: Uint8Array, mime: string) => string;
   references: (owner: string, kind: ExternalChoiceKind) => readonly CompanionWindowItem[];
   pickFiles: (owner: string, parent: BrowserWindow) => Promise<string[]>;
 };
 
-type Scope = { owner: string; generation: number; abort: AbortController };
+type Scope = { owner: string; generation: number; abort: AbortController; sending?: boolean; ticketDecision?: boolean };
 type Choice = { view: CompanionWindowChoice } & (
   | { kind: 'window'; target: SenseWindow }
   | { kind: ExternalChoiceKind; key: string }
@@ -87,6 +92,8 @@ const commandKeys = {
   resize: ['op','generation','height','layout'], stopOperation: ['op','generation','token'],
   allowOperation: ['op','generation','token'], allowPerception: ['op','generation','token'],
   reviewOperation: ['op','generation','token'], revokeSession: ['op','generation','token'],
+  revokeTicketPermission: ['op','generation','token'], dismissTicket: ['op','generation','token'],
+  chooseTicket: ['op','generation','token','choiceId'],
   detach: ['op','generation','id'], pasteImage: ['op','generation','data','mime'],
 } as const;
 function commandInput(raw: unknown): CompanionWindowCommand {
@@ -97,7 +104,9 @@ function commandInput(raw: unknown): CompanionWindowCommand {
   const keys = commandKeys[op as keyof typeof commandKeys];
   const extra = op === 'send' && Object.hasOwn(request, 'referenceId');
   const attachments = op === 'send' && Object.hasOwn(request, 'attachmentIds');
-  if (Object.keys(request).length !== keys.length + Number(extra) + Number(attachments) || !keys.every(key => Object.hasOwn(request, key)) ||
+  const rememberTicket = op === 'allowOperation' && Object.hasOwn(request, 'rememberTicket');
+  if (Object.keys(request).length !== keys.length + Number(extra) + Number(attachments) + Number(rememberTicket) ||
+      !keys.every(key => Object.hasOwn(request, key)) || (rememberTicket && request.rememberTicket !== true) ||
       (op !== 'view' && !Number.isSafeInteger(request.generation)) ||
       (op === 'resize' && (!Number.isFinite(request.height) || !['editor','call','compact'].includes(String(request.layout)))) ||
       ('token' in request && (typeof request.token !== 'string' || !request.token)) ||
@@ -108,6 +117,8 @@ function commandInput(raw: unknown): CompanionWindowCommand {
       (op === 'choices' && request.kind !== 'window' && request.kind !== 'work' && request.kind !== 'matter') ||
       (op === 'choose' && typeof request.id !== 'string') || (extra && typeof request.referenceId !== 'string'))
     throw Error('无效的悬浮窗请求。');
+  if (op === 'chooseTicket' && (typeof request.choiceId !== 'string' || !request.choiceId || request.choiceId.length > 160))
+    throw Error('无效的悬浮窗请求。');
   return raw as CompanionWindowCommand;
 }
 
@@ -117,9 +128,16 @@ function operationView(state: OverlayOperation): OverlayOperation {
   if (state.phase === 'private' || state.phase === 'checking')
     return { token: state.token, phase: state.phase, app: '' };
   const {token, phase, app, title, action, uncertain, reason, expiresAt, voice, taskLabel, scopeLabel,
-    modelLabel, allowSensitive, perception, perceptionOnly, perceptionRegion} = state;
+    modelLabel, allowSensitive, perception, perceptionOnly, perceptionRegion, ticket} = state;
+  const publicTicket = ticket && {
+    label: ticket.label, stage: ticket.stage, result: ticket.result,
+    ...(phase === 'confirm' && ticket.canRemember === true && {canRemember: true as const}),
+    ...(ticket.stage === 'ambiguous' && ticket.choices &&
+      {choices: ticket.choices.map(({id, label}) => ({id, label}))}),
+  };
   return { token, phase, app, title, action, uncertain, reason, expiresAt, voice, taskLabel, scopeLabel,
     modelLabel, allowSensitive, perception, perceptionOnly, perceptionRegion,
+    ...(publicTicket && {ticket: publicTicket}),
     ...(phase === 'confirm' && state.allowOnce && !perceptionOnly && !allowSensitive &&
       { allowOnce: true, input: state.input }) };
 }
@@ -160,6 +178,7 @@ export class CompanionWindow {
       takeOver: options.voiceTakeOver,
       allowSensitive: options.voiceAllowSensitive,
       endVoiceDesktop: options.endVoiceDesktop,
+      actionTurn: options.voiceActionTurn,
       outgoing: options.voiceOutgoing,
       send: turn => {
         const scope = this.scope;
@@ -176,6 +195,10 @@ export class CompanionWindow {
   }
 
   get isVoiceActive() { return this.voice.active || !!this.dictation; }
+  currentCall(owner: string, requestId: string) { return this.voice.currentCall(owner, requestId); }
+  announce(owner: string, callId: string, receiptId: string, text: string) {
+    return this.voice.announce(owner, callId, receiptId, text);
+  }
 
   draftFiles(owner: string): readonly string[] {
     const draft = this.draft;
@@ -381,8 +404,11 @@ export class CompanionWindow {
     if (this.transferred && this.transferred.owner !== this.owner) this.transferred = undefined;
     const owner = this.owner;
     const operation = owner && this.options.operation?.(owner);
-    const needed = operation && ['confirm','active','private','checking','stopping'].includes(operation.phase);
-    if (!scope && needed) { void this.open(true).catch(() => {}); return; }
+    const pending = operation && ['confirm','active','private','checking','stopping'].includes(operation.phase);
+    const ticketReceipt = operation && operation.ticket &&
+      ['ambiguous','handedBack','complete'].includes(operation.ticket.stage);
+    const needed = pending || ticketReceipt || (owner && this.options.ticketPermission?.(owner));
+    if (!scope && pending) { void this.open(true).catch(() => {}); return; }
     if (scope && this.passive && !needed && !this.isVoiceActive) { this.close(); return; }
     if (!scope) return;
     if (scope.owner !== this.owner) { this.close(); return; }
@@ -414,8 +440,13 @@ export class CompanionWindow {
     const state = owner ? this.options.operation?.(owner) : undefined;
     const quiet = state?.phase === 'private' || state?.phase === 'checking';
     const operation = state && operationView(state);
-    if (withMessages) this.shownOperation = operation?.phase === 'confirm' ? JSON.stringify(operation) : undefined;
+    if (withMessages) this.shownOperation = operation && JSON.stringify(operation);
     const session = owner && !quiet ? this.options.session?.(owner) : undefined;
+    const permission = owner && !quiet ? this.options.ticketPermission?.(owner) : undefined;
+    const ticketPermission = permission && {
+      token: permission.token, app: permission.app, title: permission.title, label: permission.label,
+      expiresAt: permission.expiresAt, status: permission.status,
+    };
     const messages = owner && !quiet && withMessages ? this.options.messages(owner).filter(
       (message): message is Message & { role: 'user' | 'assistant' } => message.role !== 'tool' && !!message.text.trim(),
     ) : [];
@@ -423,7 +454,8 @@ export class CompanionWindow {
       generation: this.generation, privacyRevision: this.privacyRevision, open: !!owner, owner, shortcut: this.shortcut ?? companionShortcut,
       ...(owner && this.options.appearance && { appearance: this.options.appearance() }),
       draft: owner && !quiet && this.draft?.owner === owner ? this.draft.text : '', reference: owner && !quiet ? this.reference?.view : undefined,
-      operation, session, attachments: owner && !quiet ? this.draft?.files.map(({id,path}) => ({id,title:basename(path)})) : undefined,
+      operation, session, ticketPermission,
+      attachments: owner && !quiet ? this.draft?.files.map(({id,path}) => ({id,title:basename(path)})) : undefined,
       messages: messages.slice(-12).map(message => ({ id: message.id, role: message.role,
         text: message.text.slice(0, 3600), ...(message.running && { running: true }) })),
     };
@@ -582,14 +614,29 @@ export class CompanionWindow {
     const {context, reference} = this.resolve(scope.owner, ref, voice);
     const attachments = !voice && this.draft?.files.length ? this.draft.files.map(f => f.path) : undefined;
     if (!text.trim() && !attachments?.length) throw Error('请输入想问的内容。');
-    this.options.send({ ownerId: scope.owner, requestId, text, voice, closing, context, attachments, reference });
-    if (ref && ref === this.reference) {
-      this.reference = undefined;
-      if (this.draft) this.draft.reference = undefined;
-      this.invalidateChoices();
-    }
-    if (!voice && this.draft?.owner === scope.owner) { this.draft.text = ''; this.draft.files = []; }
-    this.emit('pi:companionWindowChanged');
+    const draft = this.draft;
+    const files = draft?.files.map(file => file.id) ?? [];
+    const draftReference = draft?.reference;
+    const revision = this.privacyRevision;
+    const sameDraft = () => draft && draft === this.draft && draft.generation === scope.generation && draft.text === text &&
+      draft.files.length === files.length && draft.files.every((file, index) => file.id === files[index]);
+    const sameWindow = () => scope === this.scope && !scope.abort.signal.aborted && this.visibleOwner() === scope.owner;
+    const current = () => sameWindow() && revision === this.privacyRevision && !this.restricted(scope.owner) &&
+      (voice || (!!sameDraft() && this.reference === ref));
+    const sent = () => {
+      const visible = sameWindow();
+      if (voice ? !visible : !sameDraft() || (visible ? this.reference !== ref : draft?.reference !== draftReference)) return;
+      if (ref && visible) {
+        this.reference = undefined;
+        if (draft) draft.reference = undefined;
+        this.invalidateChoices();
+      }
+      if (!voice && draft) { draft.text = ''; draft.files = []; draft.reference = undefined; }
+      if (visible) this.emit('pi:companionWindowChanged');
+    };
+    const pending = this.options.send({ ownerId: scope.owner, requestId, text, voice, closing, context, attachments, reference }, current);
+    if (pending) return pending.then(sent);
+    sent();
   }
 
   private async list(scope: Scope, kind: ChoiceKind) {
@@ -631,12 +678,39 @@ export class CompanionWindow {
         const operation = this.options.operation?.(scope.owner);
         if (!operation || action.token !== operation.token || !this.options.stopOperation ||
             !['confirm','active','private','checking'].includes(operation.phase)) throw expired();
-        this.options.stopOperation(scope.owner, action.token);
+        await this.options.stopOperation(scope.owner, action.token);
         break;
       }
       case 'revokeSession': {
         if (!this.options.revokeSession || action.token !== this.options.session?.(scope.owner)?.token) throw expired();
         this.options.revokeSession(scope.owner, action.token);
+        break;
+      }
+      case 'revokeTicketPermission': {
+        const grant = this.options.ticketPermission?.(scope.owner);
+        if (!this.options.revokeTicketPermission || grant?.token !== action.token || grant.status !== 'active' ||
+            Date.now() >= grant.expiresAt) throw expired();
+        await this.options.revokeTicketPermission(scope.owner, action.token);
+        break;
+      }
+      case 'chooseTicket':
+      case 'dismissTicket': {
+        const current = this.options.operation?.(scope.owner);
+        if (scope.ticketDecision || !win.isFocused() || !current?.ticket || current.token !== action.token ||
+            this.shownOperation !== JSON.stringify(operationView(current))) throw expired();
+        const {stage, choices} = current.ticket;
+        scope.ticketDecision = true;
+        try {
+          if (action.op === 'chooseTicket') {
+            const eligible = action.choiceId === 'recheck' ? stage === 'handedBack' :
+              stage === 'ambiguous' && choices?.some(choice => choice.id === action.choiceId);
+            if (!eligible || !this.options.chooseTicket) throw expired();
+            await this.options.chooseTicket(scope.owner, action.token, action.choiceId);
+          } else {
+            if (!this.options.dismissTicket || !['handedBack','ambiguous','complete'].includes(stage)) throw expired();
+            await this.options.dismissTicket(scope.owner, action.token);
+          }
+        } finally { scope.ticketDecision = false; }
         break;
       }
       case 'reviewOperation': {
@@ -649,16 +723,24 @@ export class CompanionWindow {
       case 'allowPerception': {
         const current = this.options.operation?.(scope.owner);
         if (!win.isFocused() || !current || current.phase !== 'confirm' || action.token !== current.token ||
-            !current.app || current.uncertain || !current.expiresAt || current.expiresAt <= Date.now() ||
+            !current.app || current.uncertain || !current.expiresAt || !Number.isFinite(current.expiresAt) ||
+            current.expiresAt <= Date.now() ||
             this.shownOperation !== JSON.stringify(operationView(current)) || this.answeredOperation === action.token)
           throw expired();
         const visual = action.op === 'allowPerception';
-        const allow = visual ? this.options.allowPerception : this.options.allowOperation;
-        if (!allow || (visual ? !current.perceptionOnly || !current.scopeLabel || !current.modelLabel ||
-            current.perception !== 'region' || !current.perceptionRegion :
-            !current.allowOnce || !current.action || current.perceptionOnly || current.allowSensitive)) throw expired();
+        const rememberTicket = action.op === 'allowOperation' ? action.rememberTicket : undefined;
+        if (visual) {
+          if (!this.options.allowPerception || !current.perceptionOnly || !current.scopeLabel || !current.modelLabel ||
+              current.perception !== 'region' || !current.perceptionRegion) throw expired();
+        } else {
+          if (!this.options.allowOperation || !current.allowOnce || !current.action || current.perceptionOnly || current.allowSensitive ||
+              (current.ticket && (current.ticket.stage !== 'review' || !current.ticket.label.trim() ||
+                !current.scopeLabel?.trim() || !current.modelLabel?.trim())) ||
+              (rememberTicket && (current.ticket?.stage !== 'review' || current.ticket.canRemember !== true))) throw expired();
+        }
         this.answeredOperation = action.token;
-        await allow(scope.owner, action.token);
+        if (visual) await this.options.allowPerception?.(scope.owner, action.token);
+        else await this.options.allowOperation?.(scope.owner, action.token, rememberTicket);
         break;
       }
       case 'pasteImage':
@@ -691,11 +773,14 @@ export class CompanionWindow {
         this.replaceReference();
         break;
       case 'send':
-        if (!win.isFocused() || this.isVoiceActive || this.draft?.text !== action.text) throw Error('草稿已变化，请核对后发送。');
+        if (!win.isFocused() || this.isVoiceActive || scope.sending || this.draft?.text !== action.text)
+          throw Error('草稿已变化，请核对后发送。');
         if (action.referenceId !== this.reference?.view.id ||
             ((action.attachmentIds || this.reference?.kind !== 'file') &&
              JSON.stringify(action.attachmentIds ?? []) !== JSON.stringify(this.draft.files.map(file => file.id)))) throw expired();
-        this.submit(scope, action.text, action.referenceId, randomUUID(), false, false);
+        scope.sending = true;
+        try { await this.submit(scope, action.text, action.referenceId, randomUUID(), false, false); }
+        finally { scope.sending = false; }
         break;
       case 'choices': {
         const choices = await this.list(scope, action.kind);

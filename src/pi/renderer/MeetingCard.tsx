@@ -4,7 +4,7 @@ import { meetingClock } from '../companion-meeting';
 import { companionOutgoingBodyLimit } from '../companion-outgoing-contract';
 import { CompanionInquiryOutgoing } from './CompanionOutgoing';
 import { goalWhen } from './goal-proposal';
-import { targetName, watchStates } from './personal-watch';
+import { sameTarget, watchOptions, watchStates } from './personal-watch';
 import { useWatchAction, watchUpdate, type WatchProps } from './PersonalWatch';
 
 type MeetingProps = WatchProps & { watch: MatterWatch; meeting: Meeting };
@@ -58,8 +58,9 @@ function ReplyEditor({ party, watch, action }: { party: MeetingParty; watch: Mat
   </div>;
 }
 
-export function MeetingSummary({ meeting, expanded, editor }: {
+export function MeetingSummary({ meeting, expanded, editor, sourceName }: {
   meeting: Meeting; expanded: boolean; editor?: (p: MeetingParty) => ReactNode;
+  sourceName?: (p: MeetingParty) => string | undefined;
 }) {
   const { day, duration, start, end, gap, status, parties, askId } = meeting;
   const ask = parties.find(p => p.id === askId);
@@ -74,6 +75,7 @@ export function MeetingSummary({ meeting, expanded, editor }: {
     {!expanded ? <Timeline meeting={meeting}/> : <div className="meeting-replies">
       {parties.map(p => {
         const r = p.reply;
+        const source = sourceName?.(p);
         const needsCheck = !timed(r);
         const asking = p.id === askId;
         return <details key={p.id}>
@@ -87,7 +89,7 @@ export function MeetingSummary({ meeting, expanded, editor }: {
             <span data-warn={needsCheck || asking || undefined}>{needsCheck ? '待核对' : asking ? '需协调'
               : status === 'aligned' || ask ? '可以' : '有空'}</span>
           </summary>
-          {p.target && !p.revoked && <small>{targetName(p.target)} · {p.sender} · 只关注「{p.target.filter}」</small>}
+          {source && !p.revoked && <small>{source} · 关注「{p.target?.filter}」</small>}
           {p.revoked && r && <small>自动跟进已撤权</small>}
           {r && <blockquote><small>{sources[r.source]} · {goalWhen(r.at)}</small>{r.quote}</blockquote>}
           {editor?.(p)}
@@ -127,6 +129,14 @@ export function MeetingCard({ watch, meeting, view, run, onOpen }: MeetingProps 
   const showRows = expanded || meeting.status !== 'conflict';
   const connected = meeting.deliverable && (ask?.target?.kind === 'lark' || ask?.target?.kind === 'mail') &&
     outgoing?.available.includes(ask.target.kind);
+  const choices = view.contactChoices?.length ? watchOptions(view) : [];
+  function sourceName({ target, sender }: MeetingParty) {
+    if (target?.kind === 'mail') return sender ? '邮件 · ' + sender : '邮件';
+    if (target?.kind !== 'lark') return;
+    const contact = choices.some(choice => sameTarget(target, choice)) && view.contactChoices?.find(choice =>
+      sameTarget(target, choice.target) && sender === choice.sender);
+    return contact ? '飞书 · ' + contact.label : '飞书会话';
+  }
   function change() {
     showDraft(watch.version);
     setEdit({ body: current ?? '', version: watch.version, savedVersion });
@@ -145,7 +155,7 @@ export function MeetingCard({ watch, meeting, view, run, onOpen }: MeetingProps 
     <header><small>{watchStates[state]} · {goalWhen(watch.deadline)} 截止</small>
       <button className="companion-button is-link" type="button" onClick={onOpen}>查看跟进安排</button>
     </header>
-    <MeetingSummary meeting={meeting} expanded={showRows}
+    <MeetingSummary meeting={meeting} expanded={showRows} sourceName={sourceName}
       editor={open ? p => <ReplyEditor watch={watch} action={action} party={p}/> : undefined}/>
     {watch.reason && <small>{watch.reason}</small>}
     {open && !watch.targets.length && <small>仅手动更新原话。</small>}

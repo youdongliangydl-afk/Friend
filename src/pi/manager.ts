@@ -1053,6 +1053,11 @@ export class Manager implements HostExtension {
     this.continuity.act(input);
     this.host.changed(input.ownerId);
   }
+  private workDesk?: import('./work-desk-contract').WorkDeskInputHandler;
+  setWorkDesk(desk: import('./work-desk-contract').WorkDeskInputHandler) {
+    this.workDesk = desk;
+  }
+
   tickContinuity(owner:string) {
     if (owner === this.managerId && this.assistantEnabled && !this.closed && !this.resetting &&
         this.continuity.tick(owner).length) this.host.changed(owner);
@@ -1629,6 +1634,35 @@ export class Manager implements HostExtension {
     const task = this.matterAssignment(session);
     return !task?.workHold && !this.matterHeld(task?.matterId);
   }
+  /** Read the same owned assignment set used by controlMatter. No work is resumed here. */
+  personalMatterPauseState(owner: string, id: string): import('./personal-matter-pause-contract').LegacyMatterPauseState | undefined {
+    const inventory = this.companionLegacyInventory(owner);
+    if (!inventory.inventory.some(row => row.id === id)) return;
+    const scope = legacyDeletion(this.host.catalog, owner, inventory, [id], false);
+    if (scope.disputed || scope.records.some(t => !this.desktopAssignmentReadable(t.id, t.sessionId))) return;
+    const { phase, version } = this.matterControls.current(owner, id);
+    const children = this.agents?.childIds();
+    const members = new Set(scope.records);
+    let running = false, pending = false;
+    for (const session of this.host.catalog.sessions.values()) {
+      const assignment = this.matterAssignment(session, children);
+      if (!assignment || !members.has(assignment)) continue;
+      if (active(session) || this.host.stopping(session.id) || this.host.jobs.active(session.id)) running = true;
+      if (session.quota || this.host.catalog.unresolved(session.id).length || this.host.catalog.queue(session.id).length) pending = true;
+    }
+    pending ||= scope.records.some(t => this.pendingHandoffs.has(t.id)) || pendingLegacyEffects(this.host.catalog, scope);
+    const foreground = this.mac.activity(owner);
+    const inScope = foreground?.requestId && this.macBinding(owner, foreground.requestId).matterId === id;
+    const title = this.matters.list(owner).find(row => row.id === id)?.title || scope.records[0]?.title || '当前事项';
+    return {
+      title, phase, version, canResume: phase === 'paused' && !running && !pending && !inScope,
+      foreground: inScope ? 'active' : phase === 'paused' &&
+        this.mac.activities(owner,id).some(a=>a.state==='released'||a.state==='blocked') ? 'released' : 'none',
+      work: running ? phase === 'active' ? 'running' : 'stopping' : pending ? 'pending' :
+        !members.size ? 'none' : scope.records.every(t => t.status === 'done') ? 'finished' : phase === 'paused' ? 'paused' : 'none',
+    };
+  }
+
   /** Owner-confirmed controls through the main dialogue. Stopping is never a grant to replay a turn. */
   controlMatter(owner: string, id: string, op: MatterControlOp, expected?: number, request?: string) {
     this.companionLegacyOwner(owner);
@@ -3105,6 +3139,16 @@ export class Manager implements HostExtension {
     return { stamp, route, label, destination, vision, granted, readable, profileId: profile.id };
   }
 
+  ticketVoiceBinding(owner: string) {
+    const model = this.desktopModel(owner);
+    return model?.destination === 'local' && model.readable && model.route ? model.stamp : undefined;
+  }
+
+  approvedQuoteWindow(owner: string) {
+    const model = this.desktopModel(owner);
+    if (model?.readable) return this.dialogue.quoteWindow(owner, model.stamp);
+  }
+
   screenModel(owner: string) {
     const model = this.desktopModel(owner);
     if (!model) return {label:'当前模型不可用', destination:'unknown' as const, vision:false, granted:false, readable:false};
@@ -3164,6 +3208,7 @@ export class Manager implements HostExtension {
     if (observation && tickets.length === 1 && tickets[0] === observation.ticket) {
       delete binding.observation;
       observation.publish();
+      this.workDesk?.refreshWindow(owner, request);
     }
     return true;
   }
@@ -3193,9 +3238,9 @@ export class Manager implements HostExtension {
     this.dialogue.clear(owner);
   }
 
-  endVoiceDesktop(owner: string, requests: ReadonlySet<string>) {
+  endVoiceDesktop(owner: string, requests: ReadonlySet<string>, callId?: string, stopOnly = false) {
     if (owner !== this.id) return;
-    this.mac.endVoice(owner, requests);
+    this.mac.endVoice(owner, requests, callId, stopOnly);
     this.mac.perception.forget(owner);
     for (const id of requests) this.desktopTurns.delete(id);
     this.dialogue.forgetObservation(owner);
@@ -3213,6 +3258,7 @@ export class Manager implements HostExtension {
         this.host.stopping(ownerId))
       throw Error('本轮语音无法提交，请核对原对话。');
     if (this.mac.takeOverFreefall(ownerId, utterance)) {
+      this.workDesk?.pauseWindow(ownerId);
       this.dialogue.forgetObservation(ownerId);
       return;
     }
@@ -3236,6 +3282,7 @@ export class Manager implements HostExtension {
       throw Error('请在主对话中重新选择事项引用。');
     if (a.id === this.managerId && a.personalChat && !a.replyTo && !a.companionRef && !a.materialToken && !a.conversationRefs && !a.attachments?.length &&
         this.mac.takeOverFreefall(a.id, a.text)) {
+      this.workDesk?.pauseWindow(a.id);
       this.dialogue.forgetObservation(a.id);
       return;
     }
@@ -3562,6 +3609,20 @@ export class Manager implements HostExtension {
       const scope = record ? (bound?.scope ?? this.matters.scope(s.id, record.id)!) : undefined;
       if (typeof a.text !== 'string' || a.text.length > 180000 || a.text.includes('\0')) throw Error('消息无效');
       const conversational = a.personalChat === true && !creationDispatch && !projectChoice;
+      // Only the owner's standalone request may enter a local desk flow. Quoted,
+      // generated or already scoped turns must follow their original binding.
+      if (this.workDesk && conversational && !panelReplies && !bound && !selected && !matter &&
+          !a.attachments?.length && !a.fileRef && !a.companionRef && !a.conversationRefs &&
+          !a.materialToken && !a.overlayReference && !a.supply && !a.replyTo && !a.workExecution &&
+          !a.waitSummary && !voiceClosing && !this.host.stopping(s.id)) {
+        const voice = voiceTurnId(requestId) && a.text.startsWith(voicePrefix);
+        const text = (voice ? a.text.slice(voicePrefix.length) : a.text).trim();
+        if (text && text.length <= 8000 && this.workDesk.input({ owner: s.id, request: requestId, text, voice, at: Date.now() })) {
+          if (this.host.modelTurn?.requestId === requestId) this.host.modelTurn = undefined;
+          this.host.changed(s.id);
+          return;
+        }
+      }
       const replies = apps && conversational && this.decisionService
         ? this.matterReplies.prepare(a,requestId,this.decisionService.pending(s.id),
             path => this.host.selectionCurrent?.(s.id,path) === true,
@@ -5725,7 +5786,10 @@ export class Manager implements HostExtension {
           if (result && typeof result === 'object' && 'perceptionTicket' in result) {
             if (binding && publish && typeof result.perceptionTicket === 'string')
               binding.observation = {ticket:result.perceptionTicket, publish};
-          } else publish?.();
+          } else if (publish) {
+            publish();
+            this.workDesk?.refreshWindow(s.id, request);
+          }
         }
         if (name === 'mac_note') this.dialogue.noteResult(desktop, result);
         return { macAction: name, result };

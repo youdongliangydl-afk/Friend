@@ -66,6 +66,10 @@ export type WorkGitStatus = {
   changes: WorkGitChange[];
   hooks?: WorkGitHook[];
   version: string;
+  /** Identity of the current staged content, separate from the full write review. */
+  stagedVersion?: string;
+  /** Local desktop identity used for scoped renderer restoration. */
+  worktreeIdentity?: string;
 };
 
 export type WorkGitBranch = {
@@ -102,10 +106,10 @@ export type WorkGitErrorCode = 'invalid-request' | 'not-repository' | 'stale' | 
 export type WorkGitResult =
   | { ok: true; op: 'status'; status: WorkGitStatus }
   | { ok: true; op: 'diff'; diff: WorkGitDiff }
-  | { ok: true; op: 'history'; root: string; commits: WorkGitCommit[]; nextCursor: string | null }
-  | { ok: true; op: 'commit-diff'; root: string; commit: WorkGitCommit; files: string[]; patch: string }
+  | { ok: true; op: 'history'; root: string; commits: WorkGitCommit[]; nextCursor: string | null; worktreeIdentity?: string }
+  | { ok: true; op: 'commit-diff'; root: string; commit: WorkGitCommit; files: string[]; patch: string; worktreeIdentity?: string }
   | { ok: true; op: 'push-preview'; root: string; preview: WorkGitPushPreview }
-  | { ok: true; op: 'branches'; root: string; branches: WorkGitBranch[]; remotes: string[] }
+  | { ok: true; op: 'branches'; root: string; branches: WorkGitBranch[]; remotes: string[]; worktreeIdentity?: string }
   | { ok: true; op: 'worktrees'; root: string; worktrees: WorkGitWorktree[] }
   | { ok: true; op: WorkGitWriteRequest['op']; root: string; output: string; worktreePath?: string }
   | { ok: false; code: WorkGitErrorCode; message: string };

@@ -3,6 +3,13 @@ import type { Bridge } from './shared';
 import { widgetURL, widgetLimit, widgetProbe } from './widget';
 const invoke = (name: string, ...args: unknown[]) => ipcRenderer.invoke('pi:' + name, ...args);
 const api: Bridge = {
+  bots: request => invoke('bots', request),
+  botsChanged: cb => {
+    const listener = () => cb();
+    ipcRenderer.on('pi:botsChanged', listener);
+    return () => ipcRenderer.removeListener('pi:botsChanged', listener);
+  },
+  answerVisual: request => invoke('answerVisual', request),
   companion: request => invoke('companion',request),
   companionChanged: cb => {
     const listener = () => cb();
@@ -83,6 +90,8 @@ const api: Bridge = {
   },
   pickWorktreePath: id => invoke('pickWorktreePath', id),
   openWorktreeProject: (id, path) => invoke('openWorktreeProject', id, path),
+  workChecks: request => invoke('workChecks', request),
+  workDesk: request => invoke('workDesk', request),
   workGit: (id, request) => invoke('workGit', id, request),
   terminal: (id, op, input, cols, rows) => invoke('terminal', id, op, input, cols, rows),
   terminalEvent: (cb) => {

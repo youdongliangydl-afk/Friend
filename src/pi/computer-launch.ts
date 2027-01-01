@@ -67,7 +67,10 @@ export async function launchComputer(
         clearTimeout(timer);
         void stopComputerInput(inputPeer).then(ok => reject(ok ? cancelled() : new ComputerStopUnknown()));
       };
-      const timer = setTimeout(() => reject(Error('Friend Computer Use 响应超时，请核对窗口。')), timeout);
+      const timer = setTimeout(() => {
+        if (request.action === 'ticketOpen' && inputPeer) cancel();
+        else reject(Error('Friend Computer Use 响应超时，请核对窗口。'));
+      }, timeout);
       const cleanup = () => {
         clearTimeout(timer);
         signal.removeEventListener('abort', cancel);
@@ -98,7 +101,7 @@ export async function launchComputer(
               return;
             }
             authorized = claimed = true;
-            if (['foregroundInput', 'startForeground', 'noteAppend', 'setText', 'press', 'focus'].includes(String(request.action)))
+            if (['foregroundInput', 'startForeground', 'noteAppend', 'ticketOpen', 'setText', 'press', 'focus'].includes(String(request.action)))
               inputPeer = client;
             data = '';
             client.write(JSON.stringify(request) + '\n');

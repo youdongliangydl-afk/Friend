@@ -222,27 +222,52 @@ function treeVersion(entries: Map<string, Entry>, edit?: { path: string; hash: s
     [path, row.kind, row.mode, edit?.path === path ? edit.hash : row.value])));
 }
 
-type ScanOptions = { draft?: string; base?: string; fromDraft?: true; snapshotOnly?: true };
+type WorkCheckScope = {
+  current?: () => boolean;
+  identity?: string;
+};
+type ScanOptions = { draft?: string; base?: string; fromDraft?: true; snapshotOnly?: true; workCheck?: WorkCheckScope };
+const checkIdentity = (root: string, stat: BigIntStats) => digest(JSON.stringify([root, identity(stat)]));
+
 async function scan(root: string, signal?: AbortSignal, options: ScanOptions = {}): Promise<Tree> {
+  const workCheck = options.workCheck;
+  const assertCurrent = () => {
+    signal?.throwIfAborted();
+    if (workCheck?.current?.() === false) throw Error('项目核对已失效');
+  };
+  assertCurrent();
   const initial = await lstat(root, { bigint: true });
   if (!initial.isDirectory() || realpathSync.native(root) !== root) throw Error('项目目录已变化');
+  if (workCheck?.identity && workCheck.identity !== checkIdentity(root, initial)) throw Error('工作树已变化');
   const entries = new Map<string, Entry>();
   const metadata: Tree['metadata'] = new Map();
   let git: LinkedGit | undefined;
   let worktree: WorktreeGuard = { kind: 'plain', marks: [[join(root, '.git'), null]] };
   let bytesRead = 0;
+  let scopeBytes = 0;
   const walk = async (dir: string, dirStat: BigIntStats, prefix: string) => {
-    signal?.throwIfAborted();
+    assertCurrent();
+    if (workCheck && realpathSync.native(dir) !== dir) throw Error('项目目录已变化');
     const names = (await readdir(dir)).sort();
     for (const name of names) {
-      signal?.throwIfAborted();
-      if (entries.size >= maxFiles) throw Error('项目文件较多，无法生成完整的隔离版本');
+      assertCurrent();
+      if (workCheck && overlay(name)) continue;
+      if (entries.size >= (workCheck ? 6_000 : maxFiles)) throw Error('项目文件较多，无法生成完整的隔离版本');
       const path = prefix ? join(prefix, name) : name;
+      if (workCheck) {
+        scopeBytes += Buffer.byteLength(path);
+        if (scopeBytes > 160_000 || path.length > 1024 ||
+            /[\\\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(path) || name !== name.trim() || name.endsWith('.'))
+          throw Error('无法保存完整的测试范围');
+      }
       const absolute = join(dir, name);
       const destination = options.draft && join(options.draft, path);
       const saved = options.base && join(options.base, path);
       const stat = await lstat(absolute, { bigint: true });
       const mode = Number(stat.mode & 0o777n);
+      if (workCheck && (stat.dev !== initial.dev || realpathSync.native(absolute) !== absolute ||
+          (!stat.isDirectory() && (!stat.isFile() || stat.nlink !== 1n))))
+        throw Error('测试输入包含无法核实的文件');
       if (options.snapshotOnly && (
         stat.dev !== initial.dev || name.toLowerCase() === 'node_modules' ||
         !(stat.isFile() || stat.isDirectory())
@@ -283,8 +308,10 @@ async function scan(root: string, signal?: AbortSignal, options: ScanOptions = {
         entries.set(path, { kind: 'link', value, mode, stat });
       } else if (stat.isFile()) {
         bytesRead += Number(stat.size);
-        if (stat.size > BigInt(maxFileBytes) || bytesRead > maxBytes)
+        if (stat.size > BigInt(workCheck ? 8 * 1024 * 1024 : maxFileBytes) ||
+            bytesRead > (workCheck ? 64 * 1024 * 1024 : maxBytes))
           throw Error('项目文件超出可核验的隔离容量');
+        assertCurrent();
         const bytes = await readRegular(absolute, stat);
         if (destination) {
           await writeFile(destination, bytes, { flag: 'wx', mode });
@@ -320,6 +347,106 @@ function stillCurrent(root: string, snapshot: Tree): boolean {
 /** Identity of covered source files, Git metadata and dependency roots. */
 export async function projectVersion(root: string, signal?: AbortSignal) {
   return (await scan(root, signal)).version;
+}
+
+/** Proof of the checked workspace sources. Git administration and installed dependencies
+ * are outside this source-version comparison. Nothing in the project is executed. */
+const checksInputStamp = (marks: ReadonlyArray<readonly [string, string]>) => digest(JSON.stringify(marks));
+
+export async function workCheckInputSnapshot(root: string, scope: WorkCheckScope = {}, signal?: AbortSignal) {
+  const snapshot = await scan(root, signal, { workCheck: scope });
+  const marks: [string, string][] = [['', stamp(snapshot.root)],
+    ...[...snapshot.entries].map(([path, row]): [string, string] => [path, stamp(row.stat)])];
+  const verify = async (currentSignal?: AbortSignal, currentScope = scope) => {
+    for (const [path, expected] of marks) {
+      currentSignal?.throwIfAborted();
+      if (currentScope.current?.() === false) return false;
+      const live = await lstat(join(root, path), { bigint: true }).catch(() => undefined);
+      if (!live || stamp(live) !== expected) return false;
+    }
+    return realpathSync.native(root) === root;
+  };
+  if (!(await verify(signal))) throw Error('测试输入在核对期间有变化');
+  const manifest = snapshot.entries.get('package.json');
+  if (manifest?.kind !== 'file') throw Error('缺少测试规则');
+  return {
+    identity: checkIdentity(root, snapshot.root),
+    version: snapshot.version,
+    manifestHash: manifest.value,
+    metadata: { inputs: checksInputStamp(marks), manifest: digest(stamp(manifest.stat)) },
+    inputPaths: [...snapshot.entries.keys()],
+    fileHash: (path: string) => {
+      const entry = snapshot.entries.get(path);
+      return entry?.kind === 'file' ? entry.value : undefined;
+    },
+    verify,
+  };
+}
+
+interface FrozenWorkCheckScope {
+  identity: string;
+  inputPaths: readonly string[];
+  metadata: { inputs: string; manifest: string; targetHash?: string };
+  targetPath?: string;
+  authorize: (path: string) => boolean;
+  current: () => boolean;
+}
+
+/** Only the specifically approved target may be opened. Every other input
+ * contributes just its original filesystem stamp and relative position. */
+export async function verifyFrozenWorkCheck(root: string, scope: FrozenWorkCheckScope,
+  signal: AbortSignal): Promise<'current' | 'stale' | 'unconfirmed'> {
+  const check = () => {
+    signal.throwIfAborted();
+    if (!scope.current()) throw Error('项目核对已失效');
+  };
+  check();
+  if (scope.targetPath && !scope.authorize(scope.targetPath)) return 'unconfirmed';
+  const initial = await lstat(root, { bigint: true });
+  if (!initial.isDirectory() || realpathSync.native(root) !== root || checkIdentity(root, initial) !== scope.identity)
+    return 'unconfirmed';
+  const manifest = await lstat(join(root, 'package.json'), { bigint: true }).catch(() => undefined);
+  if (!manifest?.isFile() || digest(stamp(manifest)) !== scope.metadata.manifest) return 'unconfirmed';
+  const marks: [string, string][] = [['', stamp(initial)]];
+  const directories = new Set(['.']);
+  let target: BigIntStats | undefined;
+  for (const path of scope.inputPaths) {
+    check();
+    const parent = dirname(path);
+    if (!directories.has(parent)) return 'unconfirmed';
+    const absolute = join(root, path);
+    const live = await lstat(absolute, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+    if (!live) return path === scope.targetPath ? 'stale' : 'unconfirmed';
+    if (live.dev !== initial.dev || (!live.isFile() && !live.isDirectory()) ||
+        (live.isFile() && live.nlink !== 1n)) return 'unconfirmed';
+    if (live.isDirectory()) {
+      if (realpathSync.native(absolute) !== absolute) return 'unconfirmed';
+      directories.add(path);
+    }
+    if (path === scope.targetPath) target = live;
+    marks.push([path, stamp(live)]);
+  }
+  check();
+  if (scope.targetPath) {
+    const path = scope.targetPath;
+    if (!scope.metadata.targetHash || !target?.isFile() || target.size > 8n * 1024n * 1024n ||
+        !scope.authorize(path)) return 'unconfirmed';
+    const absolute = join(root, path);
+    if (realpathSync.native(absolute) !== absolute) return 'unconfirmed';
+    check();
+    if (digest(await readRegular(absolute, target)) !== scope.metadata.targetHash) return 'stale';
+  }
+  if (checksInputStamp(marks) !== scope.metadata.inputs) return 'unconfirmed';
+  // Reject a result when a previously inspected entry changed during the scan.
+  for (const [path, expected] of marks) {
+    check();
+    const live = await lstat(join(root, path), { bigint: true }).catch(() => undefined);
+    if (!live || stamp(live) !== expected) return 'unconfirmed';
+  }
+  check();
+  return 'current';
 }
 
 export interface ProjectVerificationBaseline {

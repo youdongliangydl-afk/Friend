@@ -1,10 +1,11 @@
 import type { CompanionOutgoingDraft, CompanionOutgoingKind } from './companion-outgoing-contract';
-import { companionLarkUser, runCompanionLarkCli, type CompanionLarkCli } from './companion-sources-lark';
+import { companionLarkUser, runCompanionLarkCli, verifyLarkContactRecipient, type CompanionLarkCli } from './companion-sources-lark';
 import { larkTargets } from './companion-sources-scope';
 import { sourceDigest, sourceRecord, sourceTime } from './companion-sources-process';
 
 export type OutgoingGrant = { scope: string; binding: string; revision: number };
 export type OutgoingActor = { identity: string; sender: string; label: string };
+export type OutgoingRecipientProof = { to: string; peer: string; label: string; detail?: string };
 export type OutgoingResult = {
   status: 'accepted' | 'queued' | 'unknown' | 'rejected';
   providerId?: string;
@@ -39,6 +40,7 @@ export interface OutgoingTransport {
   actor(draft: CompanionOutgoingDraft, context: OutgoingContext): Promise<OutgoingActor>;
   send(draft: CompanionOutgoingDraft, actor: OutgoingActor, id: string, context: OutgoingContext): Promise<OutgoingResult>;
   verify(attempt: OutgoingAttempt, context: OutgoingContext): Promise<Verification>;
+  recipient?(to: string, context: OutgoingContext): Promise<OutgoingRecipientProof | undefined>;
 }
 
 export const outgoingFingerprint = (draft: CompanionOutgoingDraft) => sourceDigest(
@@ -53,6 +55,7 @@ export function outgoingLarkChats(scope: string): string[] {
 
 const larkUnavailable = '飞书未返回可核对结果，请检查已连接的飞书账号、会话和发送权限。';
 const larkMessageId = /^om_[A-Za-z0-9_-]{4,128}$/;
+const explicitLarkRejections = new Set([230001, 230018, 230022, 230025, 230028, 230029, 230034, 230035, 230038, 232009]);
 
 export function companionOutgoingLark(cli: CompanionLarkCli = runCompanionLarkCli): OutgoingTransport {
   const actor = async (context: OutgoingContext) => {
@@ -63,6 +66,14 @@ export function companionOutgoingLark(cli: CompanionLarkCli = runCompanionLarkCl
   };
 
   return {
+    async recipient(to, context) {
+      if (!outgoingLarkChats(context.grant.scope).includes(to)) return;
+      const self = await actor(context);
+      const choice = await verifyLarkContactRecipient(to, { identity: self.identity, openId: self.sender },
+        context.signal, () => context.checkActor(self), cli);
+      if (!choice) return;
+      return { to, peer: choice.sender, label: choice.name, ...(choice.label !== choice.name && { detail: choice.label }) };
+    },
     async actor(draft, context) {
       if (draft.kind !== 'lark' || !outgoingLarkChats(context.grant.scope).includes(draft.to))
         throw Error('请选择设置中已授权的飞书会话。');
@@ -73,8 +84,11 @@ export function companionOutgoingLark(cli: CompanionLarkCli = runCompanionLarkCl
       const result = sourceRecord(await cli([
         'im', '+messages-send', '--as', 'user', '--chat-id', draft.to, '--msg-type', 'text',
         '--content', JSON.stringify({ text: draft.body }), '--idempotency-key', id, '--format', 'json',
-      ], context.signal, larkUnavailable));
+      ], context.signal, larkUnavailable, { readRejection: true }));
       const data = sourceRecord(result.data);
+      const failure = sourceRecord(result.error);
+      if (result.ok === false && result.identity === 'user' && data.message_id === undefined &&
+          typeof failure.code === 'number' && explicitLarkRejections.has(failure.code)) return { status: 'rejected' };
       if (result.ok !== true || result.identity !== 'user' || data.chat_id !== draft.to ||
           typeof data.message_id !== 'string' || !larkMessageId.test(data.message_id)) return { status: 'unknown' };
       const returnedSender = sourceRecord(data.sender);

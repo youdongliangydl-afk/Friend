@@ -17,9 +17,10 @@ type Ticket = {
 type Excerpt = { read: () => string; current: () => boolean };
 type Item = MaterialPreview['items'][number] & {
   categories: DataClass[]; until?: number; excerpt?: Excerpt; current?: () => boolean;
+  rosterSample?: SourceSample;
 };
 type Preview = Ticket & { items: Item[] };
-type Selection = Ticket & { text: string; categories: DataClass[] };
+type Selection = Ticket & { text: string; categories: DataClass[]; rosterSamples: SourceSample[] };
 
 const outdated = () => Error('本次资料已失效。请重新核对来源、授权和当前模型。');
 const rangeError = () => Error('请从当前预览中选择 1 到 8 条资料。');
@@ -63,6 +64,8 @@ export class CompanionMaterials {
           categories: sample.categories ?? [], until: sample.validUntil,
           current: session?.current ?? fileCurrent(sample),
           excerpt: busyOnly ? undefined : session,
+          rosterSample: !busyOnly && ['files', 'lark', 'browser'].includes(kind) && fact === sample &&
+            sample.title.length <= 160 && sample.text.length <= 800 && !sample.text.endsWith('…') ? sample : undefined,
         });
       }
     }
@@ -121,6 +124,7 @@ export class CompanionMaterials {
     this.selected = {
       ...selection, current, categories,
       text: JSON.stringify(picks.map(({ kind, title, summary }) => ({ source: sourceLabels[kind], title, summary }))),
+      rosterSamples: picks.flatMap(item => item.rosterSample ? [item.rosterSample] : []),
     };
     this.preview = undefined;
     return selection;
@@ -133,6 +137,14 @@ export class CompanionMaterials {
     const current = () => item.current() && item.expires > Date.now();
     if (!current()) throw outdated();
     return { text: item.text, categories: item.categories, current };
+  }
+
+  rosterEvidence(owner: string, token: string) {
+    const item = this.selected;
+    if (!item || item.owner !== owner || item.token !== token) throw outdated();
+    const current = () => item.current() && item.expires > Date.now();
+    if (!current()) throw outdated();
+    return { samples: item.rosterSamples, current, expires: item.expires };
   }
 
   discard(owner: string, token: string) {

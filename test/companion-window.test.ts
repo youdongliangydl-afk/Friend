@@ -9,6 +9,7 @@ import { sources, type CompanionPrefs } from '../src/pi/companion-contract';
 import { CompanionWindow, type CompanionWindowOptions, type CompanionWindowSend } from '../src/pi/companion-window';
 import { normalizeCompanionShortcut, overlayBounds, overlayExcerpt, type OverlayDraft, type OverlayOperation } from '../src/pi/companion-window-contract';
 import type { ContinuousAudioEvent } from '../src/pi/continuous-audio';
+import type { FreefallTicketPermission } from '../src/pi/doro-mac-types';
 import type { Message } from '../src/pi/shared';
 
 const entry = '/synthetic/Friend Desktop/index.html';
@@ -578,6 +579,130 @@ test('review does not hang up. The idle grant can be revoked while the overlay r
   assert.deepEqual(ended,[]);
   await f.popup.voiceCommand(f.sender(),{...keys,op:'close'});
   assert.deepEqual(ended,[[f.submissions[0].requestId]]);
+  f.popup.dispose();
+});
+
+test('ticket review is one use by default and remembers only the exact reviewed ticket on explicit opt-in', async () => {
+  let operation: OverlayOperation = {
+    token: 'ticket-one', phase: 'confirm', app: '票夹', title: '我的预约',
+    action: '查看详情', scopeLabel: '只读场次与入口', modelLabel: '本机模型',
+    allowOnce: true, expiresAt: Date.now() + 8_000,
+    ticket: {label:'东馆周六特展', stage:'review', canRemember:true},
+  };
+  const accepted: [string, true | undefined][] = [];
+  const f = fixture({operation: () => operation, allowOperation: (_owner, token, remember) => {
+    accepted.push([token, remember]);
+  }});
+  await f.popup.open();
+  const {generation} = await f.view();
+  const approve = {op:'allowOperation', generation, token:operation.token};
+  await assert.rejects(f.request({...approve, rememberTicket: false}), /无效的悬浮窗请求/u);
+  await assert.rejects(f.request({...approve, rememberTicket: 'true'}), /无效的悬浮窗请求/u);
+  await assert.rejects(f.request({...approve, op:'allowPerception', rememberTicket: true}), /无效的悬浮窗请求/u);
+  await f.request(approve);
+  await assert.rejects(f.request({...approve, rememberTicket: true}), /已变化/u);
+  operation = {...operation, token:'ticket-two'};
+  await f.view();
+  const second = {...approve, token:operation.token, rememberTicket:true};
+  operation = {...operation, title:'变更后的窗口'};
+  await assert.rejects(f.request(second), /已变化/u);
+  await f.view();
+  await f.request(second);
+  operation = {...operation, token:'expired', expiresAt:Date.now() - 1};
+  await f.view();
+  await assert.rejects(f.request({...second, token:operation.token}), /已变化/u);
+  operation = {...operation, token:'ordinary', ticket:undefined, expiresAt:Date.now() + 8_000};
+  await f.view();
+  await assert.rejects(f.request({...second, token:operation.token}), /已变化/u);
+  assert.deepEqual(accepted, [['ticket-one', undefined], ['ticket-two', true]]);
+  f.popup.dispose();
+});
+
+test('ticket revoke and recheck reject stale scope without enabling any operation', async () => {
+  let permission: FreefallTicketPermission = {
+    token:'permission', app:'票夹', title:'我的预约', label:'东馆周六特展',
+    expiresAt:Date.now() + 30_000, status:'active',
+  };
+  let operation: OverlayOperation = {
+    token:'ambiguous', phase:'changed', app:'票夹',
+    ticket:{label:'东馆周六特展', stage:'ambiguous', choices:[{id:'matinee',label:'周六 14:00'}]},
+  };
+  const actions: string[] = [];
+  const f = fixture({
+    ticketPermission:() => permission, operation:() => operation,
+    revokeTicketPermission:(_owner, token) => { actions.push('revoke:' + token); permission = {...permission, status:'revoked'}; },
+    chooseTicket:(_owner, token, choiceId) => { actions.push(token + ':' + choiceId); },
+    dismissTicket:(_owner, token) => { actions.push('dismiss:' + token); },
+  });
+  await f.popup.open();
+  const {generation, ticketPermission} = await f.view();
+  assert.equal(ticketPermission?.status, 'active');
+  const revoke = {op:'revokeTicketPermission', generation, token:permission.token};
+  const choose = {op:'chooseTicket', generation, token:operation.token, choiceId:'matinee'};
+  await assert.rejects(f.request({...choose, choiceId:'unknown'}), /已变化/u);
+  await assert.rejects(f.request({...choose, choiceId:'recheck'}), /已变化/u);
+  operation = {...operation, ticket:{label:'东馆周六特展',stage:'ambiguous',choices:[{id:'matinee',label:'周六 16:00'}]}};
+  await assert.rejects(f.request(choose), /已变化/u);
+  await f.view();
+  await f.request(choose);
+  const stopped = {...operation, token:'handed-back', phase:'stopped' as const,
+    ticket:{label:'东馆周六特展', stage:'handedBack' as const, result:'已打开详情，入口尚未核实'}};
+  operation = stopped;
+  await f.view();
+  await f.request({...choose, token:stopped.token, choiceId:'recheck'});
+  await f.request({op:'dismissTicket', generation, token:stopped.token});
+  const revoked = await f.request(revoke);
+  assert.equal(revoked.view.ticketPermission?.status, 'revoked');
+  await assert.rejects(f.request(revoke), /已变化/u);
+  permission = {...permission, status:'active', expiresAt:Date.now() - 1};
+  await assert.rejects(f.request(revoke), /已变化/u);
+  operation = {...operation, phase:'private'};
+  const privateView = await f.view();
+  assert.equal(privateView.ticketPermission, undefined);
+  assert.equal(privateView.operation?.ticket, undefined);
+  await assert.rejects(f.request({...choose, token:operation.token, choiceId:'recheck'}), /已变化/u);
+  assert.deepEqual(actions, ['ambiguous:matinee', 'handed-back:recheck', 'dismiss:handed-back', 'revoke:permission']);
+  f.popup.dispose();
+});
+
+test('typed overlay submissions keep the draft on failure and while asynchronous work is pending', async () => {
+  let complete: (() => void) | undefined;
+  let fail: ((error: Error) => void) | undefined;
+  let valid: (() => boolean) | undefined;
+  const f = fixture({send: (_turn, current) => {
+    valid = current;
+    return new Promise<void>((resolve, reject) => { complete = resolve; fail = reject; });
+  }});
+  f.prefs.autoContext = false;
+  await f.popup.open();
+  const {generation} = await f.view();
+  const text = '帮我把约展事项暂停';
+  const draft = {op:'draft',generation,text};
+  const send = {op:'send',generation,text};
+  await f.request(draft);
+  const first = f.request(send);
+  assert.equal(valid?.(), true);
+  assert.equal((await f.view()).draft, text);
+  await assert.rejects(f.request(send), /草稿已变化/u);
+  fail?.(Error('暂时失败'));
+  await assert.rejects(first, /暂时失败/u);
+  assert.equal((await f.view()).draft, text);
+  const second = f.request(send);
+  await f.request({...draft,text:'再改一句'});
+  assert.equal(valid?.(), false);
+  complete?.();
+  assert.equal((await second).view.draft, '再改一句');
+  const third = f.request({...send,text:'再改一句'});
+  complete?.();
+  assert.equal((await third).view.draft, '');
+  await f.request(draft);
+  const closing = f.request(send);
+  f.popup.close();
+  assert.equal(valid?.(), false);
+  complete?.();
+  await closing;
+  await f.popup.open();
+  assert.equal((await f.view()).draft, '');
   f.popup.dispose();
 });
 

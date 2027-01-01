@@ -440,6 +440,19 @@
   color: var(--pi-warning);
   background: color-mix(in srgb, currentColor 8%, transparent);
 }
+.work-review-actions :is(button, span):is([data-check='historic'], [data-check='unconfirmed'], [data-check='stale']) {
+  color: var(--pi-secondary);
+}
+.work-test-scope {
+  margin: 6px 0 0;
+  color: var(--pi-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.work-output > .work-test-scope {
+  padding-inline: 12px;
+}
 .work-review-actions .work-open-preview {
   background: var(--pi-brand);
   color: light-dark(white, #102449);

@@ -1,5 +1,5 @@
 import type { CompanionView, ScheduleConflict } from '../companion-contract';
-import { outgoingEmail, type CompanionOutgoingDraft } from '../companion-outgoing-contract';
+import { linkedOutgoingAnchor, outgoingEmail, type CompanionOutgoingDraft, type CompanionOutgoingReceipt } from '../companion-outgoing-contract';
 import { dialogueDrafts, type OutgoingCardData } from '../companion-outgoing-cards';
 import type { Message } from '../shared';
 
@@ -27,7 +27,23 @@ export function outgoingCards(messages?: Message[], view?: CompanionView) {
     if (alert.conflict?.decision === 'draft')
       add('companion-alert-' + alert.id, alert.at, coordinationDraft(alert.conflict));
   }
+  for (const saved of view.outgoing.drafts ?? []) {
+    if (!cards.has(saved.anchor) && linkedOutgoingAnchor(saved.anchor))
+      add(saved.anchor, saved.updated, saved.draft);
+  }
   return cards;
+}
+
+export function receiptPending(item: CompanionOutgoingReceipt) {
+  return item.status === 'queued' || item.status === 'unknown';
+}
+
+export function outgoingRecipient(draft: CompanionOutgoingDraft, name?: string) {
+  return draft.kind === 'mail' ? draft.to : name || (draft.to ? '飞书会话' : '');
+}
+
+export function outgoingVersion(version?: number) {
+  return version === undefined ? '' : `第 ${version} 版`;
 }
 
 export function outgoingItems(messages?: Message[], view?: CompanionView): OutgoingItem[] {
@@ -36,15 +52,16 @@ export function outgoingItems(messages?: Message[], view?: CompanionView): Outgo
     const missing = !draft.to.trim() ? draft.kind === 'lark' ? '还需选择收件会话' : '还需填写收件人邮箱'
       : draft.kind === 'mail' && !outgoingEmail(draft.to.trim()) ? '请检查收件人邮箱'
       : draft.kind === 'mail' && !draft.subject.trim() ? '还需填写主题'
-      : draft.kind === 'lark' && !view?.outgoing?.larkChats.includes(draft.to) ? '请重新选择收件会话' : '';
+      : draft.kind === 'lark' && (!view?.outgoing?.larkChats.includes(draft.to) ||
+        saved?.requiresVerifiedRecipient && !saved.recipient) ? '请重新选择收件会话' : '';
     const status = receipt?.stopped ? '已停止跟进' : receipt?.status === 'accepted' ? '已接收' :
-      receipt?.status === 'sending' ? '已提交' : receipt?.status === 'rejected' ? '未发送' :
-      receipt ? '待查回执' : saved?.needsUpdate ? '待修改' : missing ? '待补充' : '待确认';
-    const summary = receipt ? (receipt.kind === 'mail' ? 'Apple Mail' : '飞书') + ' · ' +
-        (receipt.stopped ? '结果待核实，不会重发' : status) :
-      saved?.needsUpdate ? '要求已变，旧确认已失效' :
-      missing || draft.to + (view?.outgoing?.available.includes(draft.kind)
-        ? ' · 核对对象和全文后发送' : ' · 发送前需连接并核对全文');
+      receipt?.status === 'sending' ? '正在提交' : receipt?.status === 'rejected' ? '未发送' :
+      receipt ? '待查回执' : saved?.needsUpdate || saved?.privacy?.blocked ? '待修改' : missing ? '待补充' : '待确认';
+    const target = outgoingRecipient(draft, receipt?.submission?.recipient || saved?.recipient?.label);
+    const version = outgoingVersion(receipt?.submission?.version ?? saved?.displayVersion);
+    const summary = receipt ? [target, version, status].filter(Boolean).join(' · ') :
+      saved?.privacy?.blocked ? '入场码待核对' : saved?.needsUpdate ? '旧确认已失效' : missing ||
+      [target, version, view?.outgoing?.available.includes(draft.kind) ? '' : '需连接'].filter(Boolean).join(' · ');
     return { id, at: receipt?.at ?? saved?.updated ?? at, title, status, summary, pending: status === '待确认' };
   }).sort((a, b) => b.at - a.at);
 }

@@ -106,6 +106,9 @@ export async function readWorkGitSnapshot(root: string) {
   ]);
   const status = parseStatus(root, porcelain);
   status.hooks = hookState.hooks;
+  status.stagedVersion = createHash('sha256')
+    .update(JSON.stringify([root, status.branch, status.head, staged.length, index.stdout.length]))
+    .update(staged).update(index.stdout).digest('hex');
   recordCounts(status.changes, 'staged', stagedStats);
   recordCounts(status.changes, 'unstaged', unstagedStats);
   const untracked = [];

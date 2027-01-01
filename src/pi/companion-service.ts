@@ -1,3 +1,16 @@
+import { PersonalRosterOnce } from './personal-roster-once';
+import { CompanionContacts, authorizedLarkContactChats } from './companion-contacts';
+import { enrichLarkContactChoices } from './companion-sources-lark';
+import { companionSourceBinding } from './companion-sources';
+import type { CalendarEvidenceRequest } from './companion-sources-mac';
+import { CompanionReplyWatches } from './companion-reply-watches';
+import { isReplyInquiryAnchor, replyInquiryAnchor, isReplyWatchAnchor, isReplyWatchDelegation } from './companion-reply-intent';
+import { createPersonalMatterPause } from './personal-matter-pause-adapter';
+import { personalMatterPauseSpeech } from './personal-matter-pause';
+import { personalMatterPauseIntent, type PersonalMatterPauseTarget } from './personal-matter-pause-contract';
+import { PersonalInvitationService } from './companion-invitations';
+import { watchRequest, watchSupplement, type WatchRequest } from './renderer/personal-watch';
+import { meetingDraft, meetingSupplement } from './renderer/personal-meeting-draft';
 import type { PiHost } from './host';
 import { wakeConflict } from './shortcut-conflicts';
 import type { Manager } from './manager';
@@ -34,6 +47,8 @@ import { isActiveNote } from './text-memory-book';
 import { compact, omitted, preferenceDirective } from './companion-opportunities';
 
 type Dependencies = {
+  currentPersonalCall?:(owner:string,requestId:string)=>string|undefined;
+  announcePersonalCall?:(owner:string,callId:string,receiptId:string,text:string)=>boolean;
   owner:()=>string|undefined; available:()=>boolean; locked:()=>boolean; busy:()=>boolean;
   openOverlay:()=>Promise<void>; shortcut:(value:string)=>void;
   login:(value?:boolean)=>boolean|undefined; tray:()=>boolean;
@@ -56,6 +71,14 @@ export class CompanionService {
   readonly scheduler: CompanionScheduler;
   readonly data: CompanionDataService;
   readonly outgoing: CompanionOutgoing;
+  readonly invitations: PersonalInvitationService;
+  readonly replyWatches: CompanionReplyWatches;
+  readonly matterPauses: ReturnType<typeof createPersonalMatterPause>;
+  private readonly rosterOnce = new PersonalRosterOnce();
+  private readonly contacts = new CompanionContacts();
+  private pendingWatch?: WatchRequest;
+  private currentMatter?: {owner:string; target:PersonalMatterPauseTarget; at:number};
+  private voiceTurn?: {owner:string; callId:string; requestId:string; anchor?:string};
   private readonly materials = new CompanionMaterials();
   private picked = new Map<string,{scope:string;binding:string}>();
   private contexts = new Map<string,{owner:string;chip:Chip;expires:number}>();
@@ -85,6 +108,8 @@ export class CompanionService {
       available:(owner,prefs)=>remainingTokens(prefs.monthlyLimit,this.preparations.monthlyUsage(owner)),
     });
     this.scheduler=new CompanionScheduler({
+      replyWatchCurrent:(owner,item)=>this.replyWatches.canRead(owner,item),
+      replyWatch:(owner,item,reads,prefs)=>this.replyWatches.scan(owner,item,reads,prefs),
       watches:this.watches,online:dep.online,
       policy:this.policy, events:this.events, goals:this.goals, preparations:this.preparations,
       current:owner=>this.current(owner)&&!this.deleting,
@@ -110,9 +135,19 @@ export class CompanionService {
       work:input=>runPrivateWork({host,...input}),
     });
     this.outgoing=new CompanionOutgoing(db,{
+      messages:owner=>this.host.view(owner).messages,
+      linkedCurrent:(owner,anchor)=>this.invitations.linkedCurrent(owner,anchor),
+      onDiscardLinkedCorrection:(owner,anchor,original)=>this.invitations.discardCorrection(owner,anchor,original),
+      beforeLinkedConfirm:(owner,anchor)=>this.invitations.beforeLinkedConfirm(owner,anchor),
+      announce:(owner,text,anchor,receiptId)=>{
+        const turn=this.voiceTurn;
+        if(!turn||turn.owner!==owner||!anchor||!this.interactive(owner))return;
+        if(turn.anchor ? turn.anchor!==anchor : this.outgoing.requestForAnchor(owner,anchor)!==turn.requestId)return;
+        this.dep.announcePersonalCall?.(owner,turn.callId,receiptId,text);
+      },
       inquiry:(owner,anchor)=>{
         if(!this.current(owner)||dep.locked()||this.deleting)return;
-        return this.watches.inquiry(owner,anchor);
+        return isReplyInquiryAnchor(anchor) ? this.replyWatches.inquiry(owner,anchor) : this.watches.inquiry(owner,anchor);
       },
       beforeInquiryConfirm:async(owner,anchor)=>{
         // A newer reply can resolve the conflict while the confirmation is open.
@@ -123,7 +158,11 @@ export class CompanionService {
           if(this.deleting||dep.locked())throw changed();
         };
         check();
-        await this.scheduler.refreshMeeting(owner,anchor);
+        if(isReplyInquiryAnchor(anchor)){
+          const watch=this.replyWatches.watchId(owner,anchor);
+          if(!watch)throw changed();
+          await this.scheduler.refreshReply(owner,watch);
+        }else await this.scheduler.refreshMeeting(owner,anchor);
         check();
       },
       sources:owner=>{
@@ -142,7 +181,7 @@ export class CompanionService {
           const session=host.catalog.get(owner);
           if(this.deleting||dep.locked()||session.profileId!==profile||modelIdentity(host,profile)!==identity)throw changed();
           if(!this.allows(session,profile,['chat']))throw Error(modelHelp);
-          if((anchor.startsWith('companion-alert-')||anchor.startsWith('meeting:'))&&!this.allows(session,profile,['apps']))
+          if((anchor.startsWith('companion-alert-')||anchor.startsWith('meeting:')||anchor.startsWith('invitation:'))&&!this.allows(session,profile,['apps']))
             throw Error('改写协调消息需要当前模型已获准使用应用资料。也可以直接修改正文。');
         };
         return reviseOutgoingBody(host,owner,profile,body,instruction,check);
@@ -152,6 +191,64 @@ export class CompanionService {
         const grant=this.policy.get(owner).grants[kind];
         const binding=this.events.binding(owner,kind);
         return grant.enabled&&binding ? {scope:grant.scope,binding,revision:grant.updatedAt} : undefined;
+      },
+    });
+    this.invitations=new PersonalInvitationService(db,{
+      held:(owner,id)=>this.matterPauses.held(owner,{kind:'invitation',id}),
+      live:owner=>this.interactive(owner),
+      stamp:owner=>{
+        if(!this.interactive(owner))return;
+        const session=host.catalog.get(owner);
+        const model=selectProfile(host,session.profileId);
+        if(!model||!this.allows(session,model.id,['chat','apps']))return;
+        return JSON.stringify([model.identity,companionModelRoute(host.config.model(model.id),model.id)]);
+      },
+      source:(owner,kind)=>{
+        const grant=this.policy.get(owner).grants[kind];
+        const binding=this.events.binding(owner,kind);
+        if(grant.enabled&&binding&&this.validSource(owner,kind,grant.scope,binding))
+          return {scope:grant.scope,binding,revision:grant.updatedAt};
+      },
+      read:(owner,kind,guard,calendar)=>this.read(owner,kind,guard,false,undefined,calendar),
+      changed:dep.changed,
+    },this.outgoing);
+    this.replyWatches=new CompanionReplyWatches(db,{
+      watches:this.watches,prefs:owner=>this.policy.get(owner),binding:(owner,kind)=>this.events.binding(owner,kind),
+      submissionAt:(owner,anchor)=>this.outgoing.replySubmissionAt(owner,anchor),
+      submission:(owner,id)=>this.outgoing.replySubmission(owner,id),
+      contact:(owner,kind,to)=>{
+        if(kind!=='lark'||!this.interactive(owner))return;
+        const choice=this.contacts.direct(this.contactAccess(owner),to);
+        if(choice)return { name:choice.name,display:choice.name,sender:choice.sender };
+      },
+      changed:(owner,id,scan)=>this.scheduler.watchChanged(owner,id,scan),
+      invalidate:(owner,anchor)=>this.outgoing.invalidateDraft(owner,anchor),
+      invalidateAlternatives:(owner,anchor)=>this.outgoing.invalidateUnsentCorrections(owner,anchor),
+    });
+    this.matterPauses=createPersonalMatterPause(db,{
+      manager,watches:this.watches,scheduler:this.scheduler,outgoing:this.outgoing,changed:dep.changed,
+      current:owner=>this.interactive(owner),
+      watchResumeAuthorized:(owner,id)=>this.replyWatches.resumeAuthorized(owner,id),
+      invitation:(owner,id)=>{
+        const item=this.invitations.get(owner,id);
+        if(!item)return;
+        const anchor=item.outgoingAnchor??item.anchor;
+        const status=this.outgoing.linkedSubmission(owner,anchor);
+        const hold=async(held:boolean)=>{await this.invitations.setHeld(owner,id,item.version,held);};
+        return {title:item.title,version:item.version,canResume:item.status==='held'&&(!status||status==='rejected'),
+          state:status==='accepted'?'finished':status&&status!=='rejected'?'pending':
+            item.status==='held'?'paused':'running',
+          pause:()=>hold(true), resume:()=>hold(false),outgoingAnchors:[...new Set([anchor,item.anchor])]};
+      },
+      resolve:(owner,target)=>{
+        const anchor=target.kind==='watch'?this.replyWatches.forWatch(owner,target.id):undefined;
+        if(anchor?.startsWith('invitation:'))target={kind:'invitation',id:anchor.split(':')[1]};
+        if(target.kind!=='invitation')return;
+        const item=this.invitations.get(owner,target.id);
+        if(!item)return;
+        const linked=[...new Set([item.anchor,item.outgoingAnchor??item.anchor])].flatMap(a=>this.replyWatches.linked(owner,a));
+        return {target,related:linked.map(link=>({kind:'watch' as const,id:link.watchId})),
+          outgoingAnchors:linked.map(link=>link.anchor)};
       },
     });
     this.data=new CompanionDataService(host,{
@@ -166,12 +263,29 @@ export class CompanionService {
       blocked:owner=>!this.current(owner)||this.scheduler.busy||dep.busy()?'请先结束进行中的工作或通话，再管理数据。':undefined,
       current: owner=>this.current(owner),
       beforeEraseConversation:(owner,range)=>{
+        this.clearActions(owner,range);
         this.outgoing.beforeClear(owner,range,anchor=>this.watches.rememberInquiry(owner,anchor));
         const from=range.since??0,to=range.until??Number.MAX_SAFE_INTEGER;
         db.prepare('DELETE FROM pi_companion_events WHERE owner=? AND at BETWEEN ? AND ?').run(owner,from,to);
       },
       afterClear:owner=>{this.clear(owner);dep.afterClear(owner);},cleanupPreparation:clean,
     });
+  }
+  private interactive(owner:string) {
+    return this.current(owner)&&!this.deleting&&!this.dep.locked()&&!this.dep.privateDesktop?.();
+  }
+  private contactAccess(owner:string) {
+    return {owner,binding:this.events.binding(owner,'lark'),grant:this.policy.get(owner).grants.lark};
+  }
+  private clearActions(owner:string, range?:{since?:number;until?:number}){
+    this.pendingWatch=undefined;
+    this.currentMatter=undefined;
+    this.voiceTurn=undefined;
+    this.contacts.clear();
+    this.rosterOnce.clear(owner);
+    this.replyWatches.clear(owner,range);
+    this.invitations.clear(owner,range);
+    this.matterPauses.clear(owner,range);
   }
   private current(owner:string) {
     return !!owner && this.dep.available() && owner===this.dep.owner() && this.host.catalog.sessions.get(owner)?.kind==='assistant';
@@ -183,6 +297,9 @@ export class CompanionService {
     if(this.boundOwner===owner)return;
     this.invalidate();
     this.scrub(owner,false);
+    this.pendingWatch=undefined;
+    this.currentMatter=undefined;
+    this.voiceTurn=undefined;
     this.boundOwner=owner;
     this.senses=[];this.apps=undefined;this.status=undefined;this.picked.clear();
     try{this.dep.shortcut(this.policy.get(owner).shortcut);this.shortcutIssue=undefined;}
@@ -209,6 +326,9 @@ export class CompanionService {
     };
   }
   suspendSensing(){
+    this.contacts.clear();
+    this.invitations.invalidate();
+    this.voiceTurn=undefined;
     this.senseEpoch++;
     this.preview.reset();
     this.contexts.clear();
@@ -274,7 +394,14 @@ export class CompanionService {
   async reviewOutgoing(owner:string,current:()=>boolean=()=>true) {
     const live=()=>current()&&this.current(owner)&&!this.deleting&&!this.dep.locked()&&!this.dep.privateDesktop?.();
     if(!live())throw changed();
-    try{return await this.outgoing.review(owner,this.host.view(owner).messages,live);}
+    try{
+      const recent=this.currentMatter;
+      if(recent?.owner===owner&&recent.target.kind==='invitation'&&Date.now()-recent.at<10*60_000){
+        const item=this.invitations.get(owner,recent.target.id);
+        if(item)return await this.outgoing.reviewLinked(owner,item.outgoingAnchor??item.anchor,live);
+      }
+      return await this.outgoing.review(owner,this.host.view(owner).messages,live);
+    }
     finally{if(live())this.dep.changed();}
   }
   cancelOutgoingReview(owner:string) {
@@ -282,6 +409,121 @@ export class CompanionService {
     this.outgoing.cancelReview(owner);
     this.dep.changed();
   }
+  private pendingSpeech(ask: WatchRequest) {
+    if (ask.meeting) {
+      const draft=meetingDraft(ask);
+      const missing=[!draft.day&&'日期',!draft.duration&&'时长',!draft.deadline&&'跟进期限'].filter(Boolean);
+      if(missing.length)return '还需要确认'+missing.join('、')+'。';
+      return (draft.subject||'活动')+'，'+draft.duration+'分钟。请核对参与人和来源。';
+    }
+    if(ask.askCondition)return '到多少人再提醒你？';
+    if(!ask.deadline)return '跟进到什么时候？';
+    return ask.condition ? (ask.condition.operator==='above'?'超过':'达到')+
+      ask.condition.threshold+' 人时提醒。请核对跟进范围。':'请核对跟进范围。';
+  }
+
+  verifyVoiceInvitation(owner:string, target:{id:string;version:number}) {
+    if(!this.interactive(owner)||!target||typeof target.id!=='string'||!Number.isSafeInteger(target.version))return false;
+    const item=this.invitations.get(owner,target.id);
+    return !!item && item.version===target.version && item.status==='needs_input' &&
+      !this.matterPauses.held(owner,{kind:'invitation',id:item.id});
+  }
+
+  // Trusted foreground user turns only. A proposal is inert until the existing approval is used.
+  async actionTurn(owner:string,text:string,requestId:string,valid:()=>boolean,matterId?:string,voice=false,invitation?:{id:string;version:number}) {
+    if(typeof text!=='string'||!text.trim()||text.length>8000||!requestId||requestId.length>180)return;
+    if(!valid()||!this.interactive(owner))throw changed();
+    this.bind(owner);
+    const current=()=>valid()&&this.interactive(owner);
+    const recent=this.currentMatter?.owner===owner&&Date.now()-this.currentMatter.at<10*60_000?this.currentMatter.target:undefined;
+    const callId=voice?this.dep.currentPersonalCall?.(owner,requestId):undefined;
+    if(invitation){
+      if(!voice||matterId||!this.verifyVoiceInvitation(owner,invitation))throw changed();
+      const result=await this.invitations.actionTurn(owner,requestId,text,current,invitation.id);
+      if(!current()||!result||result.id!==invitation.id)throw changed();
+      this.currentMatter={owner,target:{kind:'invitation',id:result.id},at:Date.now()};
+      this.voiceTurn=callId?{owner,callId,requestId,anchor:result.outgoingAnchor??result.anchor}:undefined;
+      return result.summary||result.title;
+    }
+    if(outgoingReviewIntent(text))return;
+    const status=outgoingStatusIntent(text);
+    if(status&&!matterId){
+      const item=recent?.kind==='invitation'?this.invitations.get(owner,recent.id):undefined;
+      const result=this.outgoing.showStatus(owner,this.host.view(owner).messages,status,item?.outgoingAnchor??item?.anchor);
+      this.dep.changed();
+      return result;
+    }
+    this.voiceTurn=callId?{owner,callId,requestId}:undefined;
+    if(personalMatterPauseIntent(text)){
+      const target= matterId ? {kind:'matter' as const,id:matterId} : recent;
+      const result=await this.matterPauses.controlTurn(owner,text,target);
+      if(!result)return;
+      if(!current())throw changed();
+      if((result==='select'||result==='empty')&&!voice)throw Error(personalMatterPauseSpeech(result));
+      return personalMatterPauseSpeech(result);
+    }
+    if(matterId){this.invitations.forgetCurrent(owner);return;}
+    const list=this.rosterOnce.turn(owner,requestId,text,{current});
+    if(list){
+      this.invitations.forgetCurrent(owner);
+      this.currentMatter=undefined;
+      this.dep.changed();
+      return '已准备'+(list.roster.original.length-list.roster.withdrawals.length)+'人版名单。';
+    }
+    if(isReplyWatchDelegation(text)){
+      const outgoing=this.outgoing.view(owner);
+      const invite=recent?.kind==='invitation'?this.invitations.get(owner,recent.id):undefined;
+      const anchor=invite?.outgoingAnchor??invite?.anchor;
+      const receipt=anchor ? outgoing.receipts.find(r=>r.status==='accepted'&&r.submission?.anchor===anchor)
+        ?? outgoing.receipts.find(r=>r.status==='accepted'&&r.submission?.anchor===invite?.anchor):undefined;
+      if(invite&&!receipt){
+        const result=this.outgoing.showStatus(owner,this.host.view(owner).messages,'either',anchor);
+        this.dep.changed();
+        return result;
+      }
+      if(this.replyWatches.offer(owner,text,this.host.view(owner).messages,outgoing,receipt?.id)){
+        this.dep.changed();
+        this.invitations.forgetCurrent(owner);
+        return '请核对回复范围和截止时间。';
+      }
+      if(invite){
+        if(voice)return '请核对收件人和回复来源。';
+        throw Error('请核对收件人和回复来源。');
+      }
+    }
+    const pending=this.pendingWatch?.owner===owner?this.pendingWatch:undefined;
+    if(pending){
+      const answer=pending.meeting?meetingSupplement(pending,text):undefined;
+      const updated=answer?{...pending,supplemented:[...pending.supplemented??[],answer]}:watchSupplement(pending,text);
+      if(updated){
+        this.invitations.forgetCurrent(owner);
+        this.pendingWatch=updated;this.dep.changed();return this.pendingSpeech(updated);
+      }
+    }
+    const proposal=watchRequest(owner,text);
+    if(proposal){
+      if(pending){
+        if(voice)return this.pendingSpeech(pending);
+        throw Error('请先核对上一条跟进安排。');
+      }
+      this.invitations.forgetCurrent(owner);
+      this.pendingWatch=proposal;
+      this.currentMatter=undefined;
+      this.dep.changed();
+      return this.pendingSpeech(proposal);
+    }
+    const item=await this.invitations.actionTurn(owner,requestId,text,current);
+    if(!current())throw changed();
+    if(item){
+      this.currentMatter={owner,target:{kind:'invitation',id:item.id},at:Date.now()};
+      if(this.voiceTurn?.requestId===requestId)this.voiceTurn.anchor=item.outgoingAnchor??item.anchor;
+      return item.summary||item.title;
+    }
+    if(voice&&outgoingDraftTurn(text))
+      this.outgoing.noteDialogueTurn(owner,this.host.view(owner).messages,text,requestId);
+    if(!outgoingReviewIntent(text)&&!outgoingStatusIntent(text))this.currentMatter=undefined;
+  }
+
   // Called only for direct user input from one of the two verified top frames.
   // A quoted file or model-generated message can never modify preferences.
   send(owner:string,requestId:string,text:string,dispatch:()=>void,options:{ref?:CompanionRef;chip?:Chip;materialToken?:string;allowPreference?:boolean}={}) {
@@ -290,6 +532,17 @@ export class CompanionService {
     const session=this.host.catalog.get(owner);
     if(this.host.catalog.has(requestId,owner))return;
     if(options.materialToken!==undefined && (options.ref||options.chip||!text.trim()))throw invalid();
+    if(options.materialToken&&options.allowPreference&&this.interactive(owner)){
+      const evidence=this.materials.rosterEvidence(owner,options.materialToken);
+      const item=this.rosterOnce.turn(owner,requestId,text,{samples:evidence.samples,current:evidence.current,evidenceCurrent:evidence.current,usableUntil:evidence.expires});
+      if(item){
+        this.materials.discard(owner,options.materialToken);
+        this.invitations.forgetCurrent(owner);
+        this.currentMatter=undefined;
+        this.dep.changed();
+        return;
+      }
+    }
     const directive=options.allowPreference&&preferenceDirective(text);
     const chip=options.materialToken!==undefined ? this.materials.claim(owner,options.materialToken)
       : options.ref?this.referenced(owner,options.ref):options.chip;
@@ -308,7 +561,10 @@ export class CompanionService {
       return;
     }
     if(review==='cancel'){this.cancelOutgoingReview(owner);return;}
-    if(outgoingDraftTurn(text))this.cancelOutgoingReview(owner);
+    if(outgoingDraftTurn(text)){
+      if(options.allowPreference&&!chip)this.outgoing.noteDialogueTurn(owner,this.host.view(owner).messages,text,requestId);
+      else this.cancelOutgoingReview(owner);
+    }
     if(directive&&!chip){
       if(directive.action==='forbid'){
         this.host.textMemory.forbid(directive.topic);
@@ -370,7 +626,7 @@ export class CompanionService {
     this.suspendSensing();
   }
   clear(owner:string) {
-    this.invalidate();this.outgoing.beforeClear(owner);this.events.clear(owner);this.watches.clear(owner);this.policy.clear(owner);
+    this.invalidate();this.clearActions(owner);this.outgoing.beforeClear(owner);this.events.clear(owner);this.watches.clear(owner);this.policy.clear(owner);
     this.boundOwner=undefined;this.picked.clear();this.senses=[];this.apps=undefined;
   }
   private sourceArgs(owner:string,kind:SourceKind,scope:string,guard:{signal:AbortSignal;check:()=>void}):CompanionSourceArgs{
@@ -386,7 +642,7 @@ export class CompanionService {
       companionSourceStillBound({host:this.host,owner,kind,scope,browser,projectCurrent,workVisible,
         workFiles:grant.workFiles},binding);
   }
-  private async read(owner:string,kind:SourceKind,guard:{signal:AbortSignal;check:()=>void},auto=false,objects?:string[]) {
+  private async read(owner:string,kind:SourceKind,guard:{signal:AbortSignal;check:()=>void},auto=false,objects?:string[],calendarEvidence?:CalendarEvidenceRequest,contacts=false) {
     const grant=this.policy.get(owner).grants[kind];
     const binding=this.events.binding(owner,kind);
     if(!grant.enabled||!binding||auto&&!grant.watch)throw Error('请先连接这个来源并指定允许范围。');
@@ -402,9 +658,20 @@ export class CompanionService {
     const failed:number[]=[];
     const issues:string[]=[];
     const samples=await readCompanionSource({...this.sourceArgs(owner,kind,grant.scope,{...guard,check}),binding,workFiles:grant.workFiles,
-      watchOnly, onIssue:(message,indices)=>{ issues.push(message);failed.push(...indices); }});
+      watchOnly, calendarEvidence, onIssue:(message,indices)=>{ issues.push(message);failed.push(...indices); }}).catch(error=>{
+        if(kind==='lark')this.contacts.clear();
+        throw error;
+      });
+    check();
+    if(contacts&&kind==='lark'&&this.interactive(owner)) {
+      await enrichLarkContactChoices(samples,guard.signal,check,
+        identity=>companionSourceBinding(owner,'lark',grant.scope,identity)===binding);
+      check();
+      this.contacts.record({owner,binding,grant},watchOnly??targets,samples);
+    }
     check();
     if (objects && failed.length) throw Error(issues[0]);
+    if(calendarEvidence)return samples;
     const checked=targets.flatMap((target,index)=>(!watchOnly||watchOnly.includes(target))&&!failed.includes(index)?[index]:[]);
     const status=issues.length?'部分来源不可用 · '+issues[0]:auto?'刚刚核对 · '+samples.length+' 条资料':
       '已核对 '+samples.length+' 条可读取的资料，未发给模型。';
@@ -486,6 +753,13 @@ export class CompanionService {
     return {owner,revision:this.policy.revision(owner),prefs,profiles:list,...this.preparations.monthlyUsage(owner),
       preparations:this.visible(owner),goals:this.goals.list(owner,true),restoredMatters:this.data.restoredMatters(owner),
       watches:this.watches.list(owner),
+      ...(this.interactive(owner) && {
+        contactChoices:this.contacts.choices(this.contactAccess(owner)),
+        rosterOnce:this.rosterOnce.list(owner),
+        invitations:this.invitations.view(owner),replyWatches:this.replyWatches.view(owner),
+        matterPauses:this.matterPauses.view(owner),
+        pendingWatch:this.pendingWatch?.owner===owner?this.pendingWatch:undefined,
+      }),
       alerts:[...this.events.list(owner,prefs).filter(a=>!a.target||!muted.has(a.target)),...preferenceReceipts(this.host.textMemory,owner)],
       busy:this.scheduler.busy,status:this.shortcutIssue||this.scheduler.status(owner),
       sourceChecks:this.scheduler.sourceChecks(owner),sourceStatus:this.scheduler.sourceStatus(owner),
@@ -505,12 +779,85 @@ export class CompanionService {
         check();this.settings(owner,c.patch);
         if(c.patch.proactive===true)this.scheduler.tick(owner,true);
         break;
+      case 'contactChoices':{
+        check();
+        if(!this.interactive(owner))throw changed();
+        const grant=this.policy.get(owner).grants.lark;
+        const allowed=authorizedLarkContactChats(grant);
+        const objects=c.objects??allowed;
+        if(!Array.isArray(objects)||!objects.length||objects.length>allowed.length||
+            new Set(objects).size!==objects.length||objects.some(id=>!allowed.includes(id)))throw changed();
+        const guard=this.senseGuard(owner,check);
+        await this.read(owner,'lark',{signal:AbortSignal.timeout(25_000),check:guard},false,objects,undefined,true);
+        guard();break;
+      }
+      case 'rosterOnce':
+        check();
+        if(!this.interactive(owner))throw changed();
+        this.rosterOnce.decide(owner,c.id,c.version,c.decision);
+        break;
+      case 'watchProposal': {
+        check();
+        if(!this.interactive(owner)||!c.text?.trim()||c.text.length>2000)throw invalid();
+        const ask=this.pendingWatch;
+        if(ask?.anchor!==c.anchor||ask&&ask.owner!==owner)throw changed();
+        const answer=ask?.meeting?meetingSupplement(ask,c.text):undefined;
+        const next=!ask ? watchRequest(owner,c.text) : answer ?
+          {...ask,supplemented:[...ask.supplemented??[],answer]} : watchSupplement(ask,c.text);
+        if(!next)throw Error('请先核对当前跟进安排。');
+        this.invitations.forgetCurrent(owner);
+        this.pendingWatch=next;
+        this.currentMatter=undefined;
+        break;
+      }
+      case 'dismissWatchProposal':
+        check();
+        if(this.pendingWatch?.owner===owner&&this.pendingWatch.anchor===c.anchor)this.pendingWatch=undefined;
+        break;
+      case 'invitationReply': case 'invitationEvidence': case 'invitationHold': case 'invitationResume':
+      case 'invitationRestore': case 'invitationCalendar':
+        check();
+        if(!this.interactive(owner))throw changed();
+        if(c.op==='invitationResume'&&this.matterPauses.held(owner,{kind:'invitation',id:c.id}))throw Error('请先核对暂停的步骤。');
+        const response=await this.invitations.command(owner,c);
+        if(c.op==='invitationEvidence'){
+          check();
+          return {...this.view(owner),invitationSource:response.invitationSource};
+        }
+        this.currentMatter={owner,target:{kind:'invitation',id:c.id},at:Date.now()};
+        break;
+      case 'replyWatch':
+        check();
+        if(!this.interactive(owner))throw changed();
+        if(c.action==='resume'){
+          const id=this.replyWatches.watchId(owner,replyInquiryAnchor(c.id));
+          if(id&&this.matterPauses.held(owner,{kind:'watch',id}))throw Error('请先核对暂停的步骤。');
+        }
+        this.replyWatches.command(owner,c);
+        break;
+      case 'matterPause':
+        check();
+        if(!this.interactive(owner))throw changed();
+        await this.matterPauses.command(owner,c);
+        this.currentMatter={owner,target:c.target,at:Date.now()};
+        break;
       case 'watchCreate':
       case 'watchUpdate': {
         check();
         if (this.deleting) throw changed();
         const duplicate=c.op==='watchCreate'&&this.watches.list(owner).some(item=>item.anchor===c.anchor);
+        if(c.op==='watchCreate'?isReplyWatchAnchor(c.anchor):this.replyWatches.owns(owner,c.id))throw invalid();
+        if(!duplicate&&c.op==='watchCreate'&&c.meeting){
+          for(const party of c.meeting.parties){
+            if(party.target?.kind==='lark'&&(!this.interactive(owner)||!party.sender||
+                !this.contacts.find(this.contactAccess(owner),party.target.object,party.sender)))throw Error('请重新核对联系人。');
+          }
+        }
+        if(c.op==='watchUpdate'&&c.action==='resume'&&this.matterPauses.held(owner,{kind:'watch',id:c.id}))
+          throw Error('请先核对暂停的步骤。');
         const item=this.watches.act(owner,c);
+        if(this.pendingWatch?.anchor===item.anchor)this.pendingWatch=undefined;
+        this.currentMatter={owner,target:{kind:'watch',id:item.id},at:Date.now()};
         const start=item.state==='active' && item.targets.length>0 &&
           (c.op==='watchCreate'||c.action==='resume'||c.action==='change');
         if (!duplicate) this.scheduler.watchChanged(owner,item.id,start);
@@ -666,6 +1013,12 @@ export class CompanionService {
           check();this.watches.edit(owner,c.id,c.version,c.op);break;
         }
         if(!this.visible(owner).some(item=>item.id===c.id))throw changed();
+        check();
+        try {
+          await this.preparations.verifyRecommendationSources(owner,c.id,c.version,
+            kind=>this.read(owner,kind,{signal:AbortSignal.timeout(25_000),check},true));
+          check();
+        }catch(error){this.dep.changed();throw error;}
         const result=this.preparations.adopt(owner,c.id,c.version,item=>{
           this.events.add(owner,{id:'adopt:'+item.id,category:'adoption',at:item.adoptedAt!,
             target:item.id,title:'已加入我的事项',text:'已采用',priority:'normal'});
@@ -716,6 +1069,7 @@ export class CompanionService {
         const view=this.view(owner);
         return {...view,outgoing:{...view.outgoing!,revisionText}};
       }
+      case 'outgoingFindRecipients':case 'outgoingChooseRecipient':case 'outgoingRestore':case 'outgoingDiscardCorrection':
       case 'outgoingInquiry':case 'outgoingSave':case 'outgoingPreview':case 'outgoingConfirm':
       case 'outgoingCancel':case 'outgoingVerify':case 'outgoingStop':
         check();
@@ -728,7 +1082,9 @@ export class CompanionService {
         break;
       default:throw invalid();
     }
-    this.check(owner);this.dep.changed();
+    this.check(owner);
+    if(c.op==='source'||c.op==='model'||c.op==='watchObjects'||c.op==='larkWatch')this.invitations.reconcile(owner);
+    this.dep.changed();
     return {...this.view(owner),...extra};
   }
   private prune(owner:string) {

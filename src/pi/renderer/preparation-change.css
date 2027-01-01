@@ -1,0 +1,23 @@
+.preparation-change { min-width: 0; overflow-wrap: anywhere; }
+
+.preparation-change__comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8em), 1fr));
+  gap: 6px 12px;
+  margin: 10px 0 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.preparation-change__comparison div {
+  background: var(--pa-light, var(--pi-paper));
+  border-radius: 8px;
+  padding: 7px 10px;
+}
+
+.preparation-change__comparison dt,
+.preparation-change small { color: var(--pi-secondary); }
+
+.preparation-change__comparison dd { margin: 0; }
+.preparation-change small { display: block; margin-block: 8px 12px; }
+.preparation-change details { margin-block: 10px; }
+.preparation-change summary { cursor: pointer; color: var(--pa-accent, var(--pi-brand)); }

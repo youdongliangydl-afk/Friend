@@ -1,4 +1,5 @@
 import { safeReadTargetPath, type Message, type View } from '../shared';
+import type { WorkCheckResult } from '../work-check-contract';
 import { ordinaryWorkDisplay, workProject } from './work-preview-model';
 
 export type IssueLocation = { path: string; line?: number; test: boolean };
@@ -207,6 +208,32 @@ export function checkEvidence(view: View, message: Message) {
 }
 
 export type CheckResult = ReturnType<typeof checkEvidence>;
+
+export function workCheckCaption(status: Status, version: WorkCheckResult | undefined, historical = false) {
+  if (status === 'running' || status === 'pending') return { text: status === 'running' ? '测试中' : '等待审批', state: status };
+  const past = status === 'passed' ? '当时通过' : status === 'failed' ? '当时未通过' : '';
+  if (historical || !version) {
+    const recorded = status === 'passed' ? '当时项目测试通过' :
+      status === 'failed' ? '当时项目测试未通过' : status === 'timeout' ? '当时测试超时' : '检查记录';
+    return { text: recorded, state: 'historic' };
+  }
+  if (version?.status === 'current') return { text: '本版通过', state: 'passed' };
+  if (version?.status === 'failed') return { text: '本版未通过', state: 'failed' };
+  const current = version.status === 'stale' ? '文件已变更' : '本版无法确认';
+  return {
+    text: [past, current].filter(Boolean).join(' · ') || '检查记录',
+    state: version.status,
+  };
+}
+
+export function workCheckScope(result: WorkCheckResult | undefined) {
+  if (result?.status !== 'current' && result?.status !== 'failed') return;
+  const reading = result.measurement;
+  if (!reading) return '项目测试';
+  const { width, height, actual, expected } = reading;
+  const operator = { '>=': '≥', '<=': '≤', '<': '<', '>': '>', '=': '' }[expected.operator];
+  return `${width} × ${height} px · 实测 ${actual.value} ${actual.unit} / 目标 ${operator}${expected.value} ${expected.unit}`;
+}
 
 /** Match a specific test in the pending-effects ledger, never the nearest timestamp. */
 export function pendingCheck(view: View, operation: NonNullable<View['unresolved']>[number]) {

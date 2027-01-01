@@ -1,22 +1,22 @@
-import * as undici from 'undici';
-
 // Use one Fetch implementation for web tool URLs and the HTTP dispatcher.
 // Mixing versions can drop MIME headers or bypass gzip decoding on Node 26.
 // Keep native Request objects and injected transports on their own implementation.
 // Undici and DOM declare different iterator types for the same headers API.
-const http = undici as unknown as Pick<typeof globalThis, 'fetch' | 'Headers' | 'Response'>;
-
+type Http = Pick<typeof globalThis, 'fetch' | 'Headers' | 'Response'>;
 const initialFetch = globalThis.fetch;
-function transportFor(input: RequestInfo | URL) {
-  return input instanceof Request || globalThis.fetch !== initialFetch ? globalThis : http;
+function useHost(input: RequestInfo | URL) {
+  return input instanceof Request || globalThis.fetch !== initialFetch;
 }
 
-export const webTransport: typeof fetch = (input, init) => transportFor(input).fetch(input, init);
+// Keep the dependency visible to the packager without loading it on every worker start.
+const webHttp = () => import('undici') as unknown as Promise<Http>;
+export const webTransport: typeof fetch = async (input, init) =>
+  (useHost(input) ? globalThis : await webHttp()).fetch(input, init);
 
 /** Keep the shared public URL / redirect validation while normalizing structured API responses. */
 export function structuredTransport(transport?: typeof fetch): typeof fetch {
   return async (input, init) => {
-    const { fetch, Headers, Response } = transport ? globalThis : transportFor(input);
+    const { fetch, Headers, Response } = transport || useHost(input) ? globalThis : await webHttp();
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
     // These endpoints produce machine-readable feeds. Request identity encoding so incorrectly
     // labelled intermediary compression does not turn binary bytes into invalid UTF-8.

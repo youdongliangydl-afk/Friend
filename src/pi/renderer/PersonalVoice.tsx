@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import type { VoiceActionRequest,VoiceSignal,VoiceReference,VoiceControlsResult } from '../personal-voice-contract';
+import type { VoiceActionRequest,VoiceSignal,VoiceReference,VoiceControlsResult,VoiceInvitationTarget } from '../personal-voice-contract';
 import type { DeliveryReaderHandle } from './DeliveryReader';
 import type { ReaderEntry } from './delivery-reader';
 import { VoicePrompt, returnToDraft } from './VoicePrompt';
@@ -36,6 +36,7 @@ function timeLabel(seconds:number){return String(Math.floor(seconds/60)).padStar
 export function usePersonalVoice(opts:Options) {
   const latest=useRef(opts);latest.current=opts;
   const current=useRef<Keys|undefined>(undefined);
+  const invitationCall=useRef(false);
   const pendingNav=useRef('');
   const [lookup,checking]=useState<{ticket:string;title:string}>();
   const [reader,setReader]=useState<ReaderEntry>();
@@ -44,17 +45,18 @@ export function usePersonalVoice(opts:Options) {
   const [error,fail]=useState('');
   const [focus,setFocus]=useState(false);
   const [notice,setNotice]=useState(false);
+  const [invitation,setInvitation]=useState<VoiceInvitationTarget>();
   // Omitting the displayed reference applies only to this call. The separate
   // file reply and the original message draft remain editable when it ends.
   const omitted=useRef<string | undefined>(undefined);
-  const reference=()=>omitted.current && omitted.current===latest.current.scopeKey ? {} : latest.current.scope();
+  const reference=()=>invitationCall.current||(omitted.current&&omitted.current===latest.current.scopeKey) ? {} : latest.current.scope();
   const level=useRef(0);
   const [startAt,setStartAt]=useState(0);
   const [seconds,elapsed]=useState(0);
   const [retry,retryText]=useState('');
   const scope=()=>{
     const base=reference();
-    if(!reader || (base.fileRef && base.taskId===reader.taskId &&
+    if(invitationCall.current||!reader || (base.fileRef && base.taskId===reader.taskId &&
         base.fileRef.path===reader.file?.path && base.fileRef.version===reader.file.version))return base;
     return {taskId:reader.taskId};
   };
@@ -67,10 +69,11 @@ export function usePersonalVoice(opts:Options) {
   };
   useLayoutEffect(()=>{
     const owner=opts.owner;
-    set(undefined);setManual('');fail('');setFocus(false);setNotice(false);setReader(undefined);retryText('');omitted.current=undefined;
+    set(undefined);setManual('');fail('');setFocus(false);setNotice(false);setInvitation(undefined);setReader(undefined);retryText('');omitted.current=undefined;
     if(!owner||!window.friendPi.voiceEvent)return;
     const release=()=>{
       const keys=current.current;current.current=undefined;
+      invitationCall.current=false;
       pendingNav.current='';
       if(keys)void window.friendPi.personalVoice({...keys,op:'close'}).catch(()=>{});
     };
@@ -83,7 +86,7 @@ export function usePersonalVoice(opts:Options) {
           set(e);
           if(e.mode==='transcribing')pendingNav.current='';
           if(e.mode==='muted'||e.mode==='offline'||e.mode==='ending'){pendingNav.current='';level.current=0}
-          if(e.mode==='ended'||e.mode==='error'){current.current=undefined;pendingNav.current='';setManual('');setFocus(false);level.current=0}
+          if(e.mode==='ended'||e.mode==='error'){current.current=undefined;invitationCall.current=false;pendingNav.current='';setManual('');setFocus(false);level.current=0}
           break;
         case 'manual':
           setManual(e.text ?? '');
@@ -147,16 +150,17 @@ export function usePersonalVoice(opts:Options) {
   async function begin(omitReference=false){
     const ownerId=opts.owner;
     if(!notice||current.current||!ownerId||latest.current.owner!==ownerId||opts.scopeKey!==latest.current.scopeKey)return;
-    if(!navigator.onLine){setNotice(false);fail('网络未连接，请恢复后再开启。');return}
+    if(!navigator.onLine){setNotice(false);setInvitation(undefined);fail('网络未连接，请恢复后再开启。');return}
     omitted.current=omitReference ? opts.scopeKey : undefined;
     const token=crypto.randomUUID();
     const keys=current.current={ownerId,token};
-    fail('');setNotice(false);setStartAt(Date.now());elapsed(0);setFocus(false);
+    invitationCall.current=!!invitation;
+    fail('');setNotice(false);setInvitation(undefined);setStartAt(Date.now());elapsed(0);setFocus(false);
     set({...keys,type:'state',mode:'starting',label:'正在准备通话'});
     try{
-      await window.friendPi.personalVoice({...keys,op:'start',reference:getScope.current()});
+      await window.friendPi.personalVoice({...keys,op:'start',...(invitation?{invitation}:{reference:getScope.current()})});
     }catch(e){
-      if(keys===current.current){current.current=undefined;set(undefined);fail(message(e)??'请重新开始。')}
+      if(keys===current.current){current.current=undefined;invitationCall.current=false;set(undefined);fail(message(e)??'请重新开始。')}
     }
   }
   async function draft(){
@@ -177,15 +181,20 @@ export function usePersonalVoice(opts:Options) {
       void window.friendPi.personalVoice({...keys,op:'navigated',ticket:lookup.ticket,result:'cancelled'}).catch(()=>{});
     },
   } : undefined;
-  return {state,active,manual,focus,error,notice,retry,level,seconds,call,draft,privateStep:opts.privateStep,
+  return {state,active,manual,focus,error,notice,invitation,retry,level,seconds,call,draft,privateStep:opts.privateStep,
     ...(opening && {opening}),
     revealChat() { latest.current.reader.current?.close(); setFocus(false); },
     setFocus: (value: boolean) => {
       if (value && reader) latest.current.reader.current?.close();
       setFocus(value);
     },
-    start:()=>{if(!current.current)setNotice(true)},begin,
-    dismiss:()=>{fail('');retryText('');setNotice(false);if(!active)set(undefined)},
+    start:()=>{if(!current.current&&!notice){setInvitation(undefined);setNotice(true)}},begin,
+    startInvitation:(target:VoiceInvitationTarget)=>{
+      if(current.current)return;
+      latest.current.reader.current?.close();
+      setInvitation(target);setNotice(true);
+    },
+    dismiss:()=>{fail('');retryText('');setNotice(false);setInvitation(undefined);if(!active)set(undefined)},
     reader,setReader,settings:opts.settings};
 }
 export type CallModel=ReturnType<typeof usePersonalVoice>;
@@ -258,13 +267,13 @@ type Prompt = {
 
 function PersonalPrompt({call,prompt}:{call:CallModel;prompt?:Prompt}) {
   const [omit, withoutReference] = useState(false);
-  const reference = prompt?.reference;
+  const reference = call.invitation ? undefined : prompt?.reference;
   const keep = [
     prompt?.draft && '1 份草稿',
     prompt?.attachments && prompt.attachments + ' 个附件',
   ].filter(Boolean).join('和');
   const model = prompt?.model || '当前模型';
-  const title = reference && !omit ? '通话里接着问' : keep ? '开始语音通话？' : '和个人助理通话';
+  const title = call.invitation ? '口述补充' : reference && !omit ? '通话里接着问' : keep ? '开始语音通话？' : '和个人助理通话';
   return <VoicePrompt className="pv-notice" label={title}
     disabled={prompt?.disabled || (!omit && reference?.invalid)}
     cancel={()=>{call.dismiss();returnToDraft(prompt?.input.current ?? null)}}
@@ -277,14 +286,15 @@ function PersonalPrompt({call,prompt}:{call:CallModel;prompt?:Prompt}) {
       <button type="button" onClick={()=>withoutReference(!omit)}>{omit?'恢复引用':'不带引用'}</button>
     </div>}
     {keep && <div className="pv-preflight">{keep}留在输入框，不随通话发送。</div>}
-    <p>在本机转写。说完一句，文字{reference&&!omit?'会连同'+(reference.file?'这版文件':'事项')+'的引用':''}发给 {model}，回复会读出。<br/>操作电脑需单独授权。挂断后停止收音和前台操作，后台工作继续。</p>
+    {call.invitation ? <p>在本机转写。首句补充这份邀约，后续通话使用 {model}。</p> :
+      <p>在本机转写。说完一句，文字{reference&&!omit?'会连同'+(reference.file?'这版文件':'事项')+'的引用':''}发给 {model}，回复会读出。<br/>操作电脑需单独授权。挂断后停止收音和前台操作，后台工作继续。</p>}
   </VoicePrompt>;
 }
 
 export function VoiceBar({call,floating=false,prompt}:{call:CallModel;floating?:boolean;prompt?:Prompt}){
   return <>
     {!floating && !call.focus && !call.reader && <div data-freefall-dock="" />}
-    {call.notice && !floating ? <PersonalPrompt key={prompt?.reference?.id} call={call} prompt={prompt}/> :
+    {call.notice && !floating ? <PersonalPrompt key={call.invitation?.id??prompt?.reference?.id} call={call} prompt={prompt}/> :
       <VoiceContent call={call} floating={floating}/>}
   </>;
 }
@@ -319,7 +329,7 @@ function VoiceContent({call,floating}:{call:CallModel;floating:boolean}){
     <div className="pv-row">
       {muted||busy?<Glyph icon="muted"/>:<Meter call={call} big={false}/>}
       {state.mode==='waiting' && !big && !floating && <span hidden className="pv-request-wave"><Glyph icon="wave"/></span>}
-      <strong>{state.mode==='waiting'?'已听到你的请求':state.label}</strong><time>{timeLabel(call.seconds)}</time>
+      <strong>{state.mode==='waiting'&&state.label==='已提交'?'已听到你的请求':state.label}</strong><time>{timeLabel(call.seconds)}</time>
       {state.mode==='transcribing'&&<small className="pv-wait">还没提交</small>}
       {!big && controls}
     </div>
@@ -327,7 +337,7 @@ function VoiceContent({call,floating}:{call:CallModel;floating:boolean}){
     {big&&!busy&&!muted&&<Meter call={call} big/>}
     {call.opening ? <div className="pv-lookup" role="status"><span>{call.opening.title}</span>
       <button type="button" onClick={call.opening.cancel}>取消打开</button></div> :
-      (error || state.subtitle || speaking || muted) && <VoiceCaption key={state.mode} speaking={speaking} transcribing={state.mode==='transcribing'}
+      (error || state.subtitle || speaking || muted) && <VoiceCaption speaking={speaking} transcribing={state.mode==='transcribing'}
       text={error||state.subtitle||(speaking?'正在朗读…':'麦克风已关。')}/>}
     {big && controls}
     {(manual||call.retry)&&<div className="pv-check"><b>请在屏幕上核对 · 尚未执行</b><p>{manual||call.retry}</p>

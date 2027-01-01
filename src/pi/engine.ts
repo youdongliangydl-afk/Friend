@@ -1,3 +1,5 @@
+import { EditSeries } from './edit-series';
+import { requestDescriptions } from './tool-descriptions';
 import { NestedBatchReads } from './delivery-batch-source';
 import { assertWorkMode, builtinMode, fullToolMode, modeRemoteAllowed, modeToolChoices } from './mode-types';
 import { compactCheckpointEvidence, compactReadEvidence } from './read-evidence';
@@ -39,6 +41,8 @@ import { workVoiceKind, workVoiceToolAllowed, type WorkVoiceKind } from './work-
 import { recoveryReviewTools } from './review-interruption';
 import { reviewContext } from './review-history';
 import { hasWaitFields, isolateWaitReport } from './wait-report';
+import { projectShellHistory } from './shell-projection';
+import { projectValidationError } from './validation-projection';
 import { requestProjection } from './request-projection';
 import { DeliveryReview } from './completion-review';
 import { AdvisorRuntime } from './advisor-runtime';
@@ -92,6 +96,8 @@ export function assistantAllowedTools(generativeUI: boolean | undefined, academi
 export class PiEngine {
   private session!: AgentSession;
   private readonly tools: ToolDefinition[];
+  private readonly editSeries?: EditSeries;
+  private readonly describe: ReturnType<typeof requestDescriptions>;
   private readonly advisor?: AdvisorRuntime;
   private readonly usage?: ProviderUsage;
   private readonly delivery?: DeliveryReview;
@@ -296,7 +302,12 @@ export class PiEngine {
       await this.waitForAnswer({
         type: 'toolEffect', id: randomUUID(), revision: this.approvalRevision, command,
       }, signal) as EffectReply);
+    if (checkWork && this.workMode==='normal' && !init.projectTransfer && !init.projectExecution &&
+        !init.handoffPermissions && !init.remote?.some(t=>t.name==='read' || t.name==='edit') &&
+        !this.disabledTools.has('read') && !this.disabledTools.has('edit'))
+      this.editSeries = new EditSeries(() => this.approvalRevision);
     this.tools = createPiTools({
+      editSeries: this.editSeries,
       effect,
       captureBatchRead: this.delegatedBatch && this.sandboxEnabled
         ? this.batchReads.capture.bind(this.batchReads) : undefined,
@@ -399,6 +410,7 @@ export class PiEngine {
       },
     });
     if (this.disabledTools.size) this.tools = this.tools.filter((tool) => !this.disabledTools.has(tool.name));
+    this.describe = requestDescriptions(this.tools, init.remote);
     this.planNames = new Set(this.tools.map((tool) => tool.name).filter(permittedInPlan));
     if (this.advisor?.tool) {
       this.tools.push(this.advisor.tool);
@@ -801,14 +813,22 @@ export class PiEngine {
       content: jobFeedbackContext(failures, false), timestamp: Date.now(),
     });
     // Keep the receipt out of provider adapters and third-party context projections.
-    let visible = projected.flatMap((message): typeof projected => {
+    const model = this.session.model;
+    const supported = this.editSeries && !this.report && !this.recoveryReview && !this.jobWake &&
+      !this.workVoice && model?.api==='openai-completions' && model.provider!=='friend-mmx';
+    const requested = supported ? this.editSeries!.history.project(projected,model) : projected;
+    let visible = projectShellHistory(requested).flatMap((message, index, history): typeof projected => {
+      if (message.role === 'system') return [this.describe(message,!!supported)];
+      if (message.role === 'toolResult' && message.isError && message.toolName !== 'codemode')
+        return [projectValidationError(history, index, message)];
       if (message.role === 'toolResult' && message.toolName === 'codemode' &&
           message.details && typeof message.details === 'object' && 'batchEvidence' in message.details) {
         const { batchEvidence: _, ...details } = message.details;
         return [{ ...message, details }];
       }
-      if (message.role === 'assistant' && 'forestContext' in message) {
-        const { forestContext: _, ...assistant } = message;
+      if (message.role === 'assistant' && ('forestContext' in message || 'forestEditGroup' in message)) {
+        const { forestContext: _, forestEditGroup: _group, ...assistant } = message as typeof message &
+          {forestContext?:unknown; forestEditGroup?:unknown};
         return [assistant];
       }
       if (message.role !== 'user' || !('forestInput' in message)) return [message];
@@ -819,9 +839,14 @@ export class PiEngine {
       visible = compactReadEvidence(visible, this.delegatedReads);
       if (this.ptcRecovery) visible = compactCheckpointEvidence(visible);
     }
+    const baseline = this.editSeries?.source(visible);
     return {
       messages: visible,
-      beforeStream: (context, options) => {
+      beforeStream: (context, options, onReply) => {
+        if (supported && onReply && getCurrentTools(context.messages).some(t=>t.name==='edit' &&
+            'properties' in t.parameters && t.parameters.properties && typeof t.parameters.properties==='object' &&
+            'edits' in t.parameters.properties))
+          onReply(this.editSeries!.bind(baseline,projected));
         // Check the final request after Pi resolves loadouts and other extension output.
         this.checkReplyRoom?.(context.messages);
         if (failures.length) {
@@ -917,6 +942,7 @@ export class PiEngine {
       this.jobReceipts.clear();
       // Inputs carrying temporary permissions or live context need their own
       // revalidation. An idle notification cannot restore those grants.
+      // Direct Work memory is also rechecked, but is dropped when this turn settles.
       this.jobWakeAllowed = !!input && !input.internal && !input.recheckContext && !input.taskOrigin &&
         !input.noTerminal && !input.mmxInteractive;
       this.plans?.begin(input?.internal ? undefined : this.redact(item?.text ?? ''));
@@ -927,7 +953,7 @@ export class PiEngine {
       this.delivery?.begin(entry.id);
       this.taskContext = undefined;
       this.companionData = input?.companionData ?? [];
-      this.companionContextRequestId = input?.recheckContext ? input.id : undefined;
+      this.companionContextRequestId = input?.recheckContext || input?.recheckWorkMemory ? input.id : undefined;
       if (input) {
         this.applyToolScope(input);
         // A queued follow-up can have arrived before a steer. Never roll the version back.
@@ -1598,7 +1624,8 @@ export class PiEngine {
     this.usage?.bind(input.type === 'send' ? input : undefined);
     this.captureQuota();
     this.companionData = input.type === 'send' ? input.companionData ?? [] : [];
-    this.companionContextRequestId = input.type === 'send' && input.recheckContext ? input.id : undefined;
+    this.companionContextRequestId = input.type === 'send' && (input.recheckContext || input.recheckWorkMemory)
+      ? input.id : undefined;
     this.autoCompacted = false;
     this.settled = false;
     this.failure = undefined;

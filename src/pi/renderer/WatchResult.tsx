@@ -6,6 +6,7 @@ import { useWatchAction, WatchAuthor, WatchProposal, WatchScope, watchUpdate, ty
 import { reviewableDrafts, watchDraft, type WatchCard, type WatchEdit } from './personal-watch';
 import { MeetingProposal } from './MeetingProposal';
 import { MeetingCard } from './MeetingCard';
+import { PersonalRosterDraft } from './PersonalRosterDraft';
 import type { usePreparationGallery } from './preparation-gallery';
 
 type CardProps = WatchProps & {
@@ -72,6 +73,21 @@ function Evidence({ sources, reply }: { sources: WatchResult['evidence']; reply?
   </div>;
 }
 
+export function ReplyDeadline({ result, now, active }: { result: WatchResult; now: number; active: boolean }) {
+  const deadline = result.replyDeadline;
+  if (!deadline) return null;
+  if (deadline.at === undefined) return <div className="watch-reply-deadline">
+    <span>「{deadline.quote}」</span><small>{deadline.uncertain === 'time' ? '时间待核对' : '日期待核对'}</small>
+  </div>;
+  const due = deadline.at;
+  const late = now >= due;
+  const reminding = active && !late && result.replyReminderAt !== undefined;
+  return <div className="watch-reply-deadline" role={reminding ? 'status' : undefined}>
+    <span>答复期限 <time dateTime={new Date(due).toISOString()}>{goalWhen(due)}</time></span>
+    {reminding ? <small>还有 {Math.ceil((due - now) / 60_000)} 分钟</small> : late && <small>已到期</small>}
+  </div>;
+}
+
 function Preview({ item, pending, adopt, ignore, back, revise, canIgnore, previous }: {
   item: Preparation; pending: boolean; canIgnore: boolean; adopt: () => void;
   ignore: () => void; back: () => void; revise: () => void; previous?: Preparation;
@@ -112,12 +128,16 @@ function ResultCard({ watch, view, run, gallery, revise, onOpen }: CardProps & {
   const { act, pending, error } = useWatchAction({ view, run });
   const origin = useRef<HTMLButtonElement>(null);
   const result = watch.result;
-  if (!result || result.dismissed) return null;
+  const roster = watch.roster && <PersonalRosterDraft key={watch.roster.fingerprint}
+    view={view} run={run} watch={watch} roster={watch.roster}/>;
+  if (!result || result.dismissed) return roster;
   const reply = result.kind === 'reply';
   const visible = reviewableDrafts(watch, gallery.now).filter(d => d !== gallery.hidden);
   const selected = visible.find(item => item.id === selection?.id && item.version === selection.version);
   const hidden = gallery.hidden?.watchId === watch.id ? gallery.hidden : undefined;
   const editable = watch.deadline > gallery.now && (watch.state === 'active' || watch.state === 'paused');
+  const reminding = watch.state === 'active' && result.replyReminderAt !== undefined &&
+    result.replyDeadline?.at !== undefined && result.replyDeadline.at > gallery.now;
   const latest = selection && visible.find(item => item.id === selection.id);
   function choose(item: Preparation) {
     if (item.state === 'ready' && item.expires <= Date.now()) return;
@@ -129,9 +149,15 @@ function ResultCard({ watch, view, run, gallery, revise, onOpen }: CardProps & {
     requestAnimationFrame(() => origin.current?.focus({ preventScroll: true }));
   }
   return <>
-    {reply && <p className="watch-answer">{result.summary}</p>}
+    {roster}
     <div className="watch-event-card" aria-busy={pending}>
-      {!reply && <ChangeHeadline result={result}/>}
+      {reply && <header className="watch-reply-head">
+        <ReplyDeadline result={result} now={gallery.now} active={watch.state === 'active'}/>
+        <strong>{result.summary}</strong>
+      </header>}
+      {!reply && (watch.condition
+        ? <header className="watch-reply-head"><strong>{result.summary}</strong></header>
+        : <ChangeHeadline result={result}/>)}
       <div className="watch-bottom">
         {reply ? <Evidence sources={result.evidence} reply/> : result.comparison?.details}
         <div className="watch-actions">
@@ -141,12 +167,14 @@ function ResultCard({ watch, view, run, gallery, revise, onOpen }: CardProps & {
             onClick={event => { origin.current = event.currentTarget; choose(item); }}>
             看{item.title}
           </button>)}
-          {!visible.length && !hidden && <span role="status">成果已到期</span>}
+          {!visible.length && !hidden && !watch.condition && <span role="status">成果已到期</span>}
           {editable && (reply ? <>
+            {reminding && <button type="button" className="companion-button" disabled={pending}
+              onClick={() => void act(watchUpdate(watch, 'snoozeReply'))}>暂时不用</button>}
             <button type="button" className="companion-button" disabled={pending}
               onClick={() => void act(watchUpdate(watch, 'handled'))}>我已处理</button>
-            <button type="button" className="companion-button is-plain" disabled={pending}
-              onClick={() => void act(watchUpdate(watch, 'stop'))}>停止跟进</button>
+            {!reminding && <button type="button" className="companion-button is-plain" disabled={pending}
+              onClick={() => void act(watchUpdate(watch, 'stop'))}>停止跟进</button>}
           </> : <button type="button" className="companion-button is-plain" disabled={pending || !!hidden}
             onClick={() => void act(watchUpdate(watch, 'dismiss'))}>暂时不用</button>)}
         </div>

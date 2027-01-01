@@ -29,6 +29,7 @@ if (executablePath) test('Work search, find, schedules and terminal overview kee
       import { ScheduleDirectory } from './ScheduleDirectory';
       import { ConversationFinder } from './ConversationFinder';
       import { WorkTerminals } from './WorkTerminals';
+      import { setTerminalLayout, terminalOwnerKey } from './work-terminal-layout';
       const visits = new WorkVisits();
       visits.remember('chat:2');
       visits.remember('chat:0');
@@ -58,15 +59,20 @@ if (executablePath) test('Work search, find, schedules and terminal overview kee
         const [index,change] = useState(0);
         const [valid,allow] = useState(true);
         const current = sessions[index];
+        const [layouts, setLayouts] = useState(() => setTerminalLayout(new Map(), sessions[0], { visibility:'open' }));
+        const open = (index) => {
+          change(index);
+          setLayouts(previous => setTerminalLayout(previous, sessions[index], { visibility:'open' }));
+        };
         return <div style={{width:650}}>
-          <button onClick={()=>change(0)}>会话甲</button>
-          <button onClick={()=>change(1)}>会话乙</button>
+          <button onClick={()=>open(0)}>会话甲</button>
+          <button onClick={()=>open(1)}>会话乙</button>
           <button onClick={()=>allow(false)}>归档甲</button>
           <button onClick={()=>listeners.forEach(fn=>fn('0','data','local-only'))}>甲输出</button>
-          <WorkTerminals sessions={valid?sessions:sessions.slice(1)}
+          <WorkTerminals sessions={valid?sessions:sessions.slice(1)} layouts={layouts}
             slot={slot} current={current} hidden={false} shortcut="" codeFont="system" codeSize={13}
             onHide={()=>{}} onClose={()=>{}}/>
-          <div ref={setSlot} key={current.id} data-terminal-owner={current.id} className="pi-work-terminal-slot"/>
+          <div ref={setSlot} key={current.id} data-terminal-owner={terminalOwnerKey(current)} className="pi-work-terminal-slot"/>
         </div>
       }
       function App() {
@@ -185,13 +191,13 @@ if (executablePath) test('Work search, find, schedules and terminal overview kee
   assert.equal(await view.evaluate(node => node.scrollTop), top);
   await page.getByRole('button', { name: '交互终端测试' }).click();
   const calls = () => page.locator('body').getAttribute('data-calls');
-  await page.locator('[data-terminal-owner="0"] .pi-terminal-status.ready').waitFor();
+  await page.locator('[data-terminal-owner]').locator('.pi-terminal-status.ready').waitFor();
   await page.getByRole('button', { name: '会话乙' }).click();
-  await page.locator('[data-terminal-owner="1"] .pi-terminal-status.ready').waitFor();
+  await page.locator('[data-terminal-owner]').locator('.pi-terminal-status.ready').waitFor();
   await page.getByRole('button', { name: '甲输出' }).click();
   assert.equal(await page.getByText('local-only').count(), 0);
   await page.getByRole('button', { name: '会话甲' }).click();
-  await page.locator('[data-terminal-owner="0"] .xterm-rows').getByText('local-only').first().waitFor();
+  await page.locator('[data-terminal-owner]').locator('.xterm-rows').getByText('local-only').first().waitFor();
   assert.equal(await calls(), 'start0,start1,');
   await page.getByRole('button', { name: '会话乙' }).click();
   await page.getByRole('button', { name: '归档甲' }).click();

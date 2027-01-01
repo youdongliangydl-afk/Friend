@@ -9,14 +9,14 @@ const text = (maxLength: number) => Type.String({ minLength: 1, maxLength });
 const number = Type.Number({ minimum: -MAX_NUMBER, maximum: MAX_NUMBER });
 const unit = Type.Optional(text(32));
 const columnSchema = Type.Object(
-  { label: text(64), type: Type.Union([Type.Literal('text'), Type.Literal('number')]), unit },
+  { label: text(64), type: Type.Enum(['text', 'number'], { type: 'string' }), unit },
   strict,
 );
 const cellSchema = Type.Union([Type.String({ maxLength: MAX_GENERATED_CELL_CHARS }), number, Type.Null()]);
 const tableFields = {
   columns: Type.Array(columnSchema, { minItems: 1, maxItems: 8 }),
   rows: Type.Array(Type.Array(cellSchema, { minItems: 1, maxItems: 8 }), { minItems: 1, maxItems: 50 }),
-  view: Type.Optional(Type.Union([Type.Literal('table'), Type.Literal('bar'), Type.Literal('line')])),
+  view: Type.Optional(Type.Enum(['table', 'bar', 'line'], { type: 'string' })),
 };
 const sliderId = Type.String({ pattern: '^[A-Za-z][A-Za-z0-9_]{0,31}$' });
 const sliderSchema = Type.Object(
@@ -56,7 +56,7 @@ const headings = { title: text(120), description: Type.Optional(text(600)) };
 // The two strict variants below also enforce which nested fields belong to each kind.
 export const generatedUISchema = Type.Object(
   {
-    kind: Type.Union([Type.Literal('table'), Type.Literal('calculator')]),
+    kind: Type.Enum(['table', 'calculator'], { type: 'string' }),
     ...headings,
     columns: Type.Optional(tableFields.columns),
     rows: Type.Optional(tableFields.rows),

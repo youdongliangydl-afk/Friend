@@ -15,6 +15,7 @@ private func leaf(_ url:URL) -> Data? {
 
 final class FriendBridge {
     private let socketFD:Int32
+    let hostPid: pid_t
     init?(){
         let env=ProcessInfo.processInfo.environment
         guard let path=env["FRIEND_CU_SOCKET"],path.hasPrefix("/tmp/friend-cu-"),path.utf8.count<100,
@@ -42,6 +43,7 @@ final class FriendBridge {
               let cert=leaf(hostURL),leaf(bundle)==cert else {return nil}
         signal(SIGPIPE,SIG_IGN)
         socketFD=fd
+        hostPid=pid
         accepted=true
         let pipe=FileHandle(fileDescriptor:fd,closeOnDealloc:false)
         pipe.write(Data((token+"\n").utf8))

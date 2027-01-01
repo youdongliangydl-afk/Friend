@@ -425,6 +425,44 @@
   font-size: 12.5px;
   font-weight: 400;
 }
+.pg-content .pg-resume {
+  color: var(--pi-secondary);
+}
+.pg-project-chooser {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  gap: 12px;
+  margin: 4px 26px 4px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--pi-line);
+}
+.pg-project-chooser > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  min-width: 0;
+  gap: 3px 10px;
+}
+.pg-project-chooser strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 550;
+}
+.pg-project-chooser [role='status'] {
+  color: var(--pi-secondary);
+  font-size: 12.5px;
+}
+.pi-global-search .pg-project-chooser button {
+  flex: none;
+  padding: 4px 8px;
+}
+.pi-global-search .pg-project-chooser button:hover {
+  background: var(--pi-surface);
+}
 .pg-meta {
   margin-left: auto;
   max-width: 36%;
@@ -465,5 +503,17 @@
   }
   .pg-query input {
     font-size: 15px;
+  }
+}
+@media (max-width: 460px) {
+  .pg-categories {
+    padding-inline: 18px;
+    gap: 4px;
+  }
+  .pg-categories [role='tablist'] {
+    gap: 2px;
+  }
+  .pg-categories button {
+    padding-inline: 6px;
   }
 }

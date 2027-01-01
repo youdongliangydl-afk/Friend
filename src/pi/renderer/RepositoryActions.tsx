@@ -8,6 +8,7 @@ import { CommitDiff, CommitList, FileDiff, gitError, ReadState, useRepositoryRea
 import {
   groupChanges, pushRequest, relevantHooks, reviewedWrite, stageFile, type FileChoice, type FileSide,
 } from './work-repository-model';
+import { stagedChange, stagedScope, type StagedScope } from './work-repository-memory';
 
 export type Repository = { status: WorkGitStatus; branches: WorkGitBranch[]; remotes: string[] };
 export type ReviewProps = {
@@ -75,27 +76,56 @@ export function FileRows({ files, side, choice, select, act, disabled }: {
   })}</>;
 }
 
-export function CommitReview(props: ReviewProps & { message: string; edit: (value: string) => void }) {
-  const { repository: { status }, message, edit, disabled, id } = props;
+export function CommitReview(props: ReviewProps & {
+  message: string; edit: (value: string) => void; originalScope?: StagedScope;
+}) {
+  const { repository: { status }, message, edit, disabled, id, originalScope } = props;
   const [choice, select] = useState<FileChoice>();
+  const [checking, setChecking] = useState(false);
+  const [checked, setChecked] = useState(false);
+  const [ready, setReady] = useState(false);
   const { staged, unstaged } = groupChanges(status.changes);
   const conflict = unstaged.some(c => c.kind === 'unmerged');
+  const changed = stagedChange(originalScope, stagedScope(status));
+  const needsReview = !!changed && !checked;
+  function show(next?: FileChoice) {
+    setReady(false);
+    select(next);
+  }
   return <>
     <h2>提交到本机</h2>
     <div className="pwr-row"><strong>已暂存 · {staged.length} 个文件</strong>
-      {staged.length > 0 && <button className="pwr-link" onClick={() => select(choice ? undefined :
+      {staged.length > 0 && <button className="pwr-link" disabled={disabled} onClick={() => show(choice ? undefined :
         { side: 'staged', path: staged[0].path })}>{choice ? '收起差异' : '查看差异'}</button>}
     </div>
-    <div className="pwr-box"><FileRows files={staged} side="staged" choice={choice} select={select} disabled={disabled}/></div>
+    <div className="pwr-box"><FileRows files={staged} side="staged" choice={choice} select={show} disabled={disabled}/></div>
+    {needsReview && <p role="status" className="pwr-status">
+      {changed.added.length > 0 && '新增 ' + changed.added.map(path => '「' + path + '」').join('、')}
+      {changed.added.length > 0 && changed.removed.length > 0 && ' · '}
+      {changed.removed.length > 0 && '移除 ' + changed.removed.map(path => '「' + path + '」').join('、')}
+      {!changed.added.length && !changed.removed.length && '暂存内容已变化'}
+    </p>}
     {choice && staged.some(c => c.path === choice.path) &&
-      <FileDiff key={status.version} id={id} status={status} choice={choice}/>}
+      <FileDiff key={JSON.stringify([status.version, choice.path])} id={id} status={status} choice={choice}
+        reveal={checking && needsReview} onReady={() => setReady(true)}/>}
     {!!unstaged.length && <p className="pwr-message">未包含的改动 · {unstaged.map(c => c.path).join('、')}</p>}
     {conflict && <p className="pwr-error">请先解决冲突并暂存文件。</p>}
     <label className="pwr-field">提交说明
       <textarea rows={2} maxLength={4000} disabled={disabled} value={message} onChange={e => edit(e.target.value)}/>
     </label>
-    <Confirm {...props} request={{ op: 'commit', message }} invalid={!message.trim() || !staged.length || conflict}
-      label={`仅提交已暂存的 ${staged.length} 个文件`} hint="提交后留在本机"/>
+    {needsReview ? <footer className="pwr-actions">
+      <button className="pwr-button" onClick={props.cancel} disabled={disabled}>返回</button>
+      {checking && choice
+        ? <button className="pwr-button pwr-primary" disabled={disabled || !ready} onClick={() => setChecked(true)}>
+          确认暂存范围
+        </button>
+        : <button className="pwr-button pwr-primary" disabled={disabled || !staged.length} onClick={() => {
+          setChecking(true);
+          const path = changed.added[0] ?? staged[0].path;
+          if (choice?.path !== path) show({ side: 'staged', path });
+        }}>核对新差异</button>}
+    </footer> : <Confirm {...props} request={{ op: 'commit', message }} invalid={!message.trim() || !staged.length || conflict}
+      label={`仅提交已暂存的 ${staged.length} 个文件`}/>}
   </>;
 }
 

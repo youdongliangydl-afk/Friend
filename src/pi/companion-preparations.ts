@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { budgetResetAt, remainingTokens } from './companion-budget';
-import { sources, type Preparation, type SourceKind } from './companion-contract';
+import { sourceLabels, sources, type Preparation, type SourceKind, type SourceSample } from './companion-contract';
+import { recommendationFingerprint, seatCount, type PreparationInvalidation, type SeatCount } from './companion-preparation-changes';
+import { fileCurrent } from './companion-sources-local';
 
 const minute = 60_000;
 const retention = 7 * 24 * 60 * minute;
@@ -23,7 +25,7 @@ export type PreparationClaim = PreparationBinding & {
 };
 export type PreparationLease = { owner: string; id: string; sessionId: string; token: string; attempt: number };
 type PreparationResult = Pick<Preparation, 'title' | 'reason' | 'body' | 'source' | 'priority'>;
-type Finish = { publishInMatter?: () => void; skipped?: boolean; used?: number; binding?: PreparationBinding; result?: PreparationResult; retryable?: boolean };
+type Finish = { publishInMatter?: () => void; skipped?: boolean; used?: number; binding?: PreparationBinding; result?: PreparationResult; retryable?: boolean; material?: SourceSample };
 type Job = {
   id: string;
   session_id: string;
@@ -45,9 +47,12 @@ type Attempt = {
   valid_until: number;
   state: 'running' | 'uncertain' | 'settled';
 };
-type StoredPreparation = Omit<Preparation, 'goalId' | 'adoptedAt'> & {
+type RecommendationBasis = SeatCount & { kind: SourceKind };
+type StoredPreparation = Omit<Preparation, 'goalId' | 'adoptedAt' | 'invalidated'> & {
   goalId: string | null;
   adoptedAt: number | null;
+  invalidation: string | null;
+  recommendationBasis: string | null;
 };
 type DataSession = {
   id: string;
@@ -60,7 +65,8 @@ type CleanupRow = { session_id: string; matter_id: string };
 
 const preparationColumns = `
   id, session_id AS sessionId, title, reason, body, source, state, priority, version,
-  created, published, expires, adopted_at AS adoptedAt, goal_id AS goalId`;
+  created, published, expires, adopted_at AS adoptedAt, goal_id AS goalId,
+  invalidated AS invalidation, recommendation_basis AS recommendationBasis`;
 
 const dataScope = `((? IS NULL OR goal_id IS NULL) AND created BETWEEN ? AND ?
   OR COALESCE(goal_id IN (SELECT value FROM json_each(?)), 0))`;
@@ -71,11 +77,12 @@ function dataScopeParams(since: number, until: number, goalIds?: readonly string
 }
 
 function publicPreparation(row: StoredPreparation): Preparation {
-  const { goalId, adoptedAt, ...item } = row;
+  const { goalId, adoptedAt, invalidation, recommendationBasis: _basis, ...item } = row;
   return {
     ...item,
     ...(goalId === null ? {} : { goalId }),
     ...(adoptedAt === null ? {} : { adoptedAt }),
+    ...(invalidation && { invalidated: JSON.parse(invalidation) as PreparationInvalidation }),
   };
 }
 
@@ -144,8 +151,6 @@ export class Preparations {
       ) STRICT;
       CREATE INDEX IF NOT EXISTS pi_companion_preparations_owner
         ON pi_companion_preparations(owner, source_key, expires);
-      CREATE UNIQUE INDEX IF NOT EXISTS pi_companion_preparation_ready_source
-        ON pi_companion_preparations(owner, source_key) WHERE state='ready' AND goal_id IS NULL;
       CREATE TABLE IF NOT EXISTS pi_companion_preparation_cleanup (
         session_id TEXT PRIMARY KEY, owner TEXT NOT NULL, matter_id TEXT NOT NULL,
         available INTEGER NOT NULL, lock_until INTEGER NOT NULL DEFAULT 0, lock_token TEXT
@@ -153,6 +158,13 @@ export class Preparations {
       CREATE INDEX IF NOT EXISTS pi_companion_preparation_cleanup_owner
         ON pi_companion_preparation_cleanup(owner, available);
     `);
+    const columns = new Set(db.prepare('PRAGMA table_info(pi_companion_preparations)').all().map(row => row.name));
+    if (!columns.has('invalidated')) db.exec('ALTER TABLE pi_companion_preparations ADD COLUMN invalidated TEXT');
+    if (!columns.has('recommendation_basis')) db.exec('ALTER TABLE pi_companion_preparations ADD COLUMN recommendation_basis TEXT');
+    db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS pi_companion_preparation_current_source
+      ON pi_companion_preparations(owner, source_key)
+      WHERE state='ready' AND goal_id IS NULL AND invalidated IS NULL;
+      DROP INDEX IF EXISTS pi_companion_preparation_ready_source;`);
   }
 
   private atomic<T>(action: () => T): T {
@@ -191,12 +203,15 @@ export class Preparations {
       `).get(owner, key) || this.sessionKnown(input.sessionId)) return undefined;
       const current = this.db.prepare(`
         SELECT ${preparationColumns} FROM pi_companion_preparations
-        WHERE owner=? AND source_key=? AND state='ready' AND goal_id IS NULL
+        WHERE owner=? AND source_key=? AND state='ready' AND goal_id IS NULL AND invalidated IS NULL
       `).get(owner, key) as StoredPreparation | undefined;
       // If a still-visible recommendation changed from A to B and now back to A, refresh
       // that card. Never revive an ignored, expired or adopted recommendation this way.
       if (prior?.state === 'complete' && current && prior.id === current.id && prior.session_id !== current.sessionId)
         prior = undefined;
+      // A source can return to an earlier value. Produce a new recommendation
+      // while keeping the withdrawn edition and its original decision immutable.
+      if (prior?.state === 'complete' && !current && this.getStored(owner, prior.id)?.invalidation) prior = undefined;
       // The previous private session must be accounted for before retrying the same input.
       if (prior && (prior.state !== 'retry' || prior.retry_at > now ||
         this.db.prepare('SELECT 1 FROM pi_companion_preparation_cleanup WHERE session_id=?').get(prior.session_id))) {
@@ -223,7 +238,7 @@ export class Preparations {
           (owner,source_key,fingerprint,id,session_id,goal_id,created,state,attempt,retry_at,expected_version)
         VALUES(?,?,?,?,?,?,?,'running',?,0,?)
         ON CONFLICT(owner,source_key,fingerprint) DO UPDATE SET
-          session_id=excluded.session_id,state='running',attempt=excluded.attempt,retry_at=0,
+          id=excluded.id,session_id=excluded.session_id,created=excluded.created,state='running',attempt=excluded.attempt,retry_at=0,
           expected_version=excluded.expected_version
       `).run(owner, key, fingerprint, id, sessionId, input.goalId ?? null, prior?.created ?? current?.created ?? now,
         attempt, current?.version ?? 0);
@@ -354,7 +369,10 @@ export class Preparations {
         id, sessionId, state: 'ready', created: current?.created ?? job.created, published,
         expires, version: (current?.version ?? 0) + 1, ...(job.goal_id ? { goalId: job.goal_id } : {}),
       };
-      this.put(owner, job.source_key, item);
+      const material = outcome.material;
+      const seats = material && !job.goal_id && seatCount(material.text);
+      this.put(owner, job.source_key, item, seats && material ? { ...seats, kind: material.kind } : undefined);
+      this.attachLatest(owner, job.source_key, id);
       this.db.prepare(`
         UPDATE pi_companion_preparation_jobs SET state='complete' WHERE owner=? AND session_id=?
       `).run(owner, sessionId);
@@ -397,11 +415,75 @@ export class Preparations {
     return rows.map(publicPreparation);
   }
 
+  private attachLatest(owner: string, key: string, id: string) {
+    this.db.prepare(`UPDATE pi_companion_preparations
+      SET invalidated=json_set(invalidated, '$.latestId', ?)
+      WHERE owner=? AND id<>? AND invalidated IS NOT NULL AND source_key=?
+    `).run(id, owner, id, key);
+  }
+
+  reconcileRecommendationSources(owner: string, samples: readonly SourceSample[], watchId?: string): boolean {
+    if (!samples.length) return false;
+    return this.atomic(() => {
+      let changed = false;
+      const counted = new Set<string>();
+      for (const sample of samples) {
+        const key = signature(sample.kind, sample.key, '');
+        if (counted.has(key) || fileCurrent(sample)?.() === false || samples.some(other => other.kind === sample.kind && other.key === sample.key &&
+            other.text !== sample.text)) continue;
+        counted.add(key);
+        const rows = this.db.prepare(`SELECT ${preparationColumns},
+          (SELECT fingerprint FROM pi_companion_preparation_jobs jobs
+            WHERE jobs.session_id=pi_companion_preparations.session_id) AS fingerprint
+          FROM pi_companion_preparations WHERE owner=? AND source_key=? AND goal_id IS NULL
+            AND invalidated IS NULL AND (state='adopted' OR expires>?)
+        `).all(owner, key, this.now()) as (StoredPreparation & { fingerprint: string | null })[];
+        for (const row of rows) {
+          if (!row.fingerprint || row.fingerprint === signature(recommendationFingerprint(sample))) continue;
+          const recorded = row.recommendationBasis ? JSON.parse(row.recommendationBasis) as RecommendationBasis : undefined;
+          const before = recorded ? { people: recorded.people, seats: recorded.seats, room: recorded.room } : seatCount(row.body);
+          if (!before) continue;
+          const after = seatCount(sample.text, before.room);
+          if (after && after.people === before.people && after.seats === before.seats) continue;
+          const invalidation: PreparationInvalidation = { source: sample.title, before, after, watchId };
+          this.db.prepare(`UPDATE pi_companion_preparations
+            SET invalidated=? WHERE owner=? AND id=? AND invalidated IS NULL
+          `).run(JSON.stringify(invalidation), owner, row.id);
+          this.cancelMatter(owner, row.id, this.now());
+          changed = true;
+        }
+      }
+      return changed;
+    });
+  }
+
+  async verifyRecommendationSources(owner: string, id: string, version: number,
+    read: (kind: SourceKind) => Promise<SourceSample[]>): Promise<void> {
+    const row = this.getStored(owner, id);
+    if (!row || row.version !== version && !(row.state === 'adopted' && row.version - 1 === version)) return;
+    if (row.invalidation) throw Error('资料已变化，请查看最新方案。');
+    if (row.state === 'adopted') return;
+    const basis = row.recommendationBasis ? JSON.parse(row.recommendationBasis) as RecommendationBasis : undefined;
+    // Older ready rows have only the job's hashed source key and the saved prose.
+    const kind = basis?.kind ?? (seatCount(row.body) ? sources.find(kind =>
+      row.source.startsWith(sourceLabels[kind] + ' · ')) : undefined);
+    if (!kind) return;
+    const bound = this.db.prepare(`SELECT source_key AS key FROM pi_companion_preparations
+      WHERE owner=? AND id=?`).get(owner, id)?.key;
+    if (!bound) return;
+    const samples = await read(kind);
+    const matches = samples.filter(sample => sample.kind === kind && signature(kind, sample.key, '') === bound);
+    if (!matches.length || matches.some(sample => sample.text !== matches[0].text || fileCurrent(sample)?.() === false))
+      throw Error('暂时无法核对原资料，请稍后再试。');
+    if (this.reconcileRecommendationSources(owner, matches) || this.getStored(owner, id)?.invalidation)
+      throw Error('资料已变化，请查看最新方案。');
+  }
+
   adopt(owner: string, id: string, version: number, promote?: (item: Preparation) => void): Preparation | undefined {
     return this.atomic(() => {
       const now = this.now();
       const row = this.getStored(owner, id);
-      if (!row || row.goalId) return undefined;
+      if (!row || row.goalId || row.invalidation) return undefined;
       if (row.state === 'adopted') {
         return version === row.version || version === row.version - 1 ? publicPreparation(row) : undefined;
       }
@@ -422,7 +504,7 @@ export class Preparations {
       !result.body.trim() || typeof result.reason !== 'string') return undefined;
     const row = this.db.prepare(`
       UPDATE pi_companion_preparations SET title=?, body=?, reason=?, version=version+1
-      WHERE owner=? AND id=? AND goal_id IS NULL AND state='adopted' AND version=?
+      WHERE owner=? AND id=? AND goal_id IS NULL AND state='adopted' AND version=? AND invalidated IS NULL
       RETURNING ${preparationColumns}
     `).get(result.title, result.body, result.reason, owner, id, version) as StoredPreparation | undefined;
     return row ? publicPreparation(row) : undefined;
@@ -612,16 +694,18 @@ export class Preparations {
     });
   }
 
-  private put(owner: string, key: string | null, item: Preparation) {
+  private put(owner: string, key: string | null, item: Preparation, basis?: RecommendationBasis) {
     this.db.prepare(`
       INSERT INTO pi_companion_preparations
         (id,owner,source_key,session_id,goal_id,state,title,reason,body,source,priority,version,created,published,expires,
-         adopted_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+         adopted_at, invalidated, recommendation_basis)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET session_id=excluded.session_id,title=excluded.title,reason=excluded.reason,
         body=excluded.body,source=excluded.source,priority=excluded.priority,version=excluded.version,
-        expires=excluded.expires WHERE owner=excluded.owner
+        expires=excluded.expires, invalidated=excluded.invalidated, recommendation_basis=excluded.recommendation_basis
+        WHERE owner=excluded.owner
     `).run(item.id, owner, key, item.sessionId, item.goalId ?? null, item.state, item.title, item.reason, item.body,
-      item.source, item.priority, item.version, item.created, item.published, item.expires, item.adoptedAt ?? null);
+      item.source, item.priority, item.version, item.created, item.published, item.expires, item.adoptedAt ?? null,
+      item.invalidated ? JSON.stringify(item.invalidated) : null, basis ? JSON.stringify(basis) : null);
   }
 }

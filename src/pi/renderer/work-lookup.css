@@ -1,0 +1,28 @@
+.work-lookup-card {
+  max-width: min(100%, 32rem);
+  display: grid;
+  gap: .48rem;
+  overflow-wrap: anywhere;
+}
+.work-lookup-card small, .work-lookup-target { color: var(--muted); }
+.work-lookup-target { display: flex; flex-wrap: wrap; gap: 0 .42rem; }
+.work-lookup-target > span + span::before { content: '·'; padding-inline-end: .42rem; }
+.work-lookup-actions, .work-lookup-choices { display: flex; gap: .4rem; flex-wrap: wrap; }
+.work-lookup-choices { flex-direction: column; align-items: stretch; }
+.work-lookup-card button {
+  min-width: 0;
+  padding: .38rem .64rem;
+  min-height: 2rem;
+  border: 1px solid var(--border);
+  border-radius: .5rem;
+  color: inherit;
+  background: transparent;
+  text-align: start;
+  white-space: normal;
+}
+.work-lookup-card .work-lookup-primary { color: var(--accent); border-color: var(--accent); }
+.work-lookup-card button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.work-lookup-card dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: .24rem .65rem; }
+.work-lookup-card dt { color: var(--muted); }
+.work-lookup-card dd { margin: 0; }
+.work-lookup-card p { margin: 0; }

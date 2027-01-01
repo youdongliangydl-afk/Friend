@@ -28,6 +28,7 @@ import {
 } from './doro-mac-policy';
 import { foregroundIssues, type ForegroundIssue, type MacForegroundActivity, type MacState, type MacSettingAction } from './doro-mac-types';
 import type { DoroBriefService } from './doro-brief';
+import { FreefallTicket, type TicketProvider, type TicketVoiceTurn } from './freefall-ticket';
 
 const appIds = {
   TextEdit: 'com.apple.TextEdit',
@@ -109,6 +110,7 @@ function foregroundIssue(result: Record<string, unknown>): ForegroundIssue | und
 
 export class DoroMac {
   readonly freefall: FreefallConsent;
+  private readonly tickets: FreefallTicket;
   readonly perception: ScreenPerception;
   private personalEpoch = 0;
   private screenEpoch = 0;
@@ -145,9 +147,14 @@ export class DoroMac {
     triggerHost?: TriggerHost,
     private changed?: (owner: string) => void,
     private identity?: (owner: string) => string | undefined,
+    ticketProviders?: readonly TicketProvider[],
   ) {
     this.perception = new ScreenPerception(now, owner => this.changed?.(owner));
     this.freefall = new FreefallConsent(now, owner => this.changed?.(owner), identity);
+    this.tickets = new FreefallTicket(now, (...args) => this.ax(...args), owner => {
+      const policy = this.policy(owner);
+      return policy.foreground === true && policy.control === 'interact' && this.allowed(owner);
+    }, owner => this.changed?.(owner), ticketProviders, owner => this.privacy?.(owner));
     if (triggerHost) this.triggers = new DoroTriggers(db, triggerHost);
     this.db.exec('CREATE TABLE IF NOT EXISTS doro_mac(owner TEXT PRIMARY KEY,data TEXT NOT NULL) STRICT');
     this.db.exec(`CREATE TABLE IF NOT EXISTS mac_foreground_activity(
@@ -264,13 +271,29 @@ export class DoroMac {
   takeOverFreefall(owner: string, text: string) {
     if (!this.allowed(owner) || !stopDesktopIntent(text)) return false;
     const reading = this.perception.stop(owner);
-    return this.freefall.takeOver(owner, true) || reading;
+    const ticket = this.tickets.takeOver(owner);
+    return this.freefall.takeOver(owner, true) || reading || ticket;
   }
   activity(owner: string) {
-    return this.perception.activity(owner) ?? this.freefall.activity(owner);
+    const baseline = this.perception.activity(owner) ?? this.freefall.activity(owner);
+    if (baseline && !['stopped', 'changed'].includes(baseline.phase)) return baseline;
+    return this.tickets.activity(owner) ?? baseline;
   }
-  endVoice(owner: string, requests: Iterable<string>) {
+  ticketPermission(owner: string) { return this.tickets.permission(owner); }
+  ticketVoice(turn: TicketVoiceTurn) {
+    const owner = turn.ownerId;
+    if (this.busy || this.foreground || this.waiting || this.freefall.view(owner) || this.perception.active(owner) ||
+        ['private', 'checking', 'stopping'].includes(this.freefall.activity(owner)?.phase ?? '')) return;
+    const revision = this.revision;
+    const personal = this.personalEpoch;
+    const identity = this.identity?.(owner);
+    const current = () => revision === this.revision && personal === this.personalEpoch && this.identity?.(owner) === identity;
+    return this.tickets.voice({ ...turn, valid: () => current() && turn.valid(),
+      recheckValid: turn.recheckValid && (() => current() && turn.recheckValid!()) });
+  }
+  endVoice(owner: string, requests: Iterable<string>, callId?: string, stopOnly = false) {
     const ids = new Set(requests);
+    this.tickets.endVoice(owner, callId, stopOnly);
     this.perception.forget(owner);
     this.freefall.endVoice(owner, ids);
     for (const request of ids) this.perception.end(request);
@@ -281,6 +304,7 @@ export class DoroMac {
   invalidateDesktop(owner: string) {
     this.personalEpoch++;
     this.perception.stop(owner);
+    this.tickets.invalidate(owner);
     this.freefall.invalidate(owner);
   }
   private privateSignal(reply: Record<string, unknown>) {
@@ -511,6 +535,7 @@ export class DoroMac {
   cancel() {
     this.perception.end();
     this.freefall.end();
+    this.tickets.invalidate();
     this.clearWaiting('stopped');
     this.endForeground('stopped');
     this.lease = undefined;
@@ -565,6 +590,8 @@ export class DoroMac {
         'perceptionDeny',
         'perceptionStop',
         'freefallRevoke',
+        'freefallTicketRevoke',
+        'freefallTicketChoose',
         'freefallAllow',
         'freefallStop',
         'freefallDismiss',
@@ -584,10 +611,19 @@ export class DoroMac {
       throw Error('请重新打开个人助理设置。');
     const owner = a.ownerId;
     const state = this.get(owner);
+    if (a.rememberTicket !== undefined && (a.action !== 'freefallAllow' || typeof a.rememberTicket !== 'boolean') ||
+        a.choiceId !== undefined && (a.action !== 'freefallTicketChoose' || typeof a.choiceId !== 'string'))
+      throw Error('请核对本次操作范围。');
+    if ((a.action === 'freefallAllow' || a.action === 'freefallStop' || a.action === 'freefallDismiss' ||
+        a.action === 'freefallTicketChoose' || a.action === 'freefallTicketRevoke') && this.tickets.settings(a))
+      return { ...state, freefallTicketPermission: this.tickets.permission(owner), accessibility: false, screenCapture: false };
     if (a.action === 'perceptionAllow' || a.action === 'perceptionDeny' || a.action === 'perceptionStop') {
       if (a.allowSimilar !== undefined) throw Error('屏幕授权不能代替前台操作许可。');
       this.perception.answer(owner, a.token ?? '', a.action);
-      if (a.action === 'perceptionStop') this.freefall.takeOver(owner, true);
+      if (a.action === 'perceptionStop') {
+        this.freefall.takeOver(owner, true);
+        this.tickets.takeOver(owner);
+      }
       return { ...state, accessibility: false, screenCapture: false };
     }
     if (a.action === 'freefallRevoke') {
@@ -698,8 +734,10 @@ export class DoroMac {
       this.pollAt = 0;
     }
     this.perception.invalidate(owner, status);
-    if (!freefallStatus(status) || status.accessibility !== true || status.inputMonitoring !== true || status.inputPosting !== true)
+    if (!freefallStatus(status) || status.accessibility !== true || status.inputMonitoring !== true || status.inputPosting !== true) {
       this.freefall.invalidate(owner);
+      this.tickets.invalidate(owner);
+    }
     const folder = this.folder.state(owner);
     const foregroundActivity = this.foregroundActivity(owner);
     const bridge = status.authenticatedBridge as { helperId?: unknown } | undefined;
@@ -713,6 +751,7 @@ export class DoroMac {
       chatSignals: this.chatSignals(owner),
       freefallReady: freefallStatus(status),
       freefallSession: this.freefall.session(owner),
+      freefallTicketPermission: this.tickets.permission(owner),
       virtualPointer: status.virtualPointer === true,
       accessibility: status.accessibility === true,
       inputMonitoring: status.inputMonitoring === true,
@@ -789,6 +828,7 @@ export class DoroMac {
     signal: AbortSignal, valid: () => boolean, binding: { matterId?: string; taskId?: string }, entryId: string,
     runtime: DesktopRuntime = {}, computation?: AbortSignal,
   ): Promise<unknown> {
+    if (this.tickets.busy) throw Error('正在核对票务窗口。');
     if (!entryId || this.freefall.pending(request) || this.freefall.stopped(request)) throw Error('本轮电脑操作已停止，请先核实结果，不要重复。');
     signal.throwIfAborted();
     rejectGrants(args);
@@ -1125,6 +1165,7 @@ export class DoroMac {
     binding?: { matterId?: string; taskId?: string },
   ) {
     rejectGrants(args);
+    if (this.tickets.busy && name.startsWith('mac_')) throw Error('正在核对票务窗口。');
     if (!request || !this.allowed(owner) || !valid())
       throw Error(delegated ? '当前会话没有有效的本机操作授权。' : '电脑操作只接受当前个人助理主对话。');
     if (delegated && ['private', 'checking', 'stopping'].includes(this.freefall.activity(owner)?.phase ?? ''))

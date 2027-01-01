@@ -3,9 +3,11 @@ import type { DatabaseSync } from 'node:sqlite';
 import { sources, type CompanionPrefs, type MatterWatch, type Meeting, type MeetingParty, type PortableMatter, type Preparation,
   type ProfileOption, type SourceKind, type WatchCommand, type WatchTarget } from './companion-contract';
 import { sourceObjects, watchedObjects } from './companion-source-access';
-import { permits } from './companion-policy';
+import { permits, shouldNotify } from './companion-policy';
+import { needsWatchCondition, replyReminderLead, validWatchCondition, watchCondition, watchConditionSource, type WatchCondition } from './companion-watch-rules';
+import { buildRosterDraft, selectRosterDraft } from './companion-roster-draft';
 import { digest, omitted } from './companion-opportunities';
-import { meetingEvidence, watchResult, watchSnapshot, type MeetingRead, type WatchFact } from './companion-watch-results';
+import { meetingEvidence, thresholdResult, watchCount, watchResult, watchSnapshot, type MeetingRead, type WatchFact } from './companion-watch-results';
 import { alignMeeting, createMeeting, manualMeetingReply } from './companion-meeting';
 import type { OutgoingInquiry } from './companion-outgoing-contract';
 import type { PrivateWorkResult } from './companion-work';
@@ -21,6 +23,7 @@ type Authority={kind:SourceKind;object:string;epoch:number;binding:string};
 type StoredWatch={
   item:MatterWatch; route:string; approved:Authority[]; since:number; seen:string[];
   signature?:string; previousTargets?:string[]; direct?:string[]; inquirySubmitted?:true;
+  conditionPublished?:true; replyNudges?:Record<string,'shown'|'suppressed'>;
 };
 type Access={
   prefs:(owner:string)=>CompanionPrefs;
@@ -53,6 +56,12 @@ function deadline(value: number, now:number) {
   return value;
 }
 
+function cleanCondition(condition: WatchCondition | undefined) {
+  if (!condition) return;
+  const {kind,operator,threshold}=condition;
+  return {kind,operator,threshold};
+}
+
 function archive(item:MatterWatch,drafts:Preparation[]) {
   if (drafts.length) item.archived=[...drafts,...item.archived??[]];
 }
@@ -60,6 +69,8 @@ function archive(item:MatterWatch,drafts:Preparation[]) {
 function retire(item:MatterWatch) {
   if (item.result) archive(item,item.result.drafts.filter(d=>d.state==='adopted'));
   delete item.result;
+  delete item.roster;
+  delete item.progress;
 }
 
 function sameObject(a:WatchTarget,b:WatchTarget) {
@@ -181,12 +192,15 @@ export class CompanionWatches {
       if (item.deadline<=this.now()) {
         item.state='expired';item.reason='已到跟进期限。';retire(item);
       } else if (item.state==='active') {
-        const reason=this.issue(owner,stored,prefs,checkBudget);
+        const reason=this.allowed(owner,stored,prefs)?this.issue(owner,stored,prefs,checkBudget):sourceError;
         if (!reason && !revised) continue;
         if (reason) {
           item.state='paused';item.reason=reason;
           if (reason===sourceError) retire(item);
+          else if (item.result) delete item.result.replyReminderAt;
         }
+      } else if (!this.allowed(owner,stored,prefs) && (item.result || item.roster || item.progress)) {
+        item.reason=sourceError;retire(item);
       } else if (!revised) continue;
       this.save(owner,stored); changed=true;
     }
@@ -219,17 +233,22 @@ export class CompanionWatches {
       if (typeof c.anchor!=='string'||!/^[\w-]{1,180}$/u.test(c.anchor)||typeof c.title!=='string'||
         !c.title.trim()||c.title.length>2000||c.title.includes('\0')) throw Error('请确认要跟进的内容。');
       const meeting=c.meeting===undefined?undefined:createMeeting(c.meeting,now,c.deadline,randomUUID);
+      if (c.condition!==undefined && (meeting || !validWatchCondition(c.condition))) throw Error('请确认提醒人数。');
+      const condition=meeting?undefined:cleanCondition(c.condition)??watchCondition(c.title);
+      if (!meeting && !condition && needsWatchCondition(c.title)) throw Error('请确认提醒人数。');
       const targets=meeting?meetingTargets(meeting,c.targets):checkWatchTargets(c.targets,prefs);
+      if (condition && targets.some(target=>!watchConditionSource(target.kind))) throw Error('请选择报名资料。');
       const existing=this.db.prepare('SELECT data FROM pi_companion_watches WHERE owner=? AND anchor=?').get(owner,c.anchor);
       if (existing) {
         const stored=JSON.parse(String(existing.data)) as StoredWatch;
         const prior=stored.item;
         if (prior.title!==c.title.trim() || prior.deadline!==c.deadline || digest(prior.targets)!==digest(targets) ||
-            !!prior.meeting!==!!meeting || (meeting && stored.signature!==digest(c.meeting))) throw stale();
+            !!prior.meeting!==!!meeting || digest(prior.condition??null)!==digest(condition??null) ||
+            (meeting && stored.signature!==digest(c.meeting))) throw stale();
         return prior;
       }
       const item:MatterWatch={id:randomUUID(),anchor:c.anchor,title:c.title.trim(),deadline:deadline(c.deadline,now),
-        targets,state:'active',created:now,updated:now,version:1,...(meeting&&{meeting})};
+        targets,state:'active',created:now,updated:now,version:1,...(meeting&&{meeting}),...(condition&&{condition})};
       const stored:StoredWatch={item,route:targets.length?this.route(owner,prefs)??'':'',
         approved:targets.length?this.authority(owner,targets,prefs):[],since:now,seen:[],
         ...(meeting&&{signature:digest(c.meeting),direct:[]})};
@@ -242,7 +261,20 @@ export class CompanionWatches {
     const stored=typeof c.id==='string'&&this.get(owner,c.id);
     if (!stored || !editable(stored.item) || stored.item.version!==c.version || stored.item.deadline<=now) throw stale();
     const {item}=stored;
+    if (c.condition!==undefined && c.action!=='change') throw stale();
     switch (c.action) {
+      case 'roster':
+        if (item.state!=='active' || !item.roster || !c.decision || !this.allowed(owner,stored,prefs)) throw stale();
+        item.roster=selectRosterDraft(item.roster,c.decision);
+        break;
+      case 'snoozeReply': {
+        const due=item.result?.replyDeadline?.at;
+        if (!due || due<=now || item.result?.dismissed || !item.result?.replyReminderAt ||
+          !this.allowed(owner,stored,prefs)) throw stale();
+        (stored.replyNudges??={})[due]='suppressed';
+        delete item.result.replyReminderAt;
+        break;
+      }
       case 'reply':
       case 'revoke': {
         const party=item.meeting?.parties.find(p=>p.id===c.partyId);
@@ -262,7 +294,9 @@ export class CompanionWatches {
       }
       case 'pause':
         if (item.state!=='active') throw stale();
-        item.state='paused';item.reason='你已暂停这件事。';break;
+        item.state='paused';item.reason='你已暂停这件事。';
+        if (item.result) delete item.result.replyReminderAt;
+        break;
       case 'stop':
       case 'handled':
         item.state=c.action==='stop'?'stopped':'handled';
@@ -273,17 +307,22 @@ export class CompanionWatches {
       case 'resume':
       case 'change': {
         if (c.action==='resume') {
-          if (item.state!=='paused'||c.targets!==undefined||c.deadline!==undefined) throw stale();
+          if (item.state!=='paused'||c.targets!==undefined||c.deadline!==undefined ||
+            !item.targets.length && !!stored.previousTargets?.length) throw stale();
         } else {
-          if (item.meeting || !c.targets || c.deadline===undefined) throw stale();
+          if (item.meeting || !c.targets || c.deadline===undefined ||
+            c.condition!==undefined && !validWatchCondition(c.condition)) throw stale();
+          const condition=cleanCondition(c.condition)??item.condition;
           const targets=checkWatchTargets(c.targets,prefs);
+          if (condition && targets.some(target=>!watchConditionSource(target.kind))) throw Error('请选择报名资料。');
           const approved=this.authority(owner,targets,prefs);
           const route=this.route(owner,prefs)??'';
-          if (digest(targets,approved,route)!==digest(item.targets,stored.approved,stored.route)) {
+          if (digest(targets,approved,route,condition??null)!==digest(item.targets,stored.approved,stored.route,item.condition??null)) {
             stored.previousTargets=[...new Set([...stored.previousTargets??[],...stored.approved.map(a=>digest(a))])];
             retire(item);stored.seen=[];stored.since=now;delete stored.signature;delete item.lastChecked;
+            delete stored.conditionPublished;
           }
-          item.targets=targets;stored.approved=approved;stored.route=route;item.deadline=deadline(c.deadline,now);
+          item.targets=targets;item.condition=condition;stored.approved=approved;stored.route=route;item.deadline=deadline(c.deadline,now);
           for (const d of item.result?.drafts??[]) d.expires=Math.min(d.expires,item.deadline);
         }
         const issue=this.issue(owner,stored,prefs,true);
@@ -295,6 +334,39 @@ export class CompanionWatches {
     }
     this.save(owner,stored);
     return item;
+  }
+  pauseStatus(owner:string,id:string): {item:MatterWatch; resumeIssue?:'authorization'|'expired'|'offline'|'blocked'} | undefined {
+    const stored=this.get(owner,id);
+    if (!stored) return;
+    const {item}=stored;
+    if (item.deadline<=this.now() || item.state==='expired') return {item,resumeIssue:'expired'};
+    const prefs=this.access.prefs(owner);
+    if (!this.allowed(owner,stored,prefs) || !item.targets.length && !!stored.previousTargets?.length)
+      return {item,resumeIssue:'authorization'};
+    const issue=this.issue(owner,stored,prefs,true);
+    if (issue) return {item,resumeIssue:issue===offline?'offline':'blocked'};
+    if (!editable(item)) return {item,resumeIssue:'blocked'};
+    return {item};
+  }
+  /** The existing scheduler owns this clock. Read no additional source and
+   * keep the once-per-deadline decision across restarts and equivalent replies. */
+  markReplyReminders(owner:string,prefs:CompanionPrefs,only?:ReadonlySet<string>) {
+    const now=this.now();
+    let changed=false;
+    for (const stored of this.active(owner)) {
+      const {item}=stored;
+      if (only && !only.has(item.id)) continue;
+      const result=item.result;
+      const due=result?.replyDeadline?.at;
+      if (!result || result.dismissed || due===undefined || due<=now || due-now>replyReminderLead ||
+          stored.replyNudges?.[due] || this.issue(owner,stored,prefs,true) ||
+          !shouldNotify(prefs,'important',now,result.replyDeadline?.scene)) continue;
+      (stored.replyNudges??={})[due]='shown';
+      result.replyReminderAt=now;
+      this.save(owner,stored);
+      changed=true;
+    }
+    return changed;
   }
   current(owner:string,item:MatterWatch) {
     const row=this.get(owner,item.id);
@@ -371,26 +443,57 @@ export class CompanionWatches {
     const stored=this.get(owner,item.id);
     if (!stored || stored.item.version!==item.version || stored.item.state!=='active') return;
     stored.item.state='paused';stored.item.reason=this.issue(owner,stored,this.access.prefs(owner),true)??reason;
+    if (stored.item.result) delete stored.item.result.replyReminderAt;
     this.save(owner,stored);
   }
-  record(owner:string,watch:MatterWatch,facts:WatchFact[],keys:string[],result?:PrivateWorkResult,sessionId?:string) {
+  record(owner:string,watch:MatterWatch,facts:WatchFact[],keys:string[],result?:PrivateWorkResult,sessionId?:string,
+    fullFacts=facts) {
     const stored=this.get(owner,watch.id);
     if (!stored || stored.item.meeting || !this.current(owner,watch)) throw stale();
     const {item}=stored;
-    if (result?.skipped && item.result?.kind==='change' &&
-        item.result.evidence.some(e=>!facts.some(f=>f.sample.title===e.title && f.sample.text.includes(e.quote)))) {
+    const now=this.now(), prefs=this.access.prefs(owner);
+    const previousRoster=item.roster;
+    const roster=buildRosterDraft(item.title,fullFacts,now);
+    if (roster && roster.fingerprint!==previousRoster?.fingerprint) item.roster=roster;
+    else if (!roster) delete item.roster;
+    let changed=previousRoster!==item.roster;
+    if (item.condition) {
+      const reading=watchCount(fullFacts);
+      const count=reading?.count;
+      if (item.progress?.count!==count) {
+        if (item.result) {
+          archive(item,item.result.drafts);
+          delete item.result;
+        }
+        changed=true;
+      }
+      if (reading) {
+        item.progress={count:reading.count,at:reading.sample.at};
+        const passes=item.condition.operator==='above'?reading.count>item.condition.threshold:reading.count>=item.condition.threshold;
+        if (passes && !stored.conditionPublished) {
+          const next=thresholdResult(item,reading,now);
+          if (!omitted(prefs,next.summary)) {
+            item.result=next;
+            stored.conditionPublished=true;
+            changed=true;
+          }
+        }
+      } else delete item.progress;
+    } else if (result?.skipped && item.result?.kind==='change' &&
+        item.result.evidence.some(e=>!fullFacts.some(f=>f.sample.title===e.title && f.sample.text.includes(e.quote)))) {
       // A prior recommendation with vanished evidence cannot remain actionable.
-      retire(item);delete stored.signature;
-    } else if (result && sessionId && !result.skipped && !omitted(this.access.prefs(owner),result.body)) {
-      const next=watchResult(item,result.body,facts,stored.seen,watchSnapshot(facts),this.now(),sessionId);
+      archive(item,item.result.drafts.filter(d=>d.state==='adopted'));
+      delete item.result;delete stored.signature;changed=true;
+    } else if (result && sessionId && !result.skipped && !omitted(prefs,result.body)) {
+      const next=watchResult(item,result.body,facts,stored.seen,watchSnapshot(facts),now,sessionId);
       if (next.signature!==stored.signature) {
         if (item.result) archive(item,item.result.drafts);
-        item.result=next.result;stored.signature=next.signature;
+        item.result=next.result;stored.signature=next.signature;changed=true;
       }
     }
-    stored.seen=keys;item.lastChecked=this.now();
+    stored.seen=keys;item.lastChecked=now;
     // A clock-only refresh should not invalidate an otherwise current action.
-    this.save(owner,stored,!!result);
+    this.save(owner,stored,changed);
   }
   draft(owner:string,id:string) {
     for (const stored of this.rows(owner)) {

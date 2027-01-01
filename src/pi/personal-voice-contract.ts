@@ -4,12 +4,14 @@ export type VoiceReference = {
   taskId?:string;
   fileRef?:{path:string;version:string;sessionId:string};
 };
+export type VoiceInvitationTarget = {id:string;version:number};
 export type VoiceNavigation = {kind:'page';page:number} | {kind:'source'|'report'|'back'|'focus'|'compact'};
 export type VoiceActionRequest = {
   ownerId:string;
   token:string;
 } & (
-  | {op:'start'|'context';reference?:VoiceReference}
+  | {op:'start';reference?:VoiceReference;invitation?:VoiceInvitationTarget}
+  | {op:'context';reference?:VoiceReference}
   | {op:'mute'|'resume'|'interrupt'|'finish'|'close'|'offline'|'online'|'discard'|'manual'}
   | {op:'navigated';ticket:string;result:'opened'|'ambiguous'|'missing'|'invalid'|'cancelled'}
 );
@@ -104,10 +106,23 @@ export function spokenWithdrawal(raw:string,standaloneOnly=false) {
 
 // Keep the verb and object when a speaker corrects a single number. If a
 // phrase contains competing values, never choose one on the speaker's behalf.
+const appointmentClock='(?<!\\d)(?:[01]?\\d|2[0-3]):[0-5]\\d(?!\\d)';
+function correctedAppointment(prior:string,after:string) {
+  if(!/邀约|邀[^，,。]{1,12}(?:见面|碰面|开会)|约[^，,。]{1,12}(?:见面|碰面|开会)|拟(?:.{0,8})邀请/u.test(prior))return;
+  const next=new RegExp(`^(?:是|改成|改到|改为|换成|应该是)?\\s*(${appointmentClock})[。.!]?$`,'u').exec(after);
+  if(!next)return;
+  const matches=[...prior.matchAll(new RegExp(appointmentClock,'gu'))];
+  if(matches.length!==1)return;
+  const [match]=matches;
+  return prior.slice(0,match.index)+next[1]+prior.slice(match.index+match[0].length);
+}
 function correctedClause(before:string,after:string) {
   const tail=after.match(/^(?:是|改成|改为|换成|应该是)?\s*(?:数字)?\s*(\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百千万亿]+)\s*([\p{Script=Han}]{0,3})([。.!]?)$/u);
   const prior=before.replace(/[ ,。.…!]+$/gu,'');
-  if(!tail||!prior||/[?？「」“”"『』]|如果|比如|假如|他说|她说|不要|别|或者|还是/u.test(prior))return after;
+  if(!prior||/[?？「」“”"『』]|如果|比如|假如|他说|她说|不要|别|或者|还是/u.test(prior))return after;
+  const appointment=correctedAppointment(prior,after);
+  if(appointment)return appointment;
+  if(!tail)return after;
   const numbers=[...prior.matchAll(/\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百千万亿]+/gu)]
     .filter(m=>m[0]!=='一'||!prior.startsWith('一下',m.index));
   if(numbers.length!==1||prior.slice(numbers[0].index+numbers[0][0].length).trim()!==tail[2])return after;

@@ -12,7 +12,7 @@ import { withModelProxy } from './model-proxy';
 import type { SourceSample } from './companion-contract';
 import {
   artifactFile, boundedText, compactMaterials, containsModelCredential, displayBody, object, ownerFile, readArtifact,
-  regularText, transcriptLimit, transcriptReference, skippedPreparation, verifyResult, type PrivateArtifact,
+  regularText, transcriptLimit, transcriptReference, skippedPreparation, verifyResult, type PrivateArtifact, type PrivateTranscript,
 } from './companion-work-artifact';
 import type {
   CompanionFetchReply, CompanionFetchRequest, CompanionWorkerInput, CompanionWorkerResult,
@@ -82,7 +82,7 @@ export function cleanupPrivateWork(root: string, sessionId: string, expectedOwne
   rmSync(dir, { recursive: true });
 }
 
-function activeModel(host: PiHost, profileId?: string) {
+export function privateWorkModel(host: PiHost, profileId?: string) {
   const profile = host.config.get().profiles.find((item) => profileId === undefined ? item.active : item.id === profileId);
   if (!profile || profile.locked || profile.unlocking) throw new Error('所选主动工作模型不可用');
   let config: OpenAIConfig;
@@ -96,7 +96,7 @@ function activeModel(host: PiHost, profileId?: string) {
   } catch {
     throw new Error('所选主动工作模型不可用');
   }
-  return config;
+  return { profile, config };
 }
 
 function capRequest(config: OpenAIConfig, request: CompanionFetchRequest, cap?: number) {
@@ -136,12 +136,13 @@ function capRequest(config: OpenAIConfig, request: CompanionFetchRequest, cap?: 
   return { body: JSON.stringify(payload), upper: upper + available };
 }
 
-function runWorker(
+export function runPrivateWorkWorker(
   path: string,
   request: Omit<CompanionWorkerInput, 'transport'>,
   signal: AbortSignal,
   check: () => void,
   account: (usage: number, measured: boolean) => void,
+  onResponse?: (status: number) => void,
 ) {
   const { config, directory, maxTokens } = request;
   const { port1, port2 } = new MessageChannel();
@@ -190,6 +191,7 @@ function runWorker(
         });
         account(capped.upper, false);
         const response = await responsePromise;
+        onResponse?.(response.status);
         let bytes = 0;
         const body = response.body?.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
           transform(chunk, controller) {
@@ -230,6 +232,25 @@ function runWorker(
   });
 }
 
+export function verifyPrivateWorkReply(
+  directory: string,
+  reply: Extract<CompanionWorkerResult, { type: 'done' }>,
+  previous?: PrivateTranscript,
+) {
+  const transcript = transcriptReference(reply.transcript);
+  if (previous && (transcript.id !== previous.id || transcript.file !== previous.file))
+    throw new Error('Work 回复脱离原会话');
+  const file = join(directory, transcript.file);
+  regularText(file, transcriptLimit);
+  const { branch } = readTranscript(file, directory, directory, transcript.id);
+  const leaf = branch.at(-1);
+  if (leaf?.id !== transcript.leaf || leaf.type !== 'message' ||
+    leaf.message.role !== 'assistant' || leaf.message.stopReason !== 'stop' ||
+    leaf.message.content.flatMap((block) => block.type === 'text' ? [block.text] : []).join('\n') !== reply.text)
+    throw new Error('Work 成果与当前会话不匹配');
+  return transcript;
+}
+
 export async function runPrivateWork(input: PrivateWorkInput): Promise<PrivateWorkResult> {
   let usage = 0;
   let usageMeasured = true;
@@ -252,13 +273,13 @@ export async function runPrivateWork(input: PrivateWorkInput): Promise<PrivateWo
     }
     input.signal.throwIfAborted();
     input.check();
-    const config = activeModel(host, profileId);
+    const { config } = privateWorkModel(host, profileId);
     const timeout = Math.min(config.timeoutMs ?? 90_000, 90_000);
     const signal = AbortSignal.any([input.signal, AbortSignal.timeout(timeout)]);
     const check = () => {
       signal.throwIfAborted();
       input.check();
-      if (!isDeepStrictEqual(activeModel(host, profileId), config)) throw new Error('模型请求配置已变化');
+      if (!isDeepStrictEqual(privateWorkModel(host, profileId).config, config)) throw new Error('模型请求配置已变化');
       signal.throwIfAborted();
     };
     const root = host.catalog.root;
@@ -289,7 +310,7 @@ export async function runPrivateWork(input: PrivateWorkInput): Promise<PrivateWo
       writeFileSync(join(dir, ownerFile), JSON.stringify({ version: 1, owner, sessionId }) + '\n',
         { flag: 'wx', mode: 0o600 });
     }
-    const reply = await runWorker(host.workerPath, {
+    const reply = await runPrivateWorkWorker(host.workerPath, {
       directory: dir,
       config,
       task,
@@ -311,17 +332,7 @@ export async function runPrivateWork(input: PrivateWorkInput): Promise<PrivateWo
       throw new Error(failure);
     }
     failure = 'Work 成果或依据未通过核验';
-    const transcript = transcriptReference(reply.transcript);
-    if (previous && (transcript.id !== previous.transcript.id || transcript.file !== previous.transcript.file))
-      throw new Error('Work 回复脱离原会话');
-    const file = join(dir, transcript.file);
-    regularText(file, transcriptLimit);
-    const { branch } = readTranscript(file, dir, dir, transcript.id);
-    const leaf = branch.at(-1);
-    if (leaf?.id !== transcript.leaf || leaf.type !== 'message' ||
-      leaf.message.role !== 'assistant' || leaf.message.stopReason !== 'stop' ||
-      leaf.message.content.flatMap((block) => block.type === 'text' ? [block.text] : []).join('\n') !== reply.text)
-      throw new Error('Work 成果与当前会话不匹配');
+    const transcript = verifyPrivateWorkReply(dir, reply, previous?.transcript);
     if (canSkip && skippedPreparation(reply.text))
       return { skipped: true, title: '', body: '', reason: '', usage, usageMeasured };
     const result = verifyResult(reply.text, materials, input.goalReview);
