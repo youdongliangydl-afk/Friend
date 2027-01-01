@@ -148,7 +148,11 @@ test('a Personal MCP cancellation records no dispatch, blocks a new call ID, and
   const markup = renderToStaticMarkup(createElement(ApprovalImpact,{pending:old}));
   assert.match(markup,/one@fixture.invalid/);
   assert.match(markup,/original attachment/);
-  assert.match(markup,/送达/);
+  assert.doesNotMatch(markup,/提交后可能无法撤回|送达以回执为准|approval-consequence/);
+  const specific = renderToStaticMarkup(createElement(ApprovalImpact, {
+    pending: { ...old, consequence: '附件将对收件人公开' },
+  }));
+  assert.match(specific,/one@fixture.invalid.*original attachment.*附件将对收件人公开/s);
   assert.equal(approvalLabels(old)?.cancel,'取消');
   assert.throws(() => f.host.answer(f.owner.id,old.id,true,'manager'));
   assert.throws(() => f.host.answer(f.owner.id,old.id,true,'user',true));

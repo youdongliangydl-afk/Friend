@@ -16,7 +16,7 @@ export function ApprovalImpact({ pending }: { pending: Pending }) {
     <section className="pi-approval-impact" aria-label="本次操作的影响">
       {impact === 'external' ? <>
         <WorkExternal pending={pending} personal />
-        {!pending.critical && <ApprovalConsequence pending={pending} fallback="提交后可能无法撤回。送达以回执为准。" />}
+        {!pending.critical && <ApprovalConsequence pending={pending} />}
       </> : <>
         <ApprovalConsequence pending={pending}
           fallback={impact === 'replace' ? '将覆盖现有文件' : '删除后可能无法恢复'} />
@@ -205,7 +205,6 @@ export function WorkApprovalImpact({ pending, personal }: { pending: Pending; pe
         {target && target !== title && target !== detail && <bdi>{target}</bdi>}
         {detail && detail !== title && <bdi className="work-approval-field">{detail}</bdi>}
       </>}
-    {!(external && pending.critical) && <ApprovalConsequence pending={pending}
-      fallback={external && personal ? '提交后可能无法撤回。送达以回执为准。' : undefined} />}
+    {!(external && pending.critical) && <ApprovalConsequence pending={pending} />}
   </section>;
 }

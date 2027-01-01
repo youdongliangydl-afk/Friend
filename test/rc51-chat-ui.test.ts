@@ -154,6 +154,36 @@ test('Personal shows its own required approval in quiet mode with original scope
   assert.match(external, /收件人甲.*内容乙.*具体参数.*取消.*确认本次操作/su);
 });
 
+test('Personal item-by-item inventory approval keeps the concrete change without a delivery disclaimer', () => {
+  const inventory: Pending = {
+    id: 'stock', kind: 'approval', tool: 'mcp_call', risk: 'external',
+    title: '调用 MCP write_inventory', target: 'files/write_inventory',
+    detail: JSON.stringify({ file: '库存表.csv', sourceVersion: 'inventory-v1',
+      csv: '物料,箱数,每箱件数,总件数\n合成库存,18,28,504\n' }, null, 2),
+  };
+  const html = approval(inventory);
+  assert.match(html, /库存表\.csv.*查看操作详情.*inventory-v1.*合成库存,18,28,504.*取消.*确认本次操作/s);
+  assert.doesNotMatch(html, /提交后可能无法撤回|送达以回执为准|approval-consequence/);
+  const update = approval({ ...inventory, consequence: '覆盖库存表中 18 箱的登记记录' });
+  assert.equal(update.match(/覆盖库存表中 18 箱的登记记录/g)?.length, 1);
+  assert.equal(update.match(/<button /g)?.length, 2);
+});
+
+test('Personal MCP approvals retain recipients, amounts and critical effects exactly once', () => {
+  const message: Pending = {
+    id: 'message', kind: 'approval', tool: 'mcp_call', risk: 'external',
+    title: '调用 MCP send_message', target: 'project/send_message',
+    detail: JSON.stringify({ to: '收件人甲', text: '内容乙' }),
+  };
+  const html = approval(message);
+  assert.match(html, /发送消息 · 收件人甲.*内容乙.*取消.*确认本次操作/s);
+  assert.doesNotMatch(html, /提交后可能无法撤回|送达以回执为准/);
+  const payment = approval({ ...message, title: '调用 MCP pay', target: 'payments/pay', critical: true,
+    consequence: '划转资金', consequenceTarget: '收款人乙', detail: JSON.stringify({ amount: 504, currency: 'CNY' }) });
+  assert.match(payment, /划转资金.*收款人乙.*查看操作详情.*金额.*504.*币种.*CNY.*取消.*确认本次操作/s);
+  assert.equal(payment.match(/划转资金/g)?.length, 1);
+});
+
 test('managed children remain hidden, ordinary Work approvals keep their own labels and scope', () => {
   assert.equal(approval(overwrite, { ...session, id: 'child', kind: 'task', managed: true }), '');
   const normal = approval(overwrite, { ...session, id: 'work', kind: 'chat' });
