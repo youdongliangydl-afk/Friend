@@ -68,11 +68,13 @@ test('image confirmation and unverified readouts stay independent in the tool re
   assert.equal(review.model, false);
   assert.equal(review.visual?.status, 'checked');
   assert.equal(review.visual.frames, 2);
-  for (const text of [render(review), msg.text]) {
-    assert.match(text, /试运行 2 组/);
+  const html = render(review);
+  assert.match(msg.text, /试运行 2 组/);
+  assert.doesNotMatch(html, /试运行 2 组|布局宽度|未核对后续回复/);
+  for (const text of [html, msg.text]) {
     assert.match(text, /读数未核实/);
     assert.match(text, /画面抽查通过/);
-    assert.doesNotMatch(text, /仅沙箱检查|未取得有画面依据|读数已核对/);
+    assert.doesNotMatch(text, /仅沙箱检查|未取得有画面依据|读数已核对|读数抽查通过/);
   }
   assert.match(render(review), /标尺读数0/);
 });
@@ -81,8 +83,10 @@ test('visual uncertainty, a bad image receipt and missing samples cannot promote
   for (const result of ['pass', 'uncertain'] as const) {
     const msg = await run('uncertain', result);
     assert.equal(msg.widgetReview?.status, 'limited');
-    for (const text of [render(msg.widgetReview!), msg.text]) {
-      assert.match(text, result === 'pass' ? /读数已核对/ : /读数待确认/);
+    const html = render(msg.widgetReview!);
+    assert.match(html, result === 'pass' ? /读数抽查通过/ : /读数待确认/);
+    assert.match(msg.text, result === 'pass' ? /读数已核对/ : /读数待确认/);
+    for (const text of [html, msg.text]) {
       assert.match(text, /画面待确认/);
       assert.doesNotMatch(text, /画面抽查通过/);
     }
@@ -94,8 +98,9 @@ test('visual uncertainty, a bad image receipt and missing samples cannot promote
     assert.doesNotMatch(text, /画面抽查通过/);
   }
   const empty = await run('pass', 'missing', true);
+  assert.match(empty.text, /未取得试运行样本/);
   for (const text of [render(empty.widgetReview!), empty.text]) {
-    assert.match(text, /未取得试运行样本/);
+    assert.match(text, /读数未核实/);
     assert.match(text, /画面抽查通过/);
     assert.doesNotMatch(text, /桌面画面不可用|无法试运行/);
   }
@@ -114,11 +119,14 @@ test('old cards retain their findings and never infer a successful readout check
   const review = widgetReviewResult(old)!;
   const html = render(review);
   assert.deepEqual(review, old);
-  assert.doesNotMatch(html, /仅沙箱检查|未取得有画面依据|读数已核对/);
+  assert.doesNotMatch(html, /仅沙箱检查|未取得有画面依据|读数抽查通过/);
   assert.match(html, /读数未核实/);
   assert.match(html, /画面抽查通过/);
   assert.match(html, /旧记录中另有一条说明/);
   const ambiguous = widgetReviewResult({ ...old, model: true, findings: [], visual: { ...old.visual, status: 'limited' } })!;
-  assert.doesNotMatch(render(ambiguous), /读数已核对|画面抽查通过/);
-  assert.doesNotMatch(render(widgetReviewResult({ ...old, readoutStatus: 'checked' })!), /读数已核对/);
+  assert.doesNotMatch(render(ambiguous), /读数抽查通过|画面抽查通过/);
+  assert.doesNotMatch(render(widgetReviewResult({ ...old, readoutStatus: 'checked' })!), /读数抽查通过/);
+  const noFindings = render({ ...review, findings: [], visual: undefined });
+  assert.match(noFindings, /读数未核实.*画面未核对/);
+  assert.doesNotMatch(noFindings, /<summary>/);
 });

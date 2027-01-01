@@ -32,6 +32,7 @@ export function ImageCard({
   const [source, setSource] = useState<string>();
   const [error, setError] = useState('');
   const [zoom, setZoom] = useState(false);
+  const name = path.split(/[\\/]/u).at(-1) || path;
   useEffect(() => {
     const el = frame.current;
     let live = true,
@@ -89,9 +90,7 @@ export function ImageCard({
       >
         {error ? (
           <p className="show-card-status" role="status">
-            图片不可用 · {path}
-            <br />
-            {error}
+            {caption || name} · {error}
           </p>
         ) : source ? (
           <button
@@ -104,9 +103,9 @@ export function ImageCard({
               onError={() => { setZoom(false); setSource(undefined); setError(workFileError(null, 'image')); }} />
           </button>
         ) : (
-          <div className="show-image-skeleton" aria-label="正在读取图片" />
+          <div className="show-image-skeleton" role="status" aria-label="正在读取图片" />
         )}
-        {caption && <figcaption className="show-image-caption">{caption}</figcaption>}
+        {!error && caption && <figcaption className="show-image-caption">{caption}</figcaption>}
       </figure>
       {zoom &&
         source &&

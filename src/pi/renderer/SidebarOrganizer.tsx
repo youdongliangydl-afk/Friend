@@ -281,7 +281,7 @@ export function useSidebarOrganizer(data: OrganizerData = { sessions: [] }) {
     const targets = plan.eligible.filter((session) => archiveSelected.has(session.id));
     if (!targets.length) return;
     if (!data.act) {
-      setArchiveError('当前环境不支持归档会话');
+      setArchiveError('归档不可用');
       return;
     }
     const act = data.act;
@@ -377,7 +377,6 @@ export function useSidebarOrganizer(data: OrganizerData = { sessions: [] }) {
                 onChange={(event) => setName(event.target.value)}
               />
             </label>
-            {projectPath && <p className="pi-organizer-hint">清空后恢复真实名称</p>}
             {projectPath && (
               <div className="pi-organizer-field">
                 <span>真实路径</span>
@@ -446,7 +445,7 @@ export function useSidebarOrganizer(data: OrganizerData = { sessions: [] }) {
           <div className="pi-organizer-card pi-archive-card">
             <h2>归档对话</h2>
             <p className="pi-organizer-hint">
-              将归档项目「{projectName(state, mode.project)}」中符合条件的独立对话，不会删除项目或文件。
+              {projectName(state, mode.project)}
             </p>
             {plan.eligible.length > 0 ? (
               <>
@@ -483,7 +482,7 @@ export function useSidebarOrganizer(data: OrganizerData = { sessions: [] }) {
                 </ul>
               </>
             ) : (
-              <p className="pi-organizer-hint">没有符合条件的独立对话</p>
+              <p className="pi-organizer-hint">暂无可归档对话</p>
             )}
             {plan.skipped.length > 0 && (
               <p className="pi-organizer-hint pi-archive-skipped" aria-label="已跳过的会话">

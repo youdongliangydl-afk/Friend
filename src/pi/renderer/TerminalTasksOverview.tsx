@@ -122,7 +122,7 @@ export function TerminalTasksOverview({
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-description={status || '当前没有终端任务'}
-        title={status ? '终端任务 · ' + status : '跨会话终端任务'}
+        title={status ? '终端任务 · ' + status : '终端任务'}
         onClick={() => setOpen(true)}
       >
         <Icon name="terminal" size={18} />
@@ -150,7 +150,7 @@ export function TerminalTasksOverview({
             >
               <header className="pi-terminal-overview-header">
                 <h2 id="pi-terminal-overview-title">终端任务</h2>
-                <p role="status">{status || '0 个运行中'}</p>
+                {status && <p role="status">{status}</p>}
                 <button
                   ref={close}
                   type="button"
@@ -200,15 +200,10 @@ export function TerminalTasksOverview({
                   ))}
                 </ul>
               ) : (
-                <div className="pi-terminal-overview-empty">
-                  <Icon name="terminal" size={30} />
+                <div className="pi-terminal-overview-empty" role="status">
                   <strong>暂无运行的终端任务</strong>
-                  <span>运行命令后，可在这里跨会话查看终端任务。</span>
                 </div>
               )}
-              <p className="pi-terminal-overview-footnote">
-                选择任务回到原会话，可在终端或进度中查看和停止命令。
-              </p>
             </section>
           </div>,
           document.body,

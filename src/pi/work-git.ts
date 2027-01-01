@@ -160,7 +160,8 @@ function changed(): never {
   throw new WorkGitError('stale', 'The repository changed since you reviewed it. Refresh and try again.');
 }
 
-export async function runWorkGit(workspace: string, request: WorkGitRequest, stillAllowed?: () => boolean): Promise<WorkGitResult> {
+export async function runWorkGit(workspace: string, request: WorkGitRequest, stillAllowed?: () => boolean,
+  authorizeWrite?: () => boolean): Promise<WorkGitResult> {
   try {
     validateRequest(request);
     const { root, common } = await repository(workspace);
@@ -200,13 +201,15 @@ export async function runWorkGit(workspace: string, request: WorkGitRequest, sti
           if (request.op === 'commit' && !status.changes.some(change => change.index !== '.' && change.index !== '?')) {
             invalid('没有可提交的暂存内容。');
           }
-          if (push && request.expectedVersion !== undefined) {
-            if (stillAllowed && !stillAllowed()) changed();
-            await checkRemoteTip(root, push.url, push.target, push.preview.remoteHead);
-            if ((await readWorkGitSnapshot(root)).status.version !== status.version) changed();
-          }
           const created = request.op === 'worktree-add' ? await worktreePath(root, request.path) : undefined;
           if (stillAllowed && !stillAllowed()) changed();
+          // Remote preflight already uses the reviewed destination and can invoke authentication.
+          if (authorizeWrite && !authorizeWrite()) changed();
+          if (push && request.expectedVersion !== undefined) {
+            await checkRemoteTip(root, push.url, push.target, push.preview.remoteHead);
+            if ((await readWorkGitSnapshot(root)).status.version !== status.version) changed();
+            if (stillAllowed && !stillAllowed()) changed();
+          }
           const { stdout, stderr } = push ? await sendPush(root, push, hooksPath) : await git(root, args!, [0], { hooksPath });
           const output = redactGitOutput([stdout.toString('utf8').trim(), stderr].filter(Boolean).join('\n'));
           return { ok: true, op: request.op, root, output, ...(created && { worktreePath: created }) };

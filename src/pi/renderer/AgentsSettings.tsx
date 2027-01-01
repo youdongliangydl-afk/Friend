@@ -178,7 +178,7 @@ export function AgentsSettings({
         {persisted && (
           <div className="agent-overview-actions">
             <span>
-              {describeAgent(persisted).name} · {persisted.builtin ? '内置模板' : '自定义模板'}
+              {describeAgent(persisted).name}
             </span>
             <button
               type="button"
@@ -225,7 +225,7 @@ export function AgentsSettings({
         >
           <div className="pref-agents-heading">
             <h2>{persisted ? '编辑角色' : '添加角色'}</h2>
-            <span className="pi-settings-hint">{draft.builtin ? '内置模板' : '自定义模板'}</span>
+            {draft.builtin && <span className="pi-settings-hint">内置模板</span>}
           </div>
           <label>
             角色名称
@@ -236,7 +236,6 @@ export function AgentsSettings({
               maxLength={80}
               value={draft.name}
               disabled={busy}
-              placeholder="输入名称"
               onChange={(event) => update({ name: event.target.value })}
             />
           </label>
@@ -313,7 +312,7 @@ export function AgentsSettings({
               value={draft.prompt}
               disabled={busy}
               rows={8}
-              placeholder="定义 Agent 的角色、工作方法和交付要求"
+              placeholder="角色、工作方法和交付要求"
               onChange={(event) => update({ prompt: event.target.value })}
             />
           </label>

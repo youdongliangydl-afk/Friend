@@ -75,7 +75,7 @@ function JobRow({ id, job }: { id: string; job: ShellJob }) {
             {job.signal && ` · ${job.signal}`}
           </small>
           <pre>{snapshot ? snapshot.output || '暂无输出' : '读取中…'}</pre>
-          {snapshot?.truncated && <small>输出已截断，仅显示开头部分。</small>}
+          {snapshot?.truncated && <small>仅显示开头</small>}
         </>
       )}
       {error && <div role="alert">{error}</div>}

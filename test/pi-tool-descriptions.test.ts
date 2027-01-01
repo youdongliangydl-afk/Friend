@@ -59,8 +59,8 @@ test('the model retains all operational constraints and the tool policy remains 
   const shell=tool('run_shell');
   assert.match(shell.description,/approval.*relative cwd.*arbitrary host code.*30000/);
   assert.deepEqual(Reflect.get(shell.parameters,'properties').timeoutMs,{type:'integer',minimum:1000,maximum:86400000});
-  assert.match(tool('write').description,/user approval.*relative paths.*edit/i);
-  assert.match(tool('edit').description,/exact unique.*user approval.*existing files.*relative/i);
+  assert.match(tool('write').description,/host approval policy.*relative paths.*edit/i);
+  assert.match(tool('edit').description,/exact unique.*host approval policy.*existing files.*relative/i);
   assert.match(tool('read').description,/documentText.*2 MiB.*no OCR.*original bytes.*nextOffset.*expectedHash.*1-based inclusive/);
   assert.match(tool('verify_deliverable').description,/PDF.js.*extracted text.*unreadable.*pageCount.*footers.*1-based.*requiredText.*visuals.*unverified/);
   assert.match(tool('confirm_plan').description,/user approval.*pending steps.*out of project files.*permissions stay separate/);

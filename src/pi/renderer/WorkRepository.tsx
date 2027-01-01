@@ -15,7 +15,7 @@ import './work-repository.css';
 
 type Action = 'commit' | 'push' | 'branch' | 'worktree' | WorkGitWriteRequest;
 const completed = {
-  stage: '已暂存', unstage: '已取消暂存', commit: '已提交到本机', push: '已推送',
+  stage: '已暂存', unstage: '已取消暂存', commit: '已在本地提交', push: '已推送',
   'branch-create': '已创建并切换分支', 'branch-switch': '已切换分支', 'worktree-add': '已创建工作树',
 } satisfies Record<WorkGitWriteRequest['op'], string>;
 
@@ -149,7 +149,7 @@ export function WorkRepository({ sessionId: id, workspace, revision }: {
   function lostFile() {
     if (!choice) return;
     select(undefined);
-    setPositionNotice('「' + choice.path + '」的原差异已失效');
+    setPositionNotice('「' + choice.path + '」的差异已失效');
   }
 
   function rememberHistory(location: HistoryLocation | null) {
@@ -170,7 +170,7 @@ export function WorkRepository({ sessionId: id, workspace, revision }: {
       await window.friendPi.openWorktreeProject(id, path);
       if (active.current) {
         setCreated('');
-        setNotice('已作为新项目打开 · ' + path);
+        setNotice('已打开项目 · ' + path);
       }
     } catch (e) {
       if (active.current) setError('打开项目失败。' + gitError(e));
@@ -219,7 +219,7 @@ export function WorkRepository({ sessionId: id, workspace, revision }: {
           if (path) {
             setCreated(path);
             if (open) await openProject(path);
-          } else setNotice('工作树已创建，请核对目录 · ' + request.path);
+          } else setNotice('已创建工作树 · ' + request.path);
         }
       } else throw Error('请先核对仓库中的实际结果。');
     } catch (e) {
@@ -312,7 +312,7 @@ export function WorkRepository({ sessionId: id, workspace, revision }: {
             <Confirm key={reviewKey} {...props} request={action} label="确认"/>
           </>}
       </section> : <>
-        {(['unstaged', 'staged'] as const).map(side => {
+        {status.changes.length > 0 && (['unstaged', 'staged'] as const).map(side => {
           const staged = side === 'staged';
           const label = staged ? '已暂存' : '未暂存';
           return <section key={side} aria-label={label}>

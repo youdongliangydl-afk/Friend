@@ -50,7 +50,7 @@ export function DraftFileProblems({ failed, ready, disabled, remove, retry }: {
 }) {
   if (!failed.length) return null;
   return <div className="pi-draft-problems" role="alert">
-    <div>本次资料 · {failed.length + ready} 份 <span>{ready} 份已就绪</span></div>
+    <div>{ready} / {failed.length + ready} 份就绪</div>
     {failed.map(path => <div className="pi-draft-problem" key={path}>
       <span title={path}>{nameOf(path)} · 已变化或无法读取</span>
       <button type="button" disabled={disabled} aria-label={'重选 ' + nameOf(path)} onClick={() => retry(path)}>重选</button>

@@ -123,12 +123,12 @@ export function WorkUsage({ view }: { view: View }) {
       {visible && (
         <section ref={panel} popover="manual" id={uid} role="tooltip" className="work-usage-card">
           {visible === 'time' ? <>
-            <header><GaugeIcon />会话统计<b>{counts}</b></header>
+            <header><GaugeIcon />会话统计{counts && <b>{counts}</b>}</header>
             {elapsed && <div>本轮用时<b>{timeText(m.turnMs)}</b></div>}
             <div>模型用时<b>{timeText(m.modelMs)}</b></div>
-            <div>工具调用用时<b>{timeText(m.toolMs)}</b></div>
-            <div>首 token 平均（TTFT）<b>{timeText(m.firstOutputAverageMs)}</b></div>
-            <div>输出速度（TPS）<b>{speed || '未知'}</b></div>
+            <div>工具用时<b>{timeText(m.toolMs)}</b></div>
+            <div>平均首 Token 用时<b>{timeText(m.firstOutputAverageMs)}</b></div>
+            <div>输出速度<b>{speed || '未知'}</b></div>
           </> : <>
             <header><DatabaseIcon />{heading}<b>{tokens(total)}</b></header>
             {total !== undefined && <>

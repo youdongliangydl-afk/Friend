@@ -24,7 +24,7 @@ const read = (filename: string) => readFileSync(filename,'utf8');
 // The transport, project authority, and local OS trash are controlled doubles.
 function fixture(t: TestContext) {
   const root = realpathSync(mkdtempSync(join(tmpdir(),'personal-copy-')));
-  const settings: Settings = { profiles:[], defaultMode:'steer', permission:'allPermissions',
+  const settings: Settings = { profiles:[], defaultMode:'steer', permission:'ask',
     webProvider:'duckduckgo', webConfigured:false };
   const host = new PiHost(root,'',{ get:() => settings, web:() => ({provider:'duckduckgo'}), model:fail },() => {});
   const owner = host.create({kind:'assistant'});

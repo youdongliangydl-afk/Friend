@@ -183,7 +183,7 @@ export function useAnswerVisualReply({
     try {
       await onQuote?.(resolvedReference(message.id, visual, anchor));
     } catch {
-      update(state => ({ ...state, quoteError: '引用添加失败，请重试' }));
+      update(state => ({ ...state, quoteError: '引用失败，可重新圈选' }));
     }
   }
 
@@ -232,10 +232,10 @@ export function useAnswerVisualReply({
               {quoteError && <span role="status">{quoteError}</span>}
             </>
           ) : located ? (
-            <span role="status">{located.status === 'missing' ? '引用的版本已不可用' : '正在定位引用…'}</span>
+            <span role="status">{located.status === 'missing' ? '引用版本不可用' : '正在定位引用…'}</span>
           ) : busy ? (
             <div className="pi-answer-visual-status">
-              <span role="status">{selected?.status === 'cancelling' ? '正在取消…' : '正在生成' + labels[view] + '…'}</span>
+              <span role="status">{selected?.status === 'cancelling' ? '正在取消…' : '正在生成…'}</span>
               <button type="button" onClick={() => void cancel(view)} disabled={selected?.status === 'cancelling'}>取消</button>
             </div>
           ) : (
@@ -262,7 +262,8 @@ export function useAnswerVisualReply({
             more.current?.focus({ preventScroll: true });
             void generate(kind);
           }}>
-            {variants[kind]?.visual || variants[kind]?.status === 'generating' ? '查看' + labels[kind] : '生成' + labels[kind]}
+            {variants[kind]?.visual || variants[kind]?.status === 'generating' ||
+              variants[kind]?.status === 'cancelling' ? '查看' + labels[kind] : '生成' + labels[kind]}
           </button>
         ))}
       </div>

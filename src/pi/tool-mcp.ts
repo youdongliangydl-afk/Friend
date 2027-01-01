@@ -3,6 +3,9 @@ import { Check } from 'typebox/value';
 import { isMcpName, MAX_MCP_ARGUMENT_BYTES, type McpToolDescriptor } from '../mcp/types';
 import { authorize, jsonObject, params, strict, text, ToolFailure, type ToolFactory } from './tool-execution';
 import type { PiToolsOptions } from './tool-types';
+import { criticalEffect } from './execution-approval';
+import { mcpActionEffects } from './execution-impact';
+import { effectDigest } from './tool-effect-contract';
 
 /** Only the already scoped names. Discovery still checks the live catalogue
  * and a name never authorizes an invocation or a write. */
@@ -113,8 +116,13 @@ export function addMcpTools(add: ToolFactory, options: PiToolsOptions): void {
         throw new ToolFailure('该 MCP 工具不可用或未通过 tool_search 激活。', 'rejected');
       if (!Check(descriptor.inputSchema as TSchema, input.arguments))
         throw new ToolFailure('参数不符合 MCP 工具 schema。');
-      const guarded = !descriptor.readOnly || (options.effect && !options.registeredMcpRead?.(input.server, input.tool));
+      const criticalEffectObserved = mcpActionEffects(input.server, input.tool, input.arguments).some(criticalEffect);
+      if (criticalEffectObserved && options.readOnly)
+        throw new ToolFailure('当前会话只有读取权限。', 'rejected');
+      const guarded = criticalEffectObserved || !descriptor.readOnly ||
+        (options.effect && !options.registeredMcpRead?.(input.server, input.tool));
       if (guarded) {
+        const executionVersion = effectDigest([descriptor, input.arguments]);
         await authorize(
           options,
           {
@@ -124,6 +132,8 @@ export function addMcpTools(add: ToolFactory, options: PiToolsOptions): void {
             detail: JSON.stringify(input.arguments, null, 2),
             target: key(descriptor),
             risk: 'external',
+            executionVersion,
+            ...(criticalEffectObserved && { criticalEffectObserved }),
           },
           signal,
         );
@@ -131,7 +141,7 @@ export function addMcpTools(add: ToolFactory, options: PiToolsOptions): void {
         if (input.server !== supplied.server || input.tool !== supplied.tool ||
             JSON.stringify(input.arguments) !== JSON.stringify(supplied.arguments))
           throw new ToolFailure('操作对象或内容已变化，请重新确认。', 'conflict');
-        if (!current || JSON.stringify(current) !== JSON.stringify(descriptor))
+        if (!current || effectDigest([current, input.arguments]) !== executionVersion)
           throw new ToolFailure('已审批的 MCP 工具定义发生变化。', 'conflict');
       }
       signal.throwIfAborted();
@@ -157,7 +167,7 @@ export function addMcpTools(add: ToolFactory, options: PiToolsOptions): void {
       };
       if (response.isError) throw new ToolFailure(JSON.stringify(result), guarded ? 'unknown' : 'error', result);
       // A successful transport response alone proves neither send nor delivery.
-      const message = guarded && !descriptor.readOnly
+      const message = guarded && (!descriptor.readOnly || criticalEffectObserved)
         ? { ...result, verification: '仅确认工具已返回。外发时按实际发送回执说明是否已发，缺少对应收件回执时说明送达未确认。结果不明只核对，不重发。' }
         : result;
       return { message: JSON.stringify(message), details: result };

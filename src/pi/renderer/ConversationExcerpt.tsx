@@ -217,9 +217,7 @@ export function ConversationExcerpt({
         <header className="pi-excerpt-heading">
           <div>
             <h2>引用对话</h2>
-            <p>
-              {ready ? `从「${state.title || '未命名会话'}」中选一条已完成的答复` : '选择要放进草稿的答复'}
-            </p>
+            {ready && <p>{state.title || '未命名会话'}</p>}
           </div>
           <button
             type="button"
@@ -256,13 +254,7 @@ export function ConversationExcerpt({
                       className={active ? 'pi-excerpt-choice pi-excerpt-choice-active' : 'pi-excerpt-choice'}
                       onClick={() => selectAnswer(answer.id)}
                     >
-                      <span className="pi-excerpt-choice-top">
-                        <span className="pi-excerpt-choice-index">
-                          答复 {index + 1}
-                          {active ? ' · 已选' : ''}
-                        </span>
-                        {stamp && <time className="pi-excerpt-choice-time">{stamp}</time>}
-                      </span>
+                      {stamp && <time className="pi-excerpt-choice-time">{stamp}</time>}
                       <span className="pi-excerpt-choice-text">{shortText(answer.text)}</span>
                     </button>
                   );
@@ -271,7 +263,6 @@ export function ConversationExcerpt({
               <div className="pi-excerpt-preview" aria-label="所选答复的草稿预览">
                 <div className="pi-excerpt-preview-head">
                   <span>草稿预览</span>
-                  <span>用户摘录 · 仅这条答复</span>
                 </div>
                 <div className="pi-excerpt-preview-text">{preview}</div>
               </div>
@@ -280,7 +271,6 @@ export function ConversationExcerpt({
                   {state.error}
                 </p>
               )}
-              <p className="pi-excerpt-hint">只把这条答复放进草稿，发送前可以编辑。</p>
             </>
           )}
         </div>

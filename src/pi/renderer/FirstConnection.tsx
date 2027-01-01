@@ -71,7 +71,7 @@ function ManualConnection({ onDone, onSaving }: {
       await onDone(target);
     } catch (error) {
       if (connecting && !target) onSaving?.(false);
-      setNotice({ text: target ? '请重新读取默认模型。' : safeConnectionError(error, action), error: true });
+      setNotice({ text: target ? '打开会话失败。' : safeConnectionError(error, action), error: true });
     } finally {
       pending.current = false;
       setBusy(false);
@@ -91,7 +91,7 @@ function ManualConnection({ onDone, onSaving }: {
           <div className="pi-connect-saved" aria-busy={busy}>
             {notice ? (
               <>
-                <p role="alert">模型已保存，暂时无法进入会话。{notice.text}</p>
+                <p role="alert">模型已保存。{notice.text}</p>
                 <button type="button" className="pi-button pi-primary" onClick={() => void perform()}>
                   重新进入
                 </button>

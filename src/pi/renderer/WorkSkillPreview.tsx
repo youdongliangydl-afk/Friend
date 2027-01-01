@@ -73,12 +73,9 @@ export function WorkDraftCard({ id, reply, initial, onLibrary }: DraftProps) {
       <h3>{recipe ? '试跑样例' : '测试用例'}</h3>
       <pre>{examples}</pre>
       {tool?.panel && <details><summary>工具面板</summary><pre>{JSON.stringify(tool.panel, null, 2)}</pre></details>}
-      <small>{recipe ? '仅将以上规则和样例交给当前模型试跑，不调用工具。保存时仅保留名称、用途与规则。' :
-        '在隔离环境运行测试，无文件和网络访问。保存时一并保留用例。'}</small>
     </>}
     {!editing && trial && <div className="ws-note" role="status">
       <strong>试跑结果</strong><pre>{trial.output}</pre>
-      <small>核对结果后再保存。{modifying ? '将更新现有版本。' : '保存后将在 Work 中启用。'}</small>
     </div>}
     {error && <p role="alert" className="pi-danger">{error}</p>}
     <footer className="ws-actions">{editing ?

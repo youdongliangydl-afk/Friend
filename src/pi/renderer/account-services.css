@@ -71,9 +71,6 @@
 .ma-dialog::backdrop{background:#1226434d;backdrop-filter:blur(4px)}
 .ma-root .ma-dialog{margin:auto;padding:24px;width:min(430px,calc(100vw - 40px));color:var(--ink);background:var(--paper);border:1px solid var(--line);box-shadow:0 20px 60px #07193833;border-radius:19px}
 .ma-dialog strong{font-size:18px}
-.ma-center{text-align:center;padding:34px}
-.ma-center .ma-mark{margin:0 0 22px 38px;vertical-align:middle}
-.ma-center img{vertical-align:middle}
 @container(max-width:540px){
   .ma-root .ma-tiles,.ma-root .ma-pair{grid-template-columns:minmax(0,1fr);gap:10px}
   .ma-root .ma-tiles button.ma-tile{min-height:72px;padding:10px 14px}

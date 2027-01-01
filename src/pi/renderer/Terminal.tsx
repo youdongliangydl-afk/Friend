@@ -311,10 +311,10 @@ export function TerminalPanel({
       </header>
       {confirm && state !== 'exited' &&
         <div className="desk-stop" role="group" aria-label="确认终止进程">
-          <span>终止终端及其运行的程序？</span>
+          <span>终止此终端及其中运行的程序？</span>
           <button disabled={stopping} onClick={() => setConfirm(undefined)}>取消</button>
           <button disabled={stopping} onClick={() => void stop()}>
-            {stopping ? '终止中…' : confirm === 'restart' ? '终止并重新启动' : '确认终止'}
+            {stopping ? '终止中…' : confirm === 'restart' ? '终止并重启' : '确认终止'}
           </button>
         </div>}
       {stopError && <div className="pi-terminal-error" role="alert">{stopError}</div>}

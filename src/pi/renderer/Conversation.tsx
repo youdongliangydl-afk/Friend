@@ -15,6 +15,7 @@ import { FileDelta } from './Changes';
 import { foldReplies } from './goal-stall';
 import { stoppedChat } from './stopped-chat';
 import { PersonalFileApproval } from './PersonalFileApproval';
+import { errorText } from './personal-bridge';
 import { WriteApproval, SessionPermission } from './WriteApproval';
 import ProjectCandidateDialog from './ProjectCandidateDialog';
 import { ProjectCandidateProgress } from './ProjectCandidateProgress';
@@ -60,9 +61,9 @@ import type { AnswerVisualConversation, ResolvedVisualReference } from '../answe
 import { quoteMessage, resolveQuote } from '../message-quote';
 import { PersonalDeliveryReceipt, ReviewNotes } from './PersonalDeliveryReceipt';
 import { personalReportMessage, type PersonalDeliveryPresentation } from './personal-delivery-report';
-import { singleUseApproval } from '../approval-safety';
+import { approvalImpact, singleUseApproval } from '../approval-safety';
 import './work-approval.css';
-import { ApprovalImpact, approvalLabels, hasWorkApprovalCard, WorkApprovalImpact } from './ApprovalImpact';
+import { ApprovalConsequence, ApprovalImpact, approvalLabels, canReviewExternalApproval, hasCompactWorkApprovalCard, hasWorkApprovalCard, WorkApprovalImpact } from './ApprovalImpact';
 import { conversationNotice, hidePersonalFailureStatus } from './delivery-notice';
 import { reconcileReading, unreadReplies, type ConversationReading, type ReadingChange } from './conversation-reading';
 export type { ConversationReading } from './conversation-reading';
@@ -425,7 +426,7 @@ function DelegatedTaskCard({
   onSelectSession: (id: string) => void;
 }) {
   const { session, message, status, summary, summaryMessageId } = receipt;
-  const current = session.status === 'idle' ? '已结束' : statusNames[session.status];
+  const current = session.status === 'idle' ? '已结束' : session.workReview ? '待确认' : statusNames[session.status];
   const lastReceipt = status && status !== session.status ? '上次回执显示' + statusNames[status] : undefined;
   return (
     <div className="pi-delegated-card">
@@ -1333,7 +1334,7 @@ function ChatMessage({
             {confirming === 'withoutImages' && retryWithoutImages && (
               <div className="pi-retry-confirm" role="alertdialog" aria-label="确认去掉图片重试">
                 <span>
-                  须确认：新分支将缺失这条消息中的图片证据（图片快照与图片附件），只保留文字和其他附件；原会话不变。
+                  新分支将移除这条消息的图片快照和图片附件。原会话保留。
                 </span>
                 <button
                   type="button"
@@ -1357,8 +1358,7 @@ function ChatMessage({
             {confirming === 'withoutReadImage' && retryWithoutReadImage && (
               <div className="pi-retry-confirm" role="alertdialog" aria-label="确认禁用读图工具并重试">
                 <span>
-                  须确认：新分支将禁用 read_image 工具，缺失本轮 read_image
-                  已读取的图片和工具回执证据；原会话不变。
+                  新分支将禁用读图，省略本轮已读取的图片和工具回执。原会话保留。
                 </span>
                 <button
                   type="button"
@@ -1406,7 +1406,7 @@ function ChatMessage({
         {visualReply.body}
         {visualReply.showOriginal && (message.role === 'assistant' && message.error ? (
           !(refused && personal) && <details className="pi-model-error">
-            <summary>{refused ? '查看错误详情' : '本次回复中断，查看错误详情'}</summary>
+            <summary>{refused ? '查看错误详情' : '回复中断'}</summary>
             <pre>{refused ? 'HTTP 403' : message.text}</pre>
           </details>
         ) : message.role === 'assistant' ? (
@@ -1725,6 +1725,7 @@ function ToolTrace({
   const last = messages.at(-1);
   const publicPath = active?.file || (pending?.risk !== 'execute' && pending?.target);
   const approval = ordinary && !isManagedSession(view.session) && hasWorkApprovalCard(pending);
+  const approvalInCard = approval && !hasCompactWorkApprovalCard(pending);
   const target = publicPath ? nameOf(publicPath) : undefined;
   const [located, setLocated] = useState<string>();
   const jump = (id: string) => {
@@ -1740,7 +1741,7 @@ function ToolTrace({
     });
   };
   // Native disclosure retains user selections on stream updates and applies changed defaults.
-  const summary = active
+  const summary = approvalInCard ? '执行步骤' : active
     ? waiting || '正在' + toolName(active.tool)
     : live
       ? view.delta
@@ -1759,7 +1760,7 @@ function ToolTrace({
       {!personal && <details className="pi-tool-trace-collapse" open={initiallyOpen}>
         <summary>
           <span className="pi-trace-heading">
-            {(live || active) && (
+            {!approvalInCard && (live || active) && (
               <span className={'pi-status-dot ' + (waiting ? 'is-warning' : 'is-running')} />
             )}
             {summary}
@@ -2558,13 +2559,6 @@ function CompactionCard({ compaction }: { compaction: NonNullable<View['compacti
     </details>
   );
 }
-const risks: Record<string, string> = {
-  write: '文件写入',
-  execute: '命令执行',
-  external: '外部访问',
-  delete: '删除',
-  plan: '计划确认',
-};
 function ApprovalCard({
   pending,
   sessionId,
@@ -2582,9 +2576,14 @@ function ApprovalCard({
   allowAlways?: boolean;
   onFileReceipt?: (message: string) => void;
 }) {
-  const compact = !personal && hasWorkApprovalCard(pending);
-  const once = singleUseApproval(pending);
-  const review = !personal && pending.kind === 'approval' && pending.risk === 'write' && pending.after !== undefined;
+  const compact = hasCompactWorkApprovalCard(pending) &&
+    (!personal || pending.critical || pending.risk === 'external' && pending.tool === 'mcp_call');
+  const once = pending.critical || singleUseApproval(pending);
+  const review = (!personal || pending.critical) &&
+    pending.kind === 'approval' && pending.risk === 'write' && pending.after !== undefined;
+  const impact = approvalImpact(pending);
+  const showImpact = !compact && !review && !!impact && (personal || once);
+  const showTarget = !showImpact;
   const labels = personal && pending.kind === 'approval' ? approvalLabels(pending) : undefined;
   const [expanded, setExpanded] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -2605,12 +2604,17 @@ function ApprovalCard({
         ...(alwaysAllowTool ? { alwaysAllowTool: true } : {}),
       });
     } catch (e) {
+      const message = errorText(e);
+      if (/^(?:该(?:请求|问题)已处理或已失效|本次确认已失效|本次操作的对象、内容或授权已变化，请重新核对)[。.]?$/.test(message)) {
+        setError('操作已失效');
+        return;
+      }
       responding.current = false;
-      setError(e instanceof Error ? e.message : String(e));
+      setError(message);
       setSubmitting(false);
     }
   }
-  if (personal && pending.kind === 'approval' && (pending.risk === 'delete' ||
+  if (personal && !pending.critical && pending.kind === 'approval' && (pending.risk === 'delete' ||
       (pending.risk === 'write' && pending.after !== undefined &&
         (pending.tool === 'edit' || pending.tool === 'project_publish' || !!pending.before)))) {
     return <PersonalFileApproval pending={pending} sessionId={sessionId} act={act}
@@ -2618,34 +2622,39 @@ function ApprovalCard({
   }
   return (
     <div className="pi-pending-card" data-write-review={review || undefined} data-work-approval={compact || undefined} data-request-id={pending.id}>
-      {!compact && <button className="pi-pending-heading" onClick={() => setExpanded((x) => !x)} aria-expanded={expanded}>
+      {!compact && <button className="pi-pending-heading approval-heading" type="button"
+        onClick={() => setExpanded((x) => !x)} aria-expanded={expanded}>
         <Icon name={pending.kind === 'approval' ? 'shield' : 'chat'} size={16} />
-        <strong>{pending.kind === 'approval' ? '等待批准' : '需要你的回复'}</strong>
-        <span>{pending.risk ? risks[pending.risk] : pending.title}</span>
-        <span>{expanded ? '▴' : '▾'}</span>
+        <strong>{pending.kind === 'approval' ? '等待批准' : pending.title || '等待回复'}</strong>
+        <span aria-hidden="true">{expanded ? '▴' : '▾'}</span>
       </button>}
       {expanded && (
         <div className="pi-pending-body">
-          {!compact && (personal || (once && !review)) && pending.kind === 'approval' && <ApprovalImpact pending={pending} />}
-          {!compact && !review && <strong title={pending.target}>{pending.title}</strong>}
-          {compact ? <WorkApprovalImpact pending={pending} /> : review ? (
+          {showImpact && <ApprovalImpact pending={pending} />}
+          {!compact && !review && pending.kind === 'approval' && <strong><bdi>{pending.title}</bdi></strong>}
+          {compact ? <WorkApprovalImpact pending={pending} personal={personal} /> : review ? (
             <WriteApproval request={pending} replaced={replaced} />
           ) : pending.risk === 'write' && pending.after !== undefined ? (
             <>
-              {replaced && <span className="pi-withdrawn">旧稿已撤回 · 新稿待批准</span>}
+              {replaced && <span className="pi-withdrawn">旧稿已撤回</span>}
               <FileDelta before={pending.before} after={pending.after} />
             </>
           ) : (
             <>
-              <p>{pending.detail}</p>
-              {pending.target && pending.target !== pending.detail && (
+              {pending.detail && pending.detail !== pending.title && !(showImpact && impact === 'external') &&
+                (showTarget || pending.detail !== pending.target) &&
+                <p>{pending.detail}</p>}
+              {pending.target && pending.target !== pending.detail && pending.target !== pending.title &&
+                showTarget && (
                 <code className="pi-pending-target">{pending.target}</code>
               )}
             </>
           )}
           {!review && (pending.before !== undefined || pending.after !== undefined) && (
             <details className="pi-pending-preview">
-              <summary>完整内容与写入位置</summary>
+              <summary className="approval-disclosure" aria-label="查看完整差异" title="查看完整差异">
+                <Icon name="eye" size={17} />
+              </summary>
               {personal && pending.risk === 'write' && pending.detail && <p>{pending.detail}</p>}
               {pending.target && <code className="pi-pending-target">{pending.target}</code>}
               <div className="pi-code-diff">
@@ -2664,10 +2673,11 @@ function ApprovalCard({
               </div>
             </details>
           )}
-          {error && <p className="pi-danger">{error}</p>}
+          {pending.kind === 'approval' && !showImpact && !compact && !review &&
+            <ApprovalConsequence pending={pending} />}
+          {error && <p className="pi-danger" role="alert">{error}</p>}
           {pending.kind === 'approval' ? (
             <div className="pi-pending-actions">
-              {!compact && once && <small className="work-once">仅本次生效 · 需本人确认</small>}
               {allowAlways && !once && (
                 <SessionPermission tool={pending.tool} disabled={submitting} approve={() => void respond(true, true)} />
               )}
@@ -2676,10 +2686,10 @@ function ApprovalCard({
               </button>
               <button
                 className="pi-button pi-primary"
-                disabled={submitting}
+                disabled={submitting || !canReviewExternalApproval(pending, personal)}
                 onClick={() => void respond(true)}
               >
-                {labels?.confirm ?? (compact && once ? '允许这一次' : once && review ? '批准本次写入' : replaced ? '批准新稿' : '批准本次')}
+                {labels?.confirm ?? (review && once ? '批准本次写入' : once ? '允许这一次' : replaced ? '批准新稿' : '批准本次')}
               </button>
             </div>
           ) : (
@@ -2697,7 +2707,7 @@ function ApprovalCard({
               ))}
               <div className="pi-question-text">
                 <input
-                  placeholder="输入你的回答"
+                  aria-label="回复内容"
                   value={reply}
                   onChange={(e) => setReply(e.target.value)}
                   onKeyDown={(e) => {
@@ -2737,6 +2747,7 @@ export function PendingRequests({ view, act, onRevisePlan }: {
     !view.session.isChild &&
     request.kind === 'approval' &&
     request.risk === 'write' &&
+    !request.critical &&
     !request.previousProject &&
     (request.tool === 'write' || request.tool === 'edit');
   return pending.length || fileReceipt ? (

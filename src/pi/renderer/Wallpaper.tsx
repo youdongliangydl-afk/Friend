@@ -65,7 +65,7 @@ export function Wallpaper({ disabled }: { disabled: boolean }) {
   return (
     <section className="wallpaper-settings" data-pref-anchor="壁纸" aria-label="壁纸">
       <div className="appearance-heading appearance-row-heading">
-        自定义壁纸 <small className="wallpaper-hint">{image ? '全窗口 · 正文使用高不透明度底板' : '默认关闭。选择本地图片后，全窗口叠加柔和蒙层。'}</small>
+        自定义壁纸
       </div>
       <div className={image ? 'wallpaper-card wallpaper-editing' : 'wallpaper-card'}>
         {image ? (
@@ -175,7 +175,7 @@ export function Wallpaper({ disabled }: { disabled: boolean }) {
               onClick={() => preview.tryWallpaper(image)}>试用当前构图</button>
           )}
         </div>
-        <p className="wallpaper-hint">支持 PNG、JPG，本地图片至少 1024 × 576，最大 24 MB。</p>
+        <p className="wallpaper-hint">PNG、JPG · 至少 1024 × 576 · 最大 24 MB</p>
         {preview.error && (
           <p role="status" className="wallpaper-notice">
             {preview.error}

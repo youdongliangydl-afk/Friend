@@ -92,12 +92,12 @@ export function ScheduleDirectory({ snapshot, act, onClose, onOpen, onNew }: {
       </header>
       <div className="pi-schedule-directory-list" ref={list}>
         {selecting ? <>
-          <h3>选择接收定时消息的会话</h3>
+          <h3>目标会话</h3>
           {available.map(session => row(session))}
-          {!available.length && <p>没有可用的会话。每个普通会话可以设置一个定时任务。</p>}
+          {!available.length && <p>暂无可用会话</p>}
         </> : <>
           {!!attention.length && <><h3>需处理</h3>{plans(attention)}</>}
-          <h3>按下次运行时间排序</h3>
+          <h3>即将运行</h3>
           {active.length ? plans(active) : <p>暂无运行计划</p>}
           {!!paused.length && <section>
             <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
@@ -110,7 +110,7 @@ export function ScheduleDirectory({ snapshot, act, onClose, onOpen, onNew }: {
       </div>
       {error && <p role="alert">{error}</p>}
       <footer>
-        <span>{selecting ? '沿用原会话的模型和权限' : '当地时间'}</span>
+        {!selecting && <span>当地时间</span>}
         <button type="button" className="pi-button pi-primary" disabled={!!busy}
           onClick={selecting ? onNew : () => setSelecting(true)}>
           <Icon name="plus" size={16} />{selecting ? '新建会话' : '新建定时'}

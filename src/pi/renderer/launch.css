@@ -1,0 +1,31 @@
+/* The startup artwork never participates in focus, layout or hit testing. */
+#friend-launch {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483646;
+  pointer-events: none;
+  user-select: none;
+  color: #192c46;
+  overflow: clip;
+}
+#friend-launch:popover-open {
+  margin: 0;
+  border: none;
+  padding: 0;
+  width: auto;
+  height: auto;
+  background: transparent;
+}
+#friend-launch::backdrop { background: transparent; pointer-events: none }
+:root[data-theme='dark'] #friend-launch { color: #e4efff }
+#friend-launch > * {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  transition: none !important;
+}
+#launch-paper { inset: 0; background: var(--pi-paper, white) }
+#friend-launch svg { width: 33px; height: 33px; transform-origin: center }
+#friend-launch:not([hidden]) + #root .pi-sidebar .pa-brand,
+#friend-launch:not([hidden]) + #root > .pi-loading > div:not(:has(button)) { opacity: 0 }

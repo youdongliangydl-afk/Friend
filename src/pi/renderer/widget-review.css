@@ -29,11 +29,8 @@
 .pi-widget-review-details {
   padding: 5px 0 0 18px;
 }
-.pi-widget-review-details p {
-  margin: 0;
-}
 .pi-widget-review-details ul {
-  margin: 4px 0 0;
+  margin: 0;
   padding-left: 15px;
 }
 .pi-widget-review-details li {
@@ -41,16 +38,8 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.pi-widget-review-visual {
-  margin-top: 8px;
-  padding-top: 6px;
-  border-top: 1px solid currentColor;
-}
-.pi-widget-review-visual-status {
-  color: var(--pi-ink);
-}
-.pi-widget-review-details .pi-widget-review-visual-scope {
-  margin-top: 2px;
+.pi-widget-review-details ul + ul {
+  margin-top: 5px;
 }
 @media (max-width: 480px) {
   .pi-widget-review-details {

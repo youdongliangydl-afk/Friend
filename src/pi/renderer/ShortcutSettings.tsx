@@ -87,10 +87,10 @@ function matchesBinding(binding: string, query: ShortcutQuery): boolean {
   );
 }
 
-function Group({ title, children }: { title: string; children: ReactNode }) {
+function Group({ title, children }: { title?: string; children: ReactNode }) {
   return (
     <section className="pref-block">
-      <h2>{title}</h2>
+      {title && <h2>{title}</h2>}
       <div className="pref-block-rows">{children}</div>
     </section>
   );
@@ -516,7 +516,7 @@ export function ShortcutSettings({ prefs, disabled: busy, change, searchSerial, 
             )}
             {active && (
               <div className="shortcut-record-actions">
-                {!notice && <small>{recording.binding ? '保存后替换当前快捷键。' : '按 ⌘ / Ctrl + 组合键，Esc 取消'}</small>}
+                {!notice && !recording.binding && <small>⌘ / Ctrl + 按键，Esc 取消</small>}
                 <button type="button" className="pi-button" onClick={cancel}>取消</button>
                 {notice ? <button type="button" className="pi-button pi-primary"
                   onClick={() => start(action.id, recording.index)}>重新录入</button> :
@@ -531,8 +531,9 @@ export function ShortcutSettings({ prefs, disabled: busy, change, searchSerial, 
   }
 
   return (
-    <div
+    <section
       className="pi-shortcut-settings"
+      aria-label="输入与快捷键"
       onKeyDown={(event) => {
         if (
           event.key !== 'Escape' ||
@@ -582,7 +583,6 @@ export function ShortcutSettings({ prefs, disabled: busy, change, searchSerial, 
       </div>}
       <div className="shortcut-browser-top">
         <div className="shortcut-browser-heading">
-          <h1>输入与快捷键</h1>
           <span className="pi-shortcut-count" role="status" aria-live="polite">
             {visible.length} 项{!prefs.shortcutsEnabled && ' · 已停用'}
           </span>
@@ -610,30 +610,30 @@ export function ShortcutSettings({ prefs, disabled: busy, change, searchSerial, 
             <summary>更多</summary>
             <div className="shortcut-more-list">
               <div className="pref-row" data-pref-anchor="重置所有快捷键">
-                <span>
-                  重置所有快捷键<small>恢复全部默认组合，并重新启用应用快捷键。</small>
-                </span>
                 {reset ? (
-                  <div className="pi-shortcut-reset-actions">
-                    <button type="button" className="pi-button" onClick={() => setReset(false)}>
-                      取消
-                    </button>
-                    <button
-                      type="button"
-                      className="pi-button pi-shortcut-confirm"
-                      disabled={disabled}
-                      onClick={() => {
-                        setReset(false);
-                        cancel();
-                        setClear(false);
-                        setClearError(undefined);
-                        invalidateUndo();
-                        save({ shortcuts: {}, shortcutsEnabled: true });
-                      }}
-                    >
-                      确认重置
-                    </button>
-                  </div>
+                  <>
+                    <span>恢复默认组合并启用应用快捷键？</span>
+                    <div className="pi-shortcut-reset-actions">
+                      <button type="button" className="pi-button" onClick={() => setReset(false)}>
+                        取消
+                      </button>
+                      <button
+                        type="button"
+                        className="pi-button pi-shortcut-confirm"
+                        disabled={disabled}
+                        onClick={() => {
+                          setReset(false);
+                          cancel();
+                          setClear(false);
+                          setClearError(undefined);
+                          invalidateUndo();
+                          save({ shortcuts: {}, shortcutsEnabled: true });
+                        }}
+                      >
+                        确认重置
+                      </button>
+                    </div>
+                  </>
                 ) : (
                   <button
                     type="button"
@@ -652,16 +652,11 @@ export function ShortcutSettings({ prefs, disabled: busy, change, searchSerial, 
                 )}
               </div>
               <div className="pref-row pi-shortcut-clear-row" data-pref-anchor="清除所有快捷键">
-                <span>
-                  清除所有快捷键
-                  <small>清空全部可编辑动作的键位，保留启用状态、Enter、Esc 与系统按键；不会自动恢复默认。</small>
-                </span>
                 <div className="pi-shortcut-clear-panel">
                   {clear ? (
                     <>
                       <span className="pi-shortcut-clear-summary">
-                        将清除 {clearActionCount} 个可编辑动作的 {clearBindingCount}{' '}
-                        个键位（包括搜索隐藏的项目）。
+                        清除全部 {clearActionCount} 项的 {clearBindingCount} 个键位，含筛选外的项目。保留启用状态、Enter、Esc 与系统按键。
                       </span>
                       {clearError && (
                         <div className="pi-shortcut-notice" role="alert">
@@ -787,7 +782,7 @@ export function ShortcutSettings({ prefs, disabled: busy, change, searchSerial, 
         </div>
       </div>
       <div id="shortcut-input-fields" hidden={!inputOpen}>
-        <Group title="输入偏好">
+        <Group>
           <label className="pref-row" data-pref-anchor="启用应用快捷键">
             <span>
               启用应用快捷键<small>仅在 Friend 窗口生效</small>
@@ -829,6 +824,6 @@ export function ShortcutSettings({ prefs, disabled: busy, change, searchSerial, 
           </button>
         </div>
       )}
-    </div>
+    </section>
   );
 }

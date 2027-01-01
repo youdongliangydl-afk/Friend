@@ -21,7 +21,7 @@ export function CaptureSettings({onClean}: {onClean?: () => void}) {
       setInfo(next);
       if (cleanup) {
         onClean?.();
-        setMessage('已处理未使用的历史截图和粘贴缓存，草稿及修改过的文件保留。');
+        setMessage('已清理图片缓存。');
       }
     } catch (error) {
       setMessage(String(error));
@@ -39,7 +39,7 @@ export function CaptureSettings({onClean}: {onClean?: () => void}) {
       <div className="pref-block-rows">
         <div className="pref-row">
           <span>
-            图片缓存{info && <em>{bytes(info.bytes)}</em>}
+            {info ? bytes(info.bytes) : '未知'}
           </span>
           <div className="pi-capture-actions">
             <button
@@ -64,7 +64,7 @@ export function CaptureSettings({onClean}: {onClean?: () => void}) {
           <div className="pref-row" role="group" aria-label="确认清理图片缓存">
             <span>
               清理 {info.count - info.kept} 份截图或粘贴缓存？
-              <small>预计释放 {bytes(info.removableBytes)}。未另存的缓存无法恢复。不会改动你添加的原文件。</small>
+              <small>预计释放 {bytes(info.removableBytes)}。未另存的缓存无法恢复，草稿和原文件保留。</small>
             </span>
             <div className="pi-capture-actions">
               <button type="button" disabled={busy} onClick={() => setConfirm(false)}>

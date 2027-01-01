@@ -406,14 +406,13 @@ export function ArchivedSessions({
               </div>
               {more === s.id && canDelete(s) && (
                 <div className="pref-archive-inset">
-                  <small>仅删除本次归档会话，项目文件保留。</small>
                   <button type="button" className="pi-button pi-danger pref-archive-delete" disabled={busy}
                     aria-label={'永久删除 ' + s.title} onClick={() => beginDelete(s)}>永久删除…</button>
                 </div>
               )}
               {destination?.id === s.id && (
                 <div className="pref-archive-inset" role="group" aria-label="重新选择恢复位置">
-                  <small>原项目不可用。恢复保留消息和草稿，不复制项目文件。新项目的工具操作将重新询问。</small>
+                  <small>原项目不可用。仅恢复会话，权限改为逐项审批。</small>
                   <select aria-label="恢复位置" disabled={busy} value={destination.path}
                     onChange={e => setDestination({id:s.id, path:e.target.value})}>
                     <option value="">选择已有项目</option>
@@ -451,9 +450,9 @@ export function ArchivedSessions({
           >
             <h2>永久删除此会话？</h2>
             <p>
-              将永久删除「{deleting.title}」及它的会话 JSONL、附件/交付快照、草稿、引用和本地缓存，<strong>不可恢复</strong>。
+              永久删除「{deleting.title}」的消息、附件、交付快照、草稿、引用和本地缓存。<strong>不可恢复</strong>。
             </p>
-            <p>不会删除工作区中的原文件。</p>
+            <p>工作区原文件不受影响。</p>
             {deleteError && (
               <p className="pref-archive-delete-error" role="alert">
                 {deleteError}

@@ -188,7 +188,7 @@ export function LivingCard({
         {!hasError && review && <WidgetReview review={review} />}
         {hasError && (
           <div className="pi-living-card-error" role="alert">
-            <p>交互内容暂时无法载入，请重新加载。</p>
+            <p>交互视图加载失败</p>
             <button type="button" data-living-reload onClick={reload}>
               重新加载
             </button>

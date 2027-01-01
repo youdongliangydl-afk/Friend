@@ -12,7 +12,7 @@ import type { JobFailure } from './job-feedback';
 import type { OpenAIConfig } from './model-config';
 import { addModelSecrets, sessionSecrets } from './session-secrets';
 import type { ShellJob, ShellJobOutput } from './shared';
-import { reviewShell } from './shell-review';
+import { captureShellExecution, reviewShell } from './shell-review';
 import { ToolFailure } from './tool-execution';
 
 const perSession = 3;
@@ -238,6 +238,9 @@ export class ShellJobs {
         throw new ToolFailure('请勿在后台命令或路径中传入凭据。', 'rejected');
     }
     const review = reviewShell(scope.workspace, command, cwd, timeoutMs);
+    const { verify, ...approval } = captureShellExecution(command, scope.workspace, review, {
+      isolated: scope.isolated, managed: !!scope.projectExecution,
+    });
     const allowed = await this.host.confirm(
       id,
       {
@@ -247,6 +250,7 @@ export class ShellJobs {
         target: review.directory,
         detail: command,
         risk: 'execute',
+        ...approval,
       },
       signal,
       revision,
@@ -256,7 +260,7 @@ export class ShellJobs {
     capacity();
     if (this.host.extension.protectProject?.(this.host.catalog.get(id)) && !scope.projectExecution)
       throw new ToolFailure('项目协作权限已变化，请重新打开会话后继续。', 'superseded');
-    const directory = review.verifiedCwd();
+    verify();
     const info: ShellJob = {
       jobId: randomUUID(),
       command,
@@ -267,16 +271,25 @@ export class ShellJobs {
     };
     const abort = new AbortController();
     let read: Job['read'] | undefined;
-    const dispatch = (projectSandbox?: ProjectSandbox) => runShell({
-      root: projectSandbox?.draft ?? scope.workspace,
-      isolated: scope.isolated,
-      projectSandbox,
-      command,
-      cwd: projectSandbox ? review.verifiedCwd() : directory,
-      timeoutMs,
-      signal: abort.signal,
-      onJobStart: (snapshot) => { read = snapshot; },
-    });
+    const dispatch = async (projectSandbox?: ProjectSandbox) => {
+      let directory: string;
+      try {
+        signal.throwIfAborted();
+        directory = verify(projectSandbox);
+      } catch (error) {
+        return { blocked: true as const, error: error instanceof Error ? error.message : '后台命令未执行。' };
+      }
+      return runShell({
+        root: projectSandbox?.draft ?? scope.workspace,
+        isolated: scope.isolated,
+        projectSandbox,
+        command,
+        cwd: directory,
+        timeoutMs,
+        signal: abort.signal,
+        onJobStart: (snapshot) => { read = snapshot; },
+      });
+    };
     const committedRequest = this.host.currentRequestId(id);
     // A detached job cannot collect a decision for a particular live draft.
     // Keep replacements in recovery for review; creation still uses the normal gate.
@@ -320,7 +333,7 @@ export class ShellJobs {
     scope.jobs.set(info.jobId, job);
     job.done = result
       .then((end) => {
-        if ('blocked' in end) throw Error();
+        if ('blocked' in end) throw new ToolFailure(end.error, 'rejected');
         job.read = () => end;
         info.exitCode = end.exitCode;
         info.signal = end.signal;

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { createPiSettings } from '../src/pi/settings';
+import { PiCatalog } from '../src/pi/catalog';
 
 const MODEL_KEY = 'fixture-model-key-not-a-secret';
 const WEB_KEY = 'fixture-web-key-not-a-secret';
@@ -54,7 +55,7 @@ test('Pi settings use a separate directory and preserve valid public preferences
   const settings = f.start();
   assert.deepEqual(settings.get(), {
     defaultMode: 'steer',
-    permission: 'ask',
+    permission: 'allPermissions',
     profiles: [],
     webProvider: 'duckduckgo',
     webConfigured: true,
@@ -100,6 +101,51 @@ test('Pi settings use a separate directory and preserve valid public preferences
   assert.equal(restarted.web().apiKey, WEB_KEY);
   await restarted.act({ type: 'web', provider: 'duckduckgo' });
   assert.deepEqual(restarted.web(), { provider: 'duckduckgo' });
+});
+
+test('new temporary and project sessions use the current default and reopened sessions retain their own permission', async t => {
+  const f = fixture(t);
+  const dir = join(f.dir, 'pi-settings');
+  const file = join(dir, 'preferences.json');
+  const root = join(f.dir, 'catalog');
+  const project = join(f.dir, 'project');
+  mkdirSync(dir);
+  mkdirSync(project);
+  const saved = JSON.stringify({ permission: 'ask', defaultMode: 'followUp' });
+  writeFileSync(file, saved);
+  const settings = f.start();
+  assert.equal(settings.get().permission, 'ask');
+  assert.equal(readFileSync(file, 'utf8'), saved);
+
+  const catalog = new PiCatalog(root);
+  try {
+    const strict = catalog.create(settings.get(), { workspace: project });
+    assert.equal(strict.permission, 'ask');
+    await settings.act({ type: 'settings', patch: { permission: 'auto' } });
+    const smart = catalog.create(settings.get());
+    assert.equal(smart.permission, 'auto');
+
+    writeFileSync(file, JSON.stringify({ defaultMode: 'followUp' }));
+    const defaults = f.start().get();
+    assert.equal(defaults.permission, 'allPermissions');
+    assert.equal(defaults.defaultMode, 'followUp');
+    assert.equal(catalog.create(defaults).permission, 'allPermissions');
+    assert.equal(catalog.create(defaults, { workspace: project }).permission, 'allPermissions');
+    assert.equal(catalog.create(defaults, { workspace: project, projectDiagnosis: { readFiles: [] } }).permission, 'ask');
+    assert.equal(strict.permission, 'ask');
+    assert.equal(smart.permission, 'auto');
+    catalog.db.close();
+
+    const reopened = new PiCatalog(root);
+    try {
+      assert.equal(reopened.get(strict.id).permission, 'ask');
+      assert.equal(reopened.get(smart.id).permission, 'auto');
+    } finally {
+      reopened.db.close();
+    }
+  } finally {
+    if (catalog.db.isOpen) catalog.db.close();
+  }
 });
 
 test('Pi model runtime resolves exact profile IDs and restores saved credentials once without probing the model', async (t) => {

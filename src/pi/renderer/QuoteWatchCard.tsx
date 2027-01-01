@@ -75,7 +75,7 @@ export function QuoteWatchCard({ card, act }: { card: View; act: (action: QuoteW
           <input type="datetime-local" aria-label="截止时间" value={deadline}
             disabled={busy}
             onChange={event => setDeadline(event.currentTarget.value)}/>}</Item>
-        <Item label="核对频率">每小时</Item>
+        <Item label="频率">每小时</Item>
         <Item label="超支提醒">仅通知本人一次</Item>
       </dl>
       {error}
@@ -147,7 +147,7 @@ export function QuoteWatchCard({ card, act }: { card: View; act: (action: QuoteW
         }, 'primary', !editedBudget || editedBudget === card.budgetMinor)}
       </div>
     </div> : currentDialog === 'end' ? <div className="quote-watch__decision">
-      <strong>停止核对这份报价？</strong>
+    <strong>结束盯价？</strong>
       <div className="quote-watch__actions">
         {button('取消', () => setDialog(undefined))}
         {button('确认结束', () => void submit({ op: 'end' }), 'danger')}

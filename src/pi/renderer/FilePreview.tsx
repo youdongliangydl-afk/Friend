@@ -139,7 +139,7 @@ export function FilePreview({
       await navigator.clipboard.writeText(text);
       tell('已复制');
     } catch {
-      tell('复制失败，请手动选择');
+      tell('复制失败，可手动选取');
     }
   }
   const [openPdf, setOpenPdf] = useState(false);
@@ -153,7 +153,7 @@ export function FilePreview({
     <>
       <div className="file-reading-tools">
         {location}
-        <span role="status">{notice}</span>
+        <span className="file-preview-status" role="status">{notice}</span>
         {(rich || csv?.complete) && (
           <div role="group" aria-label="阅读方式">
             <button title="预览" aria-label="预览" aria-pressed={!source} onClick={() => setSource(false)}>

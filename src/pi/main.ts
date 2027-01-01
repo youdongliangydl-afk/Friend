@@ -14,6 +14,7 @@ import { deskQuoteSources } from './desk-quote-sources';
 import { personalFeeNotice } from './renderer/personal-fee';
 import { WorkCheckService } from './work-check-service';
 import { desktopWorkGit } from './desktop-work-git';
+import { executionApprovals } from './execution-approval';
 import { runWorkGit } from './work-git';
 import { TerminalTransition } from './terminal-transition';
 import { CompanionService } from './companion-service';
@@ -51,6 +52,7 @@ import {
   dialog,
   ipcMain,
   nativeImage,
+  nativeTheme,
   clipboard,
   shell,
   session,
@@ -703,11 +705,17 @@ async function closeMain(exit = false) {
     if (!closing) dialog.showErrorBox('未关闭窗口', '请检查设置是否可以保存，再重试。');
   } finally { explainingClose = false; }
 }
+let coldLaunch = true;
 function show() {
   // A late Dock or second-instance activation must never revive a closed Pi host.
   if (closing) return;
   if (!win || win.isDestroyed()) {
     markStartup('window');
+    let dark = nativeTheme.shouldUseDarkColors;
+    try {
+      const { theme } = desktopPrefs({ desktop: settings.desktop() });
+      if (theme !== 'system') dark = theme === 'dark';
+    } catch { /* Let the normal snapshot error surface handle unreadable preferences. */ }
     win = new BrowserWindow({
       title: 'Friend',
       width: 1312,
@@ -716,10 +724,11 @@ function show() {
       minHeight: 520,
       titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
       trafficLightPosition: { x: 18, y: 17 },
-      backgroundColor: '#fafafa',
+      backgroundColor: dark ? '#202020' : '#ffffff',
       show: false,
       webPreferences: {
         preload: join(__dirname, 'preload.cjs'),
+        additionalArguments: coldLaunch ? ['--friend-launch=' + (dark ? 'dark' : 'light')] : [],
         sandbox: true,
         nodeIntegration: false,
         contextIsolation: true,
@@ -728,6 +737,13 @@ function show() {
         backgroundThrottling: false,
       },
     });
+    if (coldLaunch) {
+      const first = win;
+      first.once('show', () => {
+        if (!first.webContents.isDestroyed()) first.webContents.send('pi:playLaunch');
+      });
+      coldLaunch = false;
+    }
     markStartup('created');
     if (startupMarks) {
       win.once('show', () => markStartup('show'));
@@ -2754,6 +2770,8 @@ async function setup() {
     });
   powerMonitor.on('lock-screen',()=>{screenLocked=true;answerVisuals?.cancelAll();endOverlay();companion.invalidate();companionChanged();workCalls.close();calls.close('锁屏已结束通话');doroVoice.cancel()});
   powerMonitor.on('lock-screen', () => {
+    executionApprovals.clear();
+    host.invalidateExecutionApprovals();
     const owner = liveOwner();
     if (owner) workDesk?.lookup.invalidate(owner);
     coordinator.manager.mac.setSessionUnavailable(true);
@@ -2761,6 +2779,8 @@ async function setup() {
   powerMonitor.on('unlock-screen',()=>{screenLocked=false;coordinator.manager.mac.setSessionUnavailable(suspended);companionChanged()});
   powerMonitor.on('suspend',()=>{suspended=true;answerVisuals?.cancelAll();endOverlay();companion.invalidate();coordinator.suspend();});
   powerMonitor.on('suspend', () => {
+    executionApprovals.clear();
+    host.invalidateExecutionApprovals();
     workCalls.close();
     calls.close();
     doroVoice.cancel();

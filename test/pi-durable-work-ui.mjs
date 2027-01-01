@@ -535,7 +535,7 @@ try {
     await btn('继续读取原结果').click();
     await respond(9, null);
     await result.waitFor({ state: 'detached' });
-    await page.getByText('当前无法读取，请核对原会话和访问权限。', { exact: true }).waitFor();
+    await page.getByText('读取失败，请核对原会话权限。', { exact: true }).waitFor();
     assert.equal(await page.getByText('不可显示的后台详情').count(), 0);
     await original.click();
     await respond(10, { text: '授权撤销后不能残留的正文', status: 'idle' });
@@ -563,7 +563,7 @@ try {
     await panel.locator('time').waitFor();
     assert.equal(await panel.locator('time').getAttribute('dateTime'), new Date(date).toISOString());
     assert.match(await panel.innerText(), /任一项返回/);
-    assert.match(await panel.innerText(), /已允许重开后只读汇总/);
+    assert.match(await panel.innerText(), /重开后只读汇总/);
     await layout();
     await shot('07-any');
     const bounds = await chat('A').boundingBox();

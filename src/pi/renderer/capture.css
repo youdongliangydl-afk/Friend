@@ -76,12 +76,6 @@
   margin-left: 6px;
   text-decoration: underline;
 }
-.pi-capture-settings em {
-  margin-inline-start: 8px;
-  color: var(--pi-muted);
-  font-size: 12px;
-  font-style: normal;
-}
 .pi-capture-actions {
   display: flex;
   gap: 6px;

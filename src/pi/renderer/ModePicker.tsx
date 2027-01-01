@@ -378,7 +378,6 @@ function CustomRow({
         <ModeIcon id={mode.id} />
         <strong>{mode.name}</strong>
         {isDefault && <span className="mp-pill">新任务默认</span>}
-        <code className="mp-id">{mode.id}</code>
         <span className="mp-ver">{`v${mode.version}`}</span>
       </div>
       <p className="mp-card-desc">{mode.description}</p>
@@ -393,7 +392,7 @@ function CustomRow({
       {notice && <NoticeLine notice={notice} />}
       {confirming ? (
         <div className="mp-confirm" role="group" aria-label={`确认删除 ${mode.name}`}>
-          <span>{`删除后无法恢复，确定删除「${mode.name}」吗？`}</span>
+          <span>删除「{mode.name}」后无法恢复。</span>
           <button
             type="button"
             className="mp-btn"

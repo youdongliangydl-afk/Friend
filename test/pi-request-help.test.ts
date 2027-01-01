@@ -19,7 +19,7 @@ test('all names, order, original registration and permission boundaries stay sta
   assert.equal(active.length,17);
   assert.deepEqual(active.map(t=>t.name),declarations.map(t=>t.name));
   assert.deepEqual(declarations,original.map(toToolDeclaration));
-  assert.match(tool('run_tests',active).description,/user approves exact script/);
+  assert.match(tool('run_tests',active).description,/host approval of the exact script/);
   assert.match(tool('update_plan',active).description,/no execution permission/);
   assert.match(tool('confirm_plan',active).description,/user approval.*publication.*project files.*permissions stay separate/);
   assert.match(tool('verify_deliverable',active).description,/each requiredText.*1-4096.*PDF.js.*unreadable.*Check visuals separately.*unverified/);

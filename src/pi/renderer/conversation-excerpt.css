@@ -132,22 +132,6 @@
   cursor: default;
   opacity: 0.7;
 }
-.pi-excerpt-choice-top {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-  min-width: 0;
-}
-.pi-excerpt-choice-index {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--pi-muted);
-  white-space: nowrap;
-}
-.pi-excerpt-choice-active .pi-excerpt-choice-index {
-  color: var(--pi-brand);
-}
 .pi-excerpt-choice-time {
   font-size: 11px;
   color: var(--pi-muted);
@@ -208,12 +192,6 @@
   font-size: 12px;
   line-height: 1.6;
   overflow-wrap: anywhere;
-}
-.pi-excerpt-hint {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--pi-muted);
 }
 
 .pi-excerpt-footer {

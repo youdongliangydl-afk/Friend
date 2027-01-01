@@ -166,10 +166,12 @@ try {
   await composer().press('Enter');
   const firstCard = card(FIRST);
   await firstCard.waitFor({ timeout: 60_000 });
-  const disclosure = firstCard.getByRole('button', { name: '完整内容与写入位置', exact: true });
+  const disclosure = firstCard.getByRole('button', { name: '查看完整差异', exact: true });
   assert.equal(await disclosure.getAttribute('aria-expanded'), 'false');
   await firstCard.getByRole('region', { name: '本次变更' }).waitFor();
-  await disclosure.click();
+  await disclosure.focus();
+  await disclosure.press('Enter');
+  assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
   await firstCard.getByRole('button', { name: '修改前', exact: true }).click();
   await firstCard.getByText('空文件', { exact: true }).waitFor();
   await firstCard.getByRole('button', { name: '修改后', exact: true }).click();

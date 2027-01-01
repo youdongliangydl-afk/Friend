@@ -46,7 +46,7 @@ const envToggle = () => overview().locator('button[aria-label="环境信息"], b
 const progressToggle = () => overview().locator('button[aria-label="进度"]');
 const subagentsToggle = () => overview().locator('button[aria-label="Subagents"]');
 const envDetail = () => overview().getByRole('button', { name: '工具与终端输出', exact: true });
-const trackEmpty = () => overview().getByText('跟踪较长任务的进度', { exact: true });
+const trackEmpty = () => overview().getByText('暂无进度', { exact: true });
 const planStates = () =>
   overview()
     .locator('li[data-state]')

@@ -399,7 +399,7 @@ try {
     await showOverview();
     await eventually(async () => (await teamBoard().count()) === 0, '关闭开关后工作台仍显示共享任务板');
     await eventually(
-      async () => (await overview().innerText()).includes('跟踪较长任务的进度'),
+      async () => (await overview().innerText()).includes('暂无进度'),
       '概览未回到普通进度占位',
     );
     await shot('07-team-disabled');

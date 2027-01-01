@@ -171,7 +171,8 @@ if(executablePath)test('voice prompts, review, read-only checks and narrow capti
     await state("show('reading')");
     await page.getByText('正在打开memo.pdf 的第 2 页').waitFor();
     assert.equal(await state('window.ready'),undefined);
-    await click('取消打开');
+    await page.getByRole('dialog', {name:'交付预览'})
+      .locator('.pv-opening').getByRole('button', {name:'取消', exact:true}).click();
     await state("complete({documents:[{role:'result',path:'memo.pdf',version:'binary',pageCount:3}]})");
     await frame();
     assert.notEqual(await state('window.ready'),true);
@@ -210,7 +211,7 @@ if(executablePath)test('voice prompts, review, read-only checks and narrow capti
     await click('完成编辑');
     await click('发送调整');
     await state("workEvent({...owner,type:'receipt',status:'unknown',turnId:'t',requestId:'synthetic-handle'})");
-    await page.getByText('暂时无法确认是否收到').waitFor();
+    await page.getByText('接收状态未知', {exact:true}).waitFor();
     assert.equal(await page.getByText('synthetic-handle').isVisible(),false);
     await click('重新核对');
     await page.getByText('工作会话已收到').waitFor();
@@ -235,9 +236,11 @@ if(executablePath)test('voice prompts, review, read-only checks and narrow capti
     assert.deepEqual(await state("requests.filter(r=>r.type==='queueEdit').map(r=>[r.op,r.revision,r.text||''])"),
       [['edit',3,'【语音转写】只调整页脚边距'],['remove',4,'']]);
     await state("show('focus')");
-    await page.getByText(/可以直接说.*看代码.*看按钮/).waitFor();
+    await page.getByRole('button', { name: /看代码/ }).waitFor();
+    await page.getByRole('button', { name: /看按钮/ }).waitFor();
+    assert.equal(await page.getByText(/可以直接说/).count(), 0);
     await state("choose('看代码')");
-    await page.getByText('文件或行号不匹配，暂停定位').waitFor();
+    await page.getByRole('heading', { name: '文件或行号已变更' }).waitFor();
     assert.equal(await page.getByText('old current comparison').count(),0);
     await click('查看当前文件');
     assert.deepEqual(await state('opened'),['page.html']);

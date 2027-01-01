@@ -74,6 +74,18 @@ test('one ordinary toolbar keeps model, voice and primary action in the same ord
   assert.match(compose({ status: 'running' }, '', ['notes.pdf']), /pi-send-button/);
 });
 
+test('Work displays the current session permission independently of the new-session default', () => {
+  for (const [permission, label] of [
+    ['allPermissions', '自动执行'],
+    ['auto', '智能审批'],
+    ['ask', '逐项审批'],
+  ] as const) {
+    const html = compose({ permission }, '', [], { ...settings, permission: 'allPermissions' });
+    assert.match(html, new RegExp(`aria-label="会话权限 · ${label}".*?<span>${label}</span>`));
+    assert.doesNotMatch(html, /完全授权/);
+  }
+});
+
 test('only a special mode creates a removable badge before the editor', () => {
   for (const workMode of ['plan', 'goal'] as const) {
     const html = compose({ workMode });
@@ -164,6 +176,7 @@ test('restoring a connection keeps the draft visible without a manual step or an
   assert.doesNotMatch(html, /pi-key-status|前往解锁|模型未解锁/);
   const pending = compose({}, '保留草稿', [], { ...settings, profiles: [{ ...locked, unlocking: true }] });
   assert.match(pending, /正在恢复模型连接/);
+  assert.equal(pending.match(/正在恢复模型连接/g)?.length, 1);
   assert.match(pending, /保留草稿/);
   assert.match(pending, /class="pi-send-button"[^>]*disabled/);
   assert.doesNotMatch(pending, /解锁|连接不可用|连接失败/);
@@ -196,7 +209,7 @@ test('one failed attachment blocks send and can be replaced without losing other
   const problems = renderToStaticMarkup(h(DraftFileProblems, {
     failed: ['moved.txt', 'gone.pdf'], ready: 1, disabled: false, retry: noop, remove: noop,
   }));
-  assert.match(problems, /3 份.*1 份已就绪.*重选 moved.txt.*移除 moved.txt.*重选 gone.pdf.*移除 gone.pdf/);
+  assert.match(problems, /1 \/ 3 份就绪.*重选 moved.txt.*移除 moved.txt.*重选 gone.pdf.*移除 gone.pdf/);
   const html = renderToStaticMarkup(h(Composer, {
     view, settings, draft: '有待选资料', attachments: ['ready.txt'], restoredAttachments: ['gone.txt'],
     focusVersion: 0, act: async () => ({}), setDraft: noop, setAttachments: noop,

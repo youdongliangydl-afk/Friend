@@ -32,7 +32,6 @@
     line-height:1.5;
     > svg { margin-top:2px; }
     strong { font-weight:600; }
-    p { margin:2px 0 0; font-size:13px; color:light-dark(#515962,#c6d7ce); }
     button {
       background:none;
       color:inherit;
@@ -88,7 +87,7 @@
       display:flex;
       align-items:center;
       gap:8px;
-      margin:14px 0 16px;
+      margin:10px 0;
       padding:10px 12px;
       background:var(--pi-surface);
       border-radius:10px;
@@ -121,20 +120,10 @@
     footer {
       display:flex;
       align-items:flex-start;
-      justify-content:space-between;
+      justify-content:flex-end;
       gap:8px 12px;
       flex-wrap:wrap;
-      small {
-        display:flex;
-        align-items:flex-start;
-        flex:1 1 215px;
-        gap:8px;
-        font-size:13px;
-        line-height:1.6;
-        color:var(--pi-secondary);
-        svg { margin-top:2px; flex:none; }
-      }
-      > div { display:flex; flex-wrap:wrap; gap:10px; margin:9px 0 0 auto; }
+      > div { display:flex; flex-wrap:wrap; gap:6px; }
       button {
         padding:6px 18px;
         min-height:37px;
@@ -251,8 +240,6 @@
     strong,p { color:var(--pi-ink); font-size:14px; }
     .wf-delivery-check+.wf-delivery-check { border-top:1px solid var(--pi-line); margin-top:10px; padding-top:10px; }
     footer { display:flex; flex-wrap:wrap; align-items:center; gap:5px 9px; margin-top:10px; }
-    details { margin-right:auto; color:var(--pi-secondary); }
-    summary { color:var(--pi-secondary); }
     button { font:inherit; cursor:pointer; border-radius:8px; padding:5px 10px; border:1px solid var(--pi-line); }
     .wf-primary { background:var(--pi-action,var(--pi-brand)); color:var(--pi-onAction,var(--pi-paper)); }
     button:focus-visible { outline:2px solid var(--pi-brand); outline-offset:2px; }

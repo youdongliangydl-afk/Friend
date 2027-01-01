@@ -11,6 +11,7 @@ import { builtinMode, type AgentMode } from '../pi/mode-types';
 import { applyMode } from '../pi/mode-store';
 import { configFromEnv, modelApi, nativeBaseUrl, validateModelConfig } from '../pi/model-config';
 import type { Pending } from '../pi/shared';
+import { defaultWorkPermission } from '../pi/work-permissions';
 import { sessionPattern, type Scope } from './arguments';
 
 export type Outcome = {
@@ -97,7 +98,7 @@ export function openWork(workspace: string, scope: Scope, resume?: string) {
       profiles: [{ id: profileId, model: model.model, baseUrl: model.baseUrl, api: model.api,
         provider: model.provider, locked: false, active: true }],
       defaultMode: 'followUp',
-      permission: 'ask',
+      permission: scope === 'work' ? defaultWorkPermission : 'ask',
       webProvider: 'duckduckgo',
       webConfigured: false,
       desktop: { advisorEnabled: false, generativeUI: false, academicSearch: false, questionMode: 'ask', nextStepCard: false },
@@ -124,7 +125,6 @@ export function openWork(workspace: string, scope: Scope, resume?: string) {
       session = host.catalog.create(config.get(), { workspace });
     }
     applyMode(session, chosen, root);
-    session.permission = 'ask';
     session.disabledTools = scope === 'work' ? localWorkDisabled : [];
     host.catalog.save(session);
     if (scope === 'work') {

@@ -242,11 +242,11 @@
   color: var(--pi-secondary);
   overflow-wrap: anywhere;
 }
-.pi-storage-breakdown p { margin: 4px 0; }
 .pi-storage-breakdown .pi-capture-settings { margin-top: 12px; color: var(--pi-ink); }
 .pi-storage-part { justify-content: space-between; color: var(--pi-ink); font-variant-numeric: tabular-nums; }
 .pi-storage-clean { margin-block-start: 10px; }
 .pi-storage-clean > :first-child { flex: 1 1 130px; }
+.pi-storage-clean small { display: block; }
 
 .pi-storage-breakdown .pi-capture-settings div.pref-row {
   flex-wrap: wrap;
@@ -254,7 +254,6 @@
   gap: 10px;
 }
 .pi-storage-breakdown .pi-capture-settings div.pref-row > span {
-  flex: 1 1 185px;
-  min-width: min(100%, 160px);
+  flex: 1 1 80px;
 }
 .pi-storage-breakdown .pi-capture-actions { justify-content: flex-start; }

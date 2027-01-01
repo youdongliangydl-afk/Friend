@@ -62,7 +62,7 @@ export function WorkLookupCard({ row, act }: {
       </div><div className="work-lookup-actions">{action('cancel', '取消')}</div></>;
       break;
     case 'permit':
-      body = <><strong>核对{card.target.subject ? card.target.subject + '的' : '项目'}测试</strong><Target target={card.target} />
+      body = <><strong>读取测试记录</strong><Target target={card.target} />
         <small>{card.file}{card.viewport && ' · ' + card.viewport.join(' × ') + ' px'}</small>
         <div className="work-lookup-actions">{action('cancel', '取消')}{action('permit', '仅允许这一次', true)}</div></>;
       break;
@@ -75,11 +75,11 @@ export function WorkLookupCard({ row, act }: {
         <TestFacts check={card.check} /></>;
       break;
     case 'expired':
-      body = <><strong>核对已失效</strong><div className="work-lookup-actions">
+      body = <><strong>请求已失效</strong><div className="work-lookup-actions">
         {action('cancel', '取消')}{card.reselect && action('reselect', '改选项目', true)}</div></>;
       break;
     case 'missing':
-      body = <strong>未找到检查</strong>;
+      body = <strong role="status">未找到可核对的测试</strong>;
       break;
     case 'cancelled':
       body = <strong>已取消</strong>;

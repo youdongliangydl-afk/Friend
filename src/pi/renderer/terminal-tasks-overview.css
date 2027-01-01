@@ -102,25 +102,11 @@
 .pi-terminal-overview-state.is-running { color: var(--pi-brand) }
 .pi-terminal-overview-state.is-approval { color: var(--pi-warning) }
 .pi-terminal-overview-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 7px;
-  padding: 18px 12px;
+  padding: 12px;
   color: var(--pi-secondary);
   text-align: center;
 }
 .pi-terminal-overview-empty strong { color: var(--pi-ink); font-size: 14px }
-.pi-terminal-overview-empty span, .pi-modal .pi-terminal-overview-footnote {
-  font-size: 12px;
-  line-height: 1.65;
-  color: var(--pi-muted);
-}
-.pi-modal .pi-terminal-overview-footnote {
-  margin: 8px 9px 2px;
-  border-top: 1px solid var(--pi-line);
-  padding-top: 12px;
-}
 
 /* The Work terminal stays mounted when another session is in front. */
 .pi-work-terminal-slot,

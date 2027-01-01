@@ -9,6 +9,7 @@ import { configFromEnv, type OpenAIConfig } from './model-config';
 import { readWebSettings, saveWebSettings, publicWebSettings } from '../web/config';
 import type { WebSettings } from '../web/types';
 import type { Action, Settings } from './shared';
+import { defaultWorkPermission } from './work-permissions';
 import { createPiResources } from './resources';
 import type { McpReview, McpServerStatus } from '../mcp/types';
 
@@ -22,7 +23,7 @@ import {
 type Preferences = Pick<Settings, 'defaultMode' | 'permission' | 'desktop' | 'personalization' | 'agents'>;
 type SettingsAction = Extract<Action, { type: 'settings' | 'web' | 'model' | 'resource' | 'agentProfile' }>;
 
-const defaults: Preferences = { defaultMode: 'steer', permission: 'ask' };
+const defaults: Preferences = { defaultMode: 'steer', permission: defaultWorkPermission };
 
 function validatePreferences(input: unknown): Partial<Preferences> {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('设置无效');
@@ -53,6 +54,8 @@ function readPreferences(file: string): Preferences {
   try {
     const input = JSON.parse(readFileSync(file, 'utf8'));
     const patch = validatePreferences(input);
+    // Legacy settings saved the resolved default alongside explicit choices.
+    // Any stored permission must therefore take precedence over the new default.
     const prefs = { ...defaults, ...patch };
     return input.agents === undefined ? prefs : { ...prefs, agents: validateAgentProfiles(input.agents) };
   } catch (error) {

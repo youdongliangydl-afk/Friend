@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { desktopWorkGit } from '../src/pi/desktop-work-git';
+import { executionApprovals } from '../src/pi/execution-approval';
 import type { Session } from '../src/pi/shared';
 import type { WorkGitRequest, WorkGitStatus } from '../src/pi/work-git-contract';
 
@@ -15,7 +16,7 @@ function client(t: TestContext) {
     root: workspace, branch: 'main', head: '1'.repeat(40), upstream: null,
     ahead: 0, behind: 0, changes: [], version,
   };
-  const session = { id: 'mine', kind: 'chat', workspace, archived: false } as Session;
+  const session = { id: 'mine', kind: 'chat', workspace, archived: false, permission: 'allPermissions', effectEpoch: 0 } as Session & { effectEpoch: number };
   const calls: string[] = [];
   const prompts: string[] = [];
   const controls = {
@@ -24,13 +25,18 @@ function client(t: TestContext) {
     duringRead: () => {},
   };
   const invoke = desktopWorkGit({
-    session: (id) => ({ ...session, id }),
+    session: id => id === session.id ? session : { ...session, id },
     canChange: () => !controls.busy,
     confirm: (title, detail) => {
       prompts.push(title + ' ' + detail);
       return controls.authorize();
     },
-    execute: async (root, request) => {
+    execute: async (root, request, stillAllowed, authorizeWrite) => {
+      assert(stillAllowed?.());
+      if (authorizeWrite) {
+        if (!authorizeWrite()) return { ok: false, code: 'stale', message: 'Test approval expired.' };
+        assert.equal(authorizeWrite(), false);
+      }
       calls.push(request.op);
       assert.equal(root, workspace);
       if (request.op === 'status') {
@@ -114,4 +120,69 @@ test('a result from a workspace left during a read is not returned to the chat',
   const other = client(t);
   c.controls.duringRead = () => { c.session.workspace = other.session.workspace; };
   assert.equal((await c.read()).ok, false);
+});
+
+test('a stricter preference requires the exact file confirmation and changes invalidate it', async t => {
+  const c = client(t);
+  const stage: WorkGitRequest = { op: 'stage', paths: ['note.md'], expectedVersion: c.version };
+  c.session.permission = 'ask';
+  await c.read();
+  c.controls.authorize = async () => { c.session.permission = 'allPermissions'; return true; };
+  const result = await c.invoke('mine', stage);
+  assert(!result.ok && result.code === 'stale');
+  assert.match(c.prompts[0], /^暂存文件？ /);
+  assert.match(c.prompts[0], /\nnote\.md$/);
+  assert.deepEqual(c.calls, ['status']);
+  assert.equal((await c.invoke('mine', stage)).ok, false);
+  await c.read();
+  assert.equal((await c.invoke('mine', stage)).ok, true);
+  assert.equal(c.prompts.length, 1);
+});
+
+test('restoring the original permission still invalidates the pending decision and old push preview', async t => {
+  const c = client(t);
+  await c.read();
+  await c.preview();
+  c.controls.authorize = async () => {
+    c.session.permission = 'ask';
+    c.session.effectEpoch++;
+    c.session.permission = 'allPermissions';
+    c.session.effectEpoch++;
+    return true;
+  };
+  const stale = await c.invoke('mine', c.push);
+  assert(!stale.ok && stale.code === 'stale');
+  assert.equal((await c.invoke('mine', c.push)).ok, false);
+  assert.equal((await c.preview()).ok, false);
+  await c.read();
+  assert.equal((await c.invoke('mine', c.push)).ok, false);
+  assert.equal(c.prompts.length, 1);
+  assert.deepEqual(c.calls.filter(op => op === 'push'), []);
+  await c.preview();
+  c.controls.authorize = async () => true;
+  assert.equal((await c.invoke('mine', c.push)).ok, true);
+  assert.deepEqual(c.calls.filter(op => op === 'push'), ['push']);
+  assert.equal(c.prompts.length, 2);
+});
+
+test('revoking the shared approval before execution requires a fresh review and decision', async t => {
+  const c = client(t);
+  await c.read();
+  await c.preview();
+  c.controls.authorize = async () => { executionApprovals.clear('mine'); return true; };
+  const revoked = await c.invoke('mine', c.push);
+  assert(!revoked.ok && revoked.code === 'stale');
+  assert.equal((await c.invoke('mine', c.push)).ok, false);
+  assert.deepEqual(c.calls, ['status', 'push-preview']);
+  assert.equal(c.prompts.length, 1);
+});
+
+test('replacing Git metadata during confirmation invalidates the reviewed repository identity', async t => {
+  const c = client(t);
+  await c.read();
+  await c.preview();
+  c.controls.authorize = async () => { mkdirSync(join(c.session.workspace, '.git')); return true; };
+  const result = await c.invoke('mine', c.push);
+  assert(!result.ok && result.code === 'stale');
+  assert.deepEqual(c.calls, ['status', 'push-preview']);
 });

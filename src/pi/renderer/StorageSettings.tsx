@@ -6,16 +6,12 @@ import { Icon } from '../../renderer/Icons';
 import { CaptureSettings } from './CaptureSettings';
 import './storage-settings.css';
 
-const categories: { id: StorageCategory; name: string; hint: string; effect?: string; color: string }[] = [
-  { id: 'conversations', name: '对话记录', hint: '历史消息、分支和会话资料', color: 'var(--pi-brand)' },
-  { id: 'cache', name: '附件与图片缓存', hint: '附件暂存、历史截图与粘贴内容', color: '#9170ea',
-    effect: '可能包含待发送内容。清理后无法恢复未另存的副本。' },
-  { id: 'files', name: '我的文件', hint: '临时工作区和事项资料副本', color: '#12afa3',
-    effect: '删除前请备份唯一的成果副本。' },
-  { id: 'browser', name: '浏览器与预览缓存', hint: '浏览偏好及应用网页数据', color: '#638bc1',
-    effect: '清理后再次预览可能需要联网。' },
-  { id: 'other', name: '其他', hint: '应用设置、索引和数据库', color: '#8795aa',
-    effect: '手动删除可能导致数据丢失。' },
+const categories: { id: StorageCategory; name: string; color: string }[] = [
+  { id: 'conversations', name: '对话记录', color: 'var(--pi-brand)' },
+  { id: 'cache', name: '附件与图片缓存', color: '#9170ea' },
+  { id: 'files', name: '我的文件', color: '#12afa3' },
+  { id: 'browser', name: '浏览器与预览缓存', color: '#638bc1' },
+  { id: 'other', name: '其他', color: '#8795aa' },
 ];
 const categoryIcons = { conversations: 'chat', files: 'folder', cache: 'file', browser: 'globe', other: 'context' } as const;
 const day = 86_400_000;
@@ -169,9 +165,9 @@ export function StorageSettings({
       <section className="pi-storage-overview pref-block" data-pref-anchor="存储占用" aria-label="存储占用">
         <div className="pi-storage-summary">
           <div className="pi-storage-summary-value" aria-label="存储总占用">
-            <span title="不含外部项目原文件">已使用</span>
+            <span>Friend 已用</span>
             <strong title={report ? `${report.totalBytes} B` : undefined}>
-              {report ? size(report.totalBytes) : '—'}
+              {report ? size(report.totalBytes) : '未知'}
             </strong>
           </div>
         </div>
@@ -200,12 +196,15 @@ export function StorageSettings({
         {report && (report.skippedLinks > 0 || report.skippedSpecial > 0 || report.errorCount > 0) && (
           <div className="pi-storage-warning">
             <p>
-              跳过 {report.skippedLinks} 个链接、{report.skippedSpecial} 个特殊文件或目录
-              {report.errorCount > 0 && <> · {report.errorCount} 项读取失败</>}
+              {[
+                report.skippedLinks > 0 && `跳过 ${report.skippedLinks} 个链接`,
+                report.skippedSpecial > 0 && `跳过 ${report.skippedSpecial} 个特殊文件或目录`,
+                report.errorCount > 0 && `${report.errorCount} 项读取失败`,
+              ].filter(Boolean).join(' · ')}
             </p>
             {report.errorCount > 0 && (
               <details>
-                <summary>查看读取失败项（最多 5 项）</summary>
+                <summary>查看读取失败项</summary>
                 <ul>
                   {report.errors.map((error, index) => (
                     <li key={index}>{error}</li>
@@ -228,9 +227,9 @@ export function StorageSettings({
                 aria-label={item.id === 'conversations' ? action : item.name + ' · ' + action}
                 aria-expanded={visible} disabled={cleaning} onClick={() => toggle(item.id)}>
                 <span className="storage-glyph" style={{color:item.color}}><Icon name={categoryIcons[item.id]} size={19}/></span>
-                <span className="pi-storage-row-name" title={item.hint}>{item.name}</span>
+                <span className="pi-storage-row-name">{item.name}</span>
                 <span className="pi-storage-size" title={report ? `${report.categories[item.id]} B` : undefined}>
-                  {report ? size(report.categories[item.id]) : '—'}
+                  {report ? size(report.categories[item.id]) : '未知'}
                 </span>
                 <Icon name="forward" size={15}/>
               </button>
@@ -238,8 +237,8 @@ export function StorageSettings({
                 {report?.details[item.id].map(part =>
                   <div className="pi-storage-part" key={part.name}><span>{part.name} · {part.count} 个文件</span>
                     <span title={part.bytes + ' B'}>{size(part.bytes)}</span></div>)}
-                {report && !report.details[item.id].length && <small>未统计到此类文件。</small>}
-                {item.effect && <p>{item.effect}</p>}
+                {report && !report.details[item.id].length &&
+                  <small>{report.categories[item.id] ? '暂无明细' : '暂无文件'}</small>}
                 {item.id === 'conversations' && onExport &&
                   <button type="button" className="pi-storage-text-button" onClick={onExport}>导出与迁移</button>}
                 {item.id === 'files' &&
@@ -247,13 +246,16 @@ export function StorageSettings({
                 {item.id === 'cache' && <CaptureSettings onClean={rescan} />}
                 {item.id === 'browser' && (
                   confirmBytes ? <div className="pi-storage-clean" role="group" aria-label="清理预览缓存">
-                    <strong>清理约 {size(confirmBytes)} 网页预览缓存？</strong>
+                    <div>
+                      <strong>清理约 {size(confirmBytes)} 网页预览缓存？</strong>
+                      <small>再次预览可能需要联网。</small>
+                    </div>
                     <button type="button" className="pi-button" disabled={cleaning}
                       onClick={() => setConfirmBytes(undefined)}>取消</button>
                     <button type="button" className="pi-button" disabled={cleaning}
                       onClick={() => void clean()}>{cleaning ? '清理中…' : '确认清理'}</button>
                   </div> : <div className="pi-storage-clean">
-                    <span>{previewBytes === undefined ? '预览缓存容量暂不可用' : '可清理的网页预览缓存约 ' + size(previewBytes)}</span>
+                    <span>{previewBytes === undefined ? '可清理容量未知' : `可清理约 ${size(previewBytes)}`}</span>
                     <button type="button" className="pi-button" disabled={loading || !!scanError || !previewBytes}
                       onClick={() => setConfirmBytes(previewBytes)}>清理预览缓存…</button>
                   </div>

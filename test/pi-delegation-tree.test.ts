@@ -240,3 +240,22 @@ test('child startup failure returns its slot and an early parent exit stops its 
   assert.equal(b.status, 'interrupted');
   assert.deepEqual(service.activeChildren(root.id), []);
 });
+
+test('036 a live child displays its effective root policy until local restriction or detachment', async t => {
+  const {host, service, spawn, settle}=fixture(t);
+  host.extension.isDelegatedChild=s=>service.childIds().has(s.id);
+  const root=host.create();
+  const child=await spawn(root);
+  assert.equal(child.permission,'ask');
+  assert.equal(host.describe(child).permission,'allPermissions');
+  assert.equal('followDelegationPermission' in host.describe(child),false);
+  host.update(root.id,{permission:'auto'});
+  assert.equal(host.describe(child).permission,'auto');
+  host.update(child.id,{permission:'ask'});
+  host.update(root.id,{permission:'allPermissions'});
+  assert.equal(host.describe(child).permission,'ask');
+  const next=await spawn(root);
+  assert.equal(host.describe(next).permission,'allPermissions');
+  settle(next.id);
+  assert.equal(host.describe(next).permission,'ask');
+});

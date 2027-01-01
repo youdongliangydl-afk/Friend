@@ -13,7 +13,7 @@ type Decision = { session: Session; act: Act; onRevisePlan?: (text: string) => v
 export const WorkPlanDecision = createContext<Decision | undefined>(undefined);
 
 function decision(message: Message) {
-  if (message.role === 'assistant') return '草稿 · 尚未提交审批';
+  if (message.role === 'assistant') return '草稿';
   if (message.outcome === 'superseded') return '已撤回';
   if (message.outcome === 'rejected') return '未批准';
   return !message.error && message.outcome === 'ok' ? '计划已批准' : '未确认';
@@ -25,7 +25,7 @@ function preview(title: string, summary: string, status?: string) {
     <span className="work-plan-description">
       <strong>{title}</strong>
       {status && <span>{status}</span>}
-      <span className="work-plan-abstract">{summary}</span>
+      {summary.trim() !== title.trim() && <span className="work-plan-abstract">{summary}</span>}
     </span>
     <span className="work-plan-link">查看完整计划 <Icon name="forward" size={14} /></span>
   </>;
@@ -90,13 +90,13 @@ function PlanActions({ session, act, onRevisePlan, request, invalid, onApproved 
   }
   return <footer className="work-plan-actions" data-request-id={request.id}>
     {error && <p className="pi-danger" role="alert">{error}</p>}
-    {invalid && <p role="status">计划不完整，请退回后重新提交。</p>}
+    {invalid && <p role="status">计划不完整</p>}
     <div className="pi-pending-actions">
       {editing ? <>
         <label className="work-plan-amend">
           修改要求
           <textarea value={adjustment} disabled={submitting} autoFocus
-            placeholder="哪些内容需要调整？" onChange={event => adjust(event.target.value)} />
+            onChange={event => adjust(event.target.value)} />
         </label>
         <button type="button" className="pi-button" disabled={submitting} onClick={() => edit(false)}>取消</button>
         <button type="button" className="pi-button pi-primary" disabled={submitting || !adjustment.trim()}
@@ -155,8 +155,8 @@ export function WorkPlanDocument({ view, id, back }: { view: View; id: string; b
     (item.tool === 'confirm_plan' || item.role === 'assistant'));
   const document = receipt?.planDocument ?? pending?.planDocument;
   if (!id || typeof document?.markdown !== 'string' || !document.markdown.trim() || view.session.kind !== 'chat') return (
-    <article ref={reader} data-plan-view={id} role="status">
-      这版计划暂时不可用。{back && <button type="button" onClick={back}>返回对话</button>}
+    <article ref={reader} className="work-plan-unavailable" data-plan-view={id}>
+      <span role="status">计划不可用</span>{back && <button type="button" onClick={back}>返回对话</button>}
     </article>
   );
   const canDecide = !receipt && pending && submitted(document) && owner && owner.session.kind === 'chat' &&
@@ -167,17 +167,17 @@ export function WorkPlanDocument({ view, id, back }: { view: View; id: string; b
       await navigator.clipboard.writeText(document.markdown);
       setCopyStatus('已复制');
     } catch {
-      setCopyStatus('复制失败，请选择原文复制');
+      setCopyStatus('复制失败');
+      setSource(true);
     }
   };
   return (
     <article ref={reader} className="work-plan-document" data-plan-view={id} aria-label="完整计划" tabIndex={-1}>
       <header>
-        <span><Icon name="file" size={16} />计划.md</span>
         <button type="button" onClick={() => setSource(value => !value)} aria-pressed={source}>
           {source ? '查看排版' : '查看原文'}
         </button>
-        <button type="button" onClick={() => void copy()} title="复制 Markdown 原文">复制</button>
+        <button type="button" onClick={() => void copy()}>复制原文</button>
         {back && <button type="button" onClick={back}>返回对话</button>}
       </header>
       {(!canDecide || copyStatus) && <div className="work-plan-status" role="status">

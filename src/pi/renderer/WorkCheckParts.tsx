@@ -29,16 +29,14 @@ export function ReviewPause({ view, row, onOpen, verify }: {
         <strong>项目测试未通过</strong>
         {place && <span>{place.path}{place.line && ':' + place.line}</span>}
         <time title={new Date(row.at).toLocaleString()}>{new Date(row.at).toLocaleTimeString()}</time>
-        <button type="button" onClick={onOpen}>查看检查记录 ›</button>
+        <button type="button" onClick={onOpen}>查看检查记录</button>
       </header>
       {pair && !evidence.ambiguous && (
         <div>实测 <b>{quantity(pair.actual)}</b> 目标 <b>{quantity(pair.expected)}</b> <strong>{difference(pair)}</strong></div>
       )}
       <footer>
         <Icon name="shield" size={16} />
-        <div>
-          <b>待核实</b>　请核对这次测试的输出和文件变化
-        </div>
+        <b>待核实</b>
         <button type="button" disabled={busy} onClick={async () => {
           if (busy) return;
           wait(true);
@@ -78,13 +76,13 @@ export function CheckOutput({ row, evidence }: { row: Message; evidence: CheckRe
       </>}
       <section>
         <button type="button" aria-expanded={full} onClick={() => show(!full)}>
-          {full ? '⌄' : '›'}　{evidence.truncated ? '已记录原文（可能截断）' : '完整原文'}
+          {full ? '收起原文' : evidence.truncated ? '原文（可能截断）' : '查看原文'}
         </button>
         <button type="button" onClick={async () => {
           try {
             await navigator.clipboard.writeText(row.text);
             report('已复制');
-          } catch { report('复制失败，请手动选择原文'); }
+          } catch { report('复制失败'); show(true); }
         }}>复制原文</button>
         {copied && <small role="status">{copied}</small>}
         {full && <pre>{row.text}</pre>}

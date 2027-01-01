@@ -113,8 +113,7 @@ test('quiet rendering still gives access to quota recovery, terminal errors and 
     id: 'decision', kind: 'question', title: '确认项目范围', detail: '请确认本次交付范围。',
   }] };
   const prompt = renderToStaticMarkup(createElement(PendingRequests, { view: waiting, act }));
-  assert.match(prompt, /需要你的回复/);
-  assert.match(prompt, /确认项目范围/);
+  assert.match(prompt, /aria-expanded="true".*确认项目范围.*请确认本次交付范围。.*>回复<\/button>/s);
 });
 
 test('Personal has no review dialog, Work keeps original review and navigation', () => {

@@ -62,7 +62,6 @@
 }
 .work-plan-summary .work-plan-link,
 .work-plan-document header,
-.work-plan-document header > span,
 .work-plan-status {
   display: flex;
   align-items: center;
@@ -106,10 +105,12 @@
 .work-plan-status {
   flex-wrap: wrap;
 }
-.work-plan-document header > span {
-  margin-right: auto;
-  font-size: 13px;
-  font-weight: 590;
+.work-plan-document header { justify-content: flex-end; }
+.work-plan-unavailable {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
 }
 .pi-workbench .work-plan-document header button {
   border: 1px solid var(--pi-line);
@@ -118,10 +119,8 @@
 }
 .work-plan-status {
   gap: 4px 12px;
-  margin: 9px 0 19px;
-  padding-bottom: 11px;
+  margin: 7px 0 13px;
   color: var(--pi-secondary);
-  border-bottom: 1px solid var(--pi-line);
 }
 .work-plan-status > span:first-child {
   color: var(--pi-brand);

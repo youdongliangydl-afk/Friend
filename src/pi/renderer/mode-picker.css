@@ -328,7 +328,6 @@
   white-space: nowrap;
 }
 
-.mp-id,
 .mp-ver {
   flex: none;
   color: var(--mp-muted);

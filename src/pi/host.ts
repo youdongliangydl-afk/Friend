@@ -9,6 +9,10 @@ import { handoffToolAllowed, type HandoffPermission } from './adoption';
 import { verificationToolAllowed, verifyingWork } from './work-resume';
 import { PersonalFileCopies, reviewPersonalFile, currentPersonalFile, type PersonalFileReview } from './personal-file-copies';
 import { approvalImpact, singleUseApproval } from './approval-safety';
+import { bindVoiceApprovals, type VoiceApprovalScope } from './execution-approval';
+import { ExecutionReviews, type ReviewOrigin } from './execution-review';
+import { DelegationTree } from './delegation-tree';
+import { voiceTurnId } from './personal-voice-contract';
 import { effectDigest, type EffectReply, type ToolAuthority } from './tool-effect-contract';
 import { validatePanel } from './capability-panel';
 import { workSkillSession } from './work-skill';
@@ -357,6 +361,7 @@ export class PiHost {
   private readonly panelOnlyQuestions = new WeakSet<Pending>();
   // An approval stays on the original runner. Personal receives only the operation
   // preview, never a session capability, workload or an execution link.
+  private readonly executionReviews = new ExecutionReviews();
   private readonly personalApprovals = new WeakMap<Pending, PersonalApproval>();
   private approvalTimer?: NodeJS.Timeout;
   private readonly disposed = new Set<Promise<void>>();
@@ -388,6 +393,26 @@ export class PiHost {
   ) {
     if (catalog.root !== root) throw Error('会话库与应用资料目录不匹配。');
     this.catalog = catalog;
+    bindVoiceApprovals(this, {
+      pending: scope => this.voiceApproval(scope)?.snapshot,
+      decide: (scope, snapshot, allow) => {
+        const item = this.voiceApproval(scope);
+        if (!item || item.snapshot !== snapshot || typeof allow !== 'boolean') return 'expired';
+        try {
+          this.answer(scope.owner, item.req.id, allow);
+          return allow ? 'accepted' : 'rejected';
+        } catch {
+          return item.runner.pending.has(item.req.id) ? 'expired' : 'unknown';
+        }
+      },
+      revoke: scope => {
+        if (!scope.owner || !scope.callId || this.closed) return;
+        for (const {session,runner,req} of [...this.trackedApprovals(scope.owner)]) {
+          if (this.executionReviews.matchesVoice(req,scope)) this.withdrawExpired(session,runner,req);
+        }
+        this.executionReviews.revoke(scope);
+      },
+    });
     this.reviewUsage = new ReviewUsage(this.catalog.db);
     this.capabilities = new CapabilityStore(this.catalog.db, validatePanel);
     const staging = join(root, 'staging');
@@ -713,6 +738,80 @@ export class PiHost {
     } finally { ticket.saving = false; }
   }
 
+  // A managed or delegated row stores the policy to use *after* detachment.
+  // Only a current, matching grant can derive authority from its original owner.
+  private executionPermission(s:StoredSession, r?:Runner): StoredSession['permission'] {
+    const root = s.parentId && this.extension.isDelegatedChild?.(s) ? new DelegationTree(this).resolve(s.id)?.root : s;
+    if (!root) return 'ask';
+    if (!root.taskId || root.takeover || !this.extension.managed?.(s)) {
+      let mode = root.permission;
+      // An active parent can narrow this grant. A child can also choose a stricter
+      // preference. Legacy rows have no proof their stored ask was a fallback.
+      for (let child:StoredSession|undefined=s; child && child.id!==root.id;
+           child=child.parentId ? this.catalog.sessions.get(child.parentId) : undefined) {
+        if (child.followDelegationPermission) continue;
+        if (child.permission==='ask') return 'ask';
+        if (child.permission==='auto' && mode==='allPermissions') mode='auto';
+      }
+      return mode;
+    }
+    if (!r?.userRequestId) return 'ask';
+    const link = this.extension.reviewUsageBinding?.(s,r.userRequestId);
+    const grant = this.extension.toolAuthority?.(s);
+    if (!link || !grant || !link.delegationId || link.delegationId!==grant.delegationId ||
+        link.taskId!==root.taskId || grant.taskId!==root.taskId || link.runId!==grant.runId ||
+        link.role!==(s===root ? 'work' : 'child')) return 'ask';
+    const owner = this.catalog.sessions.get(link.owner);
+    return owner?.kind==='assistant' && !owner.archived && this.extension.managed?.(owner) ? owner.permission : 'ask';
+  }
+
+  invalidateExecutionApprovals() {
+    for (const [id,r] of this.live) {
+      const s=this.catalog.sessions.get(id);
+      if (!s || r.stopping) continue;
+      for (const req of [...r.pending.values()]) {
+        if (this.executionReviews.critical(req)) this.withdrawExpired(s,r,req);
+      }
+    }
+  }
+
+  private reviewOrigin(s:StoredSession, r:Runner): ReviewOrigin {
+    const request = r.userRequestId;
+    const managed = this.extension.managed?.(s);
+    const link = managed && request && s.kind !== 'assistant' ? this.extension.reviewUsageBinding?.(s,request) : undefined;
+    const owner = link?.owner ?? s.id;
+    const source = link?.delegationId ?? request;
+    const grant = managed ? this.extension.toolAuthority?.(s) : undefined;
+    const root = s.parentId && this.extension.isDelegatedChild?.(s) ? new DelegationTree(this).resolve(s.id)?.root : undefined;
+    return {owner,source,workspace:s.workspace,task:effectDigest([owner, s.id, request, s.taskId]),
+      authority:effectDigest([s.id,s.permission,s.effectEpoch,r.revision,r.handoffPermissions,s.workspace,s.takeover,
+        !!managed,grant,link,root?.id,root?.permission,root?.effectEpoch,this.catalog.sessions.get(owner)?.effectEpoch,
+        this.executionPermission(s,r),s.parentId && this.catalog.sessions.get(s.parentId)?.effectEpoch])};
+  }
+
+  private reviewCurrent(s:StoredSession,r:Runner,req:Pending) {
+    if (!this.executionReviews.critical(req)) return !req.critical;
+    if (this.closed || this.live.get(s.id)!==r || s.archived || r.stopping || r.invalidated || r.switching ||
+        this.superseded(s,r,req) || this.extension.authorize?.(s,req)===false) return false;
+    return this.executionReviews.current(req,this.reviewOrigin(s,r));
+  }
+
+  private voiceApproval(scope:VoiceApprovalScope) {
+    if (this.closed || !scope.owner || !scope.callId || !scope.requestIds.size) return;
+    const matches = [...this.ownerApprovals(scope.owner)].filter(({req})=>this.executionReviews.matchesVoice(req,scope));
+    if (matches.length !== 1) return;
+    const item = matches[0];
+    const source = this.reviewOrigin(item.session,item.runner).source;
+    if (!source || !voiceTurnId(source) || this.catalog.internal(source,scope.owner)) return;
+    // A command id in transcribed text or an internal assistant event isn't an owner turn.
+    const admitted = this.catalog.db.prepare(`SELECT h.entry_id FROM commands c JOIN pi_input_handoffs h
+      ON h.sid=c.sid AND h.request_id=c.id WHERE c.id=? AND c.sid=? AND c.state='consumed'
+      AND h.phase='received' AND h.entry_id IS NOT NULL`).all(source,scope.owner);
+    if (admitted.length !== 1) return;
+    const snapshot = this.executionReviews.voice(item.req,scope);
+    return snapshot && {...item,snapshot};
+  }
+
   private approvalBinding(s: StoredSession, r: Runner, req: Pending): PersonalApproval | undefined {
     if (!r.userRequestId || r.stopping || r.invalidated || s.archived || !active(s) ||
         !this.extension.managed?.(s) || this.extension.authorize?.(s, req) !== true ||
@@ -722,7 +821,7 @@ export class PiHost {
     try {
       if (req.tool === 'project_publish') {
         if (!this.approvals.has(req.id) || !r.effects?.publicationCurrent(req.callId)) return;
-      } else if (req.risk === 'delete' || !r.effects?.approval(req, true)) return;
+      } else if (!r.effects?.approval(req, true)) return;
     } catch { return; }
     const grant = this.extension.toolAuthority?.(s);
     if (grant === false) return;
@@ -731,8 +830,10 @@ export class PiHost {
       if (this.catalog.internal(r.userRequestId, s.id)) return;
     } else {
       const link = this.extension.reviewUsageBinding?.(s, r.userRequestId);
-      if (!grant || !s.taskId || s.takeover || !link || link.role !== 'work' ||
-          link.taskId !== s.taskId || grant.taskId !== s.taskId || link.runId !== grant.runId ||
+      const parentTask = s.taskId ?? (s.parentId && this.extension.isDelegatedChild?.(s)
+        ? new DelegationTree(this).resolve(s.id)?.root.taskId : undefined);
+      if (!grant || !parentTask || s.takeover || !link || link.role !== (s.taskId ? 'work' : 'child') ||
+          link.taskId !== parentTask || grant.taskId !== parentTask || link.runId !== grant.runId ||
           !link.delegationId || link.delegationId !== grant.delegationId) return;
       owner = link.owner;
     }
@@ -757,7 +858,7 @@ export class PiHost {
   private approvalCurrent(session: StoredSession, runner: Runner, req: Pending, ticket: PersonalApproval) {
     if (ticket.expired) return false;
     try {
-      if (this.approvalBinding(session, runner, req)?.binding === ticket.binding &&
+      if (this.reviewCurrent(session,runner,req) && this.approvalBinding(session, runner, req)?.binding === ticket.binding &&
           // A Shell batch records the owner's answer separately from the all-or-nothing
           // publication result. Its local confirmation rechecks this file before releasing the batch.
           (!ticket.file || req.tool === 'project_publish' || currentPersonalFile(session.workspace,ticket.file))) return true;
@@ -801,6 +902,16 @@ export class PiHost {
   refreshPersonalApprovals(ownerId?: string) {
     if (this.closed) return;
     if (this.catalog.db.isTransaction) return this.watchPersonalApprovals();
+    for (const [id,runner] of this.live) {
+      if (ownerId && id !== ownerId) continue;
+      const session=this.catalog.sessions.get(id);
+      if (!session || runner.stopping) continue;
+      for (const req of runner.pending.values()) {
+        if (!req.critical || this.personalApprovals.has(req)) continue;
+        if (this.reviewCurrent(session,runner,req)) this.watchPersonalApprovals();
+        else this.withdrawExpired(session,runner,req);
+      }
+    }
     for (const { session, runner, req, ticket } of this.trackedApprovals(ownerId)) {
       if (runner.stopping) continue;
       if (this.approvalCurrent(session, runner, req, ticket)) {
@@ -823,6 +934,8 @@ export class PiHost {
         const { id, kind, title, detail, tool, target, risk, before, after } = req;
         const file = ticket.file;
         pending.push({ id, kind, title, detail, tool, target, risk, before, after,
+          ...(req.critical && {critical:true,consequence:req.consequence,consequenceTarget:req.consequenceTarget,
+            consequenceItems:req.consequenceItems}),
           ...(file && {personalFile:{modified:file.modified, destination:file.destination && join(session.workspace,file.destination)}}) });
       }
     }
@@ -865,9 +978,10 @@ export class PiHost {
       if (visible.quota.reason)
         visible.quota.reason = quotaModelGuidance(visible.quota.reason) ?? visible.quota.reason;
     }
-    if (this.extension.managed?.(s))
-      return { ...visible, managed: true, permission: this.extension.handoffPermissions?.(s) ? 'ask' : 'allPermissions' };
     const runner = this.live.get(s.id);
+    if (this.extension.managed?.(s))
+      return { ...visible, managed: true, permission: this.executionPermission(s,runner) };
+    if (s.parentId && this.extension.isDelegatedChild?.(s)) visible.permission=this.executionPermission(s,runner);
     if (runner && !runner.stopping && !runner.switching && !runner.invalidated && !runner.managedExecution) {
       // Use the same visible requests as the original conversation. A countdown
       // can be overridden but does not require a reply until it becomes manual.
@@ -2101,6 +2215,19 @@ export class PiHost {
           this.clearQuestionTimers(r);
           if (!otherQuestion) this.scheduleQuestion(s, r, req);
         }
+        if (req.kind === 'approval') {
+          let blocked = false;
+          try {
+            const mode = this.executionReviews.prepare(req,this.reviewOrigin(s,r));
+            blocked = mode === 'blocked';
+            if (mode === 'critical') this.watchPersonalApprovals();
+          } catch { blocked = true; }
+          if (blocked) {
+            r.pending.set(req.id,req);
+            this.withdrawExpired(s,r,req);
+            break;
+          }
+        }
         r.pending.set(req.id, req);
         s.status = 'waiting';
         const onBoard = s.kind === 'assistant' && req.kind === 'question' && req.tool === 'ask_user' &&
@@ -2112,15 +2239,20 @@ export class PiHost {
         }
         this.save(s, true);
         if (onBoard) break;
-        // Even allPermissions and a remembered session choice cannot turn a
-        // transcription into approval. Only a fresh, explicit user action can.
+        // Input mode never expands the action scope. Critical operations always wait for the owner.
         const voice = workVoiceKind(r.userRequestId);
         const policy = this.permissionAllows(s, r, req);
         const decision = this.extension.authorize?.(s, req);
-        // Every selected handoff tool still requires a fresh owner ticket,
-        // including creates and commands, regardless of former Work policy.
         const handoff = r.handoffPermissions && req.kind === 'approval';
-        if (handoff || (approvalImpact(req) && (s.kind === 'assistant' || this.extension.managed?.(s)))) {
+        const managed = s.kind === 'assistant' || this.extension.managed?.(s);
+        const mode = this.executionPermission(s,r);
+        const explicitReview = req.critical || mode !== 'allPermissions' || previousProject;
+        // For a live handoff the assignment defaults to ask after detachment.
+        // The active owner's explicit policy still determines each decision.
+        const ownedTool = managed && req.kind === 'approval' && !!req.callId && !!req.target &&
+          !!r.userRequestId && (s.kind === 'assistant' || !!this.extension.reviewUsageBinding?.(s,r.userRequestId));
+        const strict = ownedTool && (mode === 'ask' || (mode === 'auto' && req.risk === 'execute'));
+        if (strict || (explicitReview && (handoff || ((req.critical || approvalImpact(req)) && managed)))) {
           const cancelled = req.risk === 'write' && req.target && r.declinedWrites &&
             r.declinedWrites.request === r.userRequestId && r.declinedWrites.targets.has(req.target);
           const ticket = !cancelled && decision === true && this.approvalBinding(s, r, req);
@@ -2139,6 +2271,11 @@ export class PiHost {
             this.changed(ticket.owner);
             this.event(s, 'request', req);
           }
+          break;
+        }
+        if (req.critical) {
+          if (decision === false) this.answer(s.id,req.id,false,'manager');
+          else this.event(s,'request',req);
           break;
         }
         // A current-project policy (including session-wide tool trust) cannot
@@ -2946,9 +3083,10 @@ export class PiHost {
   }
 
   private permissionAllows(s: StoredSession, r: Runner, req: Pending) {
-    return !workVoiceKind(r.userRequestId) && (!s.taskId || s.takeover) &&
-      req.kind === 'approval' && req.risk !== 'plan' &&
-      (s.permission === 'allPermissions' || (s.permission === 'auto' && req.risk === 'write'));
+    if (req.critical || req.kind !== 'approval' || req.risk === 'plan' || s.taskId && !s.takeover) return false;
+    const mode = this.executionPermission(s,r);
+    return mode === 'allPermissions' ||
+      (!workVoiceKind(r.userRequestId) && mode === 'auto' && req.risk === 'write');
   }
 
   private refreshApprovals(s: StoredSession, previous: Pick<StoredSession, 'permission' | 'effectEpoch'>) {
@@ -2972,7 +3110,7 @@ export class PiHost {
   }
 
   private canAlwaysAllowTool(s: StoredSession, req: Pending) {
-    if (workVoiceKind(this.currentRequestId(s.id)) || singleUseApproval(req)) return false;
+    if (req.critical || workVoiceKind(this.currentRequestId(s.id)) || singleUseApproval(req)) return false;
     return (
       req.kind === 'approval' &&
       req.risk === 'write' &&
@@ -3019,8 +3157,15 @@ export class PiHost {
       }
       return;
     }
+    if (req && actor === 'manager' && value === true && this.personalApprovals.has(req) &&
+        this.personalApprovals.get(req)?.owner !== s.id) return;
+    if (req?.critical && value === true && (actor !== 'user' || alwaysAllowTool)) {
+      if (actor === 'manager') return;
+      throw Error('本次操作需本人确认');
+    }
     if (r && req && (this.personalApprovals.has(req) ||
-        (value === true && (approvalImpact(req) || r.handoffPermissions) && this.extension.managed?.(s)))) {
+        (value === true && (approvalImpact(req) || r.handoffPermissions) && this.extension.managed?.(s) &&
+         !(actor === 'manager' && this.executionPermission(s,r) === 'allPermissions' && !req.critical && !req.previousProject)))) {
       // Returning control to the manager cannot inherit a former Work approval.
       if (actor === 'manager' && !this.personalApprovals.has(req)) return this.withdraw(s, r, req);
       throw Error('请在个人助理主对话中核对并确认本次操作。');
@@ -3034,7 +3179,8 @@ export class PiHost {
     if (value === true && r.effects?.isPreviousProject(req) && (actor !== 'user' || alwaysAllowTool))
       throw Error('原项目文件写入只能由本人逐次批准。');
     if (workVoiceKind(r.userRequestId) && req.kind==='approval' && value===true &&
-        (actor!=='user' || alwaysAllowTool || !workVoiceToolAllowed(workVoiceKind(r.userRequestId),req.tool ?? '')))
+        ((actor!=='user' && !(actor==='policy' && this.permissionAllows(s,r,req))) ||
+         alwaysAllowTool || !workVoiceToolAllowed(workVoiceKind(r.userRequestId),req.tool ?? '')))
       throw Error('本次语音操作只能由本人单次批准。');
     if (verifyingWork(r.userRequestId) && req.kind === 'approval' && value === true &&
         (req.tool !== 'run_tests' || actor !== 'user' || alwaysAllowTool))
@@ -3180,7 +3326,7 @@ export class PiHost {
   }
   private superseded(s: StoredSession, r: Runner, req: Pending) {
     return (req.revision ?? 0) !== r.revision && (
-      ((s.kind === 'chat' || r.handoffPermissions || !!approvalImpact(req) || this.extension.coordinated?.(s)) && req.kind === 'approval') ||
+      ((s.kind === 'chat' || req.critical || r.handoffPermissions || !!approvalImpact(req) || this.extension.coordinated?.(s)) && req.kind === 'approval') ||
       (s.kind === 'task' && req.kind === 'question' && req.tool === 'ask_user' && this.extension.managed?.(s))
     );
   }
@@ -3203,6 +3349,16 @@ export class PiHost {
   ) {
     // A decision is committed once, before allowing execution. The stale response uses
     // its own request id and can neither approve nor replace a later proposal.
+    if (req.critical || this.executionReviews.critical(req)) {
+      if (value === true && (actor !== 'user' || !this.reviewCurrent(s,r,req))) {
+        this.withdrawExpired(s,r,req);
+        throw Error('本次确认已失效');
+      }
+      if (!this.executionReviews.finish(req,value === true) && value === true) {
+        this.withdrawExpired(s,r,req);
+        throw Error('本次确认已失效');
+      }
+    }
     const effect = req.kind === 'approval' ? r.effects?.approval(req, value === true) : undefined;
     this.catalog.record(s.id, req, actor, value, effect);
     const action = value === true && goalActionKey(s, req);
@@ -3218,8 +3374,8 @@ export class PiHost {
         r.declinedWrites = {request:r.userRequestId, targets:new Set()};
       r.declinedWrites.targets.add(req.target);
     }
-    if (ticket) this.changed(ticket.owner);
     r.pending.delete(req.id);
+    if (ticket) this.changed(ticket.owner);
     if (!r.pending.size && s.status === 'waiting') s.status = 'running';
     this.save(s, true);
     const approve = this.approvals.get(req.id);
@@ -3274,6 +3430,7 @@ export class PiHost {
       const abort = () => {
         this.approvals.delete(request.id);
         r.pending.delete(request.id);
+        this.executionReviews.finish(request,false);
         reject(Error('操作已取消'));
       };
       this.approvals.set(request.id, (value) => {
@@ -4368,11 +4525,12 @@ export class PiHost {
         throw Error('托管会话由助理自动处理。');
       if (!['ask', 'auto', 'allPermissions'].includes(patch.permission)) throw Error('权限设置无效');
       if (s.quota) this.cancelQuota(id);
-      if (s.permission !== patch.permission) {
+      if (s.permission !== patch.permission || s.followDelegationPermission) {
         priorPolicy = { permission: s.permission, effectEpoch: s.effectEpoch };
         s.effectEpoch = (s.effectEpoch ?? 0) + 1;
         this.extension.invalidateReports?.(id);
       }
+      delete s.followDelegationPermission;
       s.permission = patch.permission;
     }
     if (patch.workMode !== undefined) {
@@ -4694,6 +4852,7 @@ export class PiHost {
     this.changed(id);
   }
   async close() {
+    this.executionReviews.close();
     if (this.closed) return;
     this.closed = true;
     clearTimeout(this.approvalTimer);

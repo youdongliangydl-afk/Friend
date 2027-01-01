@@ -153,10 +153,9 @@
   align-items: center;
   justify-content: center;
   flex-wrap: wrap;
-  gap: 10px 14px;
-  min-height: 140px;
-  margin-top: 12px;
-  padding: 24px 12px;
+  gap: 8px 12px;
+  margin-top: 10px;
+  padding: 12px;
   color: var(--pi-secondary);
   background: var(--pi-surface);
   border-radius: 8px;

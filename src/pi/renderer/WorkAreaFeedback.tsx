@@ -87,9 +87,9 @@ export function AreaPanel({ area, change, busy, cancel, submit, error }: EditPro
     <div><AreaIcon/><strong>框选反馈</strong>
       <button type="button" aria-label="取消框选" disabled={busy} onClick={cancel}>×</button>
     </div>
-    {area.stale ? <p role="status" className="work-area-stale">文件已更新，请重新框选。</p>
-      : area.selected ? <p role="status" className="work-area-picked">已框选区域<span>{area.viewportWidth} px</span></p>
-      : <p>拖动框住要反馈的区域。</p>}
+    {area.stale ? <p role="status" className="work-area-stale">文件已更新</p>
+      : area.selected ? <p role="status" className="work-area-picked">已框选 · {area.viewportWidth} px</p>
+      : <p>拖动框选</p>}
     {(area.stale || area.selected || area.comment || area.id) && <>
       <label>修改意见
         <textarea aria-label="修改意见" rows={4} value={area.comment} disabled={busy}

@@ -109,7 +109,7 @@ function PreviewRows({ rows, doc, at, move, changes, originalRows }: {
   const heading = total && voiceTableHeader(doc.rows,at.sheet);
   const columns = rows.reduce((max, row) => Math.max(max, row.cells.length), total?.cells.length || 1);
   if (!rows.length || !rows.some(r => r.cells.some(cell => cell.trim()))) {
-    return <p className="fr-empty">{doc.pageCount ? '本页没有可提取的文字。请打开原件查看，未进行 OCR。' : '没有可预览的行。'}</p>;
+    return <p className="fr-empty">{doc.pageCount ? '本页没有可提取的文字' : '无可预览的行'}</p>;
   }
   return (
     <table className={table ? 'fr-grid' : 'fr-lines'} aria-label={doc.path}>
@@ -164,9 +164,8 @@ export function DeliveryDocumentPage({ doc, at, move, previous, sourceToolbar }:
     <>
       {doc.reason && <p className="fr-warning">{doc.reason}</p>}
       <div className="fr-paper" ref={root}>
-        {!sourceToolbar && <header>
-          <span>{doc.earlier ? '前轮读取' : doc.role === 'source' ? '来源快照' : '交付快照'}</span>
-          <span>{doc.pageCount ? '第 ' + at.page + ' 页 · 提取文字' : at.sheet || '按原始行号显示'}</span>
+        {!sourceToolbar && !!doc.pageCount && <header>
+          <span>第 {at.page} 页 · 提取文字</span>
         </header>}
         {sheet ? <ResultsTable name={doc.path} rows={rows} partial={!doc.complete}
           changed={changes} selected={at} rowNumbers
@@ -179,7 +178,7 @@ export function DeliveryDocumentPage({ doc, at, move, previous, sourceToolbar }:
       {old && (
         <details className="fr-before" data-previous-version={old.version}>
           <summary>对照上版 · {old.path}</summary>
-          {!!changes?.size && <p className="fr-differences">本页有 {changes.size} 处内容与上版同一位置不同。</p>}
+          {!!changes?.size && <p className="fr-differences">{changes.size} 处差异</p>}
           {old.reason && <p>{old.reason}</p>}
           <div className="fr-table-scroll" tabIndex={0}>
             <PreviewRows rows={before} changes={changes} doc={old} at={at} />

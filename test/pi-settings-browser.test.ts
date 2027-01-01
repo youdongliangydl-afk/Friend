@@ -19,7 +19,7 @@ if (executablePath) test('Settings search, scoped roles, MCP paths and shortcut 
     window.actions = [];
     function Test() {
        const [settings,setSettings]=useState({
-         permission:'ask',defaultMode:'steer',profiles:[{id:'environment',model:'Fixture',active:true,locked:false,baseUrl:''}],webProvider:'duckduckgo',webConfigured:false,
+         permission:'allPermissions',defaultMode:'steer',profiles:[{id:'environment',model:'Fixture',active:true,locked:false,baseUrl:''}],webProvider:'duckduckgo',webConfigured:false,
          desktop:{nextSentence:true,nextStepCard:true,keepAlive:true}
        });
        const [view,setView]=useState({owner:'owner',prefs:{shortcut:'Alt+Space'}});
@@ -29,7 +29,11 @@ if (executablePath) test('Settings search, scoped roles, MCP paths and shortcut 
          companion={{view,run:async(command)=>{window.actions.push(command);const next={...view,prefs:{...view.prefs,...command.patch}};setView(next);return next;},onChat:()=>{}}}
          act={async action=>{
            window.actions.push(action);
-           if(action.type==='settings')setSettings({...settings,desktop:{...settings.desktop,...action.patch.desktop}});
+           if(action.type==='settings' && action.patch.permission && window.failNextPermission){
+             window.failNextPermission=false;
+             throw new Error('无法保存 Friend 偏好设置');
+           }
+           if(action.type==='settings')setSettings({...settings,...action.patch,desktop:{...settings.desktop,...action.patch.desktop}});
            if(action.type==='agentProfile')setSettings({...settings,agents:saveAgentProfile(settings,action.agent)});
            return {};
          }}
@@ -83,6 +87,7 @@ if (executablePath) test('Settings search, scoped roles, MCP paths and shortcut 
 
     await button('MCP 工具').click();
     await checkLayout();
+    assert.equal(await page.locator('.pi-settings-section[aria-label="MCP"] .pi-settings-section-heading').count(), 0);
     for (const [title, method] of [['本机服务', 'stdio'], ['远程服务', 'http']]) {
       await page.getByRole('button', { name: new RegExp(title) }).click();
       assert.equal(await page.getByRole('combobox', { name: '连接方式' }).inputValue(), method);
@@ -131,6 +136,26 @@ if (executablePath) test('Settings search, scoped roles, MCP paths and shortcut 
         await checkLayout();
       }
     }
+    await search.fill('自动执行');
+    await page.getByRole('option', { name: '新会话默认权限', exact: true }).click();
+    const permission = page.getByRole('combobox', { name: '新会话默认权限' });
+    assert.deepEqual(await permission.locator('option').allTextContents(), ['自动执行', '智能审批', '逐项审批']);
+    assert.equal(await permission.inputValue(), 'allPermissions');
+    for (const width of [900, 1440]) {
+      await page.setViewportSize({ width, height: 680 });
+      await checkLayout();
+      assert.equal(await permission.isVisible(), true);
+    }
+    await permission.selectOption('ask');
+    assert.equal(await page.evaluate('window.actions.at(-1).patch.permission'), 'ask');
+    assert.equal(await permission.inputValue(), 'ask');
+    await page.evaluate('window.failNextPermission = true');
+    await permission.selectOption('auto');
+    await page.getByRole('alert').filter({ hasText: '无法保存 Friend 偏好设置' }).waitFor();
+    assert.equal(await permission.inputValue(), 'ask');
+    await permission.selectOption('auto');
+    assert.equal(await permission.inputValue(), 'auto');
+    assert.equal(await page.getByRole('alert').count(), 0);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

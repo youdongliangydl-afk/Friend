@@ -154,14 +154,10 @@
 .pi-handoff-generate {
   display: flex;
   align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.pi-handoff-generate span {
-  font-size: 12px;
-  color: var(--pi-muted);
 }
 .pi-handoff-error {
+  max-block-size: 20vh;
+  overflow: auto;
   background: var(--pi-surface);
   color: var(--pi-danger);
   padding: 9px 12px;

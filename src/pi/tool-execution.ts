@@ -3,6 +3,8 @@ import { Type, type Static, type TSchema } from 'typebox';
 import { Check } from 'typebox/value';
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent';
 import { effectSpec, localEffects, type EffectReply, type StagedEffect } from './tool-effect-contract';
+import { criticalEffect } from './execution-approval';
+import { mcpActionEffects } from './execution-impact';
 import { previousAvailable } from './project-transfer';
 import { FileWriteNotApplied } from '../contracts';
 import type { PiApprovalRequest, PiToolReceipt, PiToolsOptions } from './tool-types';
@@ -113,9 +115,13 @@ export function toolFactory(
           if (name==='edit') options.editSeries?.check(callId,args);
           previous = !!options.projectTransfer && args.project === 'previous' &&
             ['read', 'list', 'grep', 'write', 'edit'].includes(name);
-          if (options.effect && localEffects.has(name) &&
-              !(name === 'mcp_call' && options.registeredMcpRead?.(String(args.server), String(args.tool)))) {
-            const claim = await options.effect({ phase: 'reserve', ...effectSpec(name, callId, args) }, signal);
+          // A registered read cannot waive the durable receipt for a structured high-risk action.
+          const registeredMcpRead = name === 'mcp_call' &&
+            options.registeredMcpRead?.(String(args.server), String(args.tool)) &&
+            !mcpActionEffects(String(args.server), String(args.tool), args.arguments as Record<string, unknown>).some(criticalEffect);
+          if (options.effect && localEffects.has(name) && !registeredMcpRead) {
+            const spec = effectSpec(name, callId, args);
+            const claim = await options.effect({ phase: 'reserve', ...spec }, signal);
             if (claim.kind === 'blocked') throw new ToolFailure(claim.error, claim.status);
             if (claim.kind === 'observed') replay = readback(claim);
             else if (claim.kind === 'reserved') {
@@ -125,6 +131,8 @@ export function toolFactory(
                 if (ack.kind !== 'recorded') throw Error('文件写入凭证未获确认。');
               };
             } else throw new ToolFailure('工具执行意图未获确认。', 'rejected');
+            if (name === 'mcp_call' && effectSpec(name, callId, args).signature !== spec.signature)
+              throw new ToolFailure('操作对象或内容已变化，请重新确认。', 'conflict');
           }
           signal.throwIfAborted();
           const result = replay ?? await execute(callId, input, signal, staged, operationId);

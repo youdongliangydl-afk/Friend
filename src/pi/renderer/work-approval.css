@@ -3,10 +3,35 @@
   border-color: var(--pi-line);
   border-radius: 14px;
 }
-.pi-pending-card[data-work-approval] .pi-pending-body { padding: 14px; }
+.pi-pending-card[data-work-approval] > .pi-pending-body {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(38vh - 7px);
+  padding: 9px 12px;
+}
+.pi-pending-card > .approval-heading > strong { min-width: 0; white-space: normal; text-align: start; overflow-wrap: anywhere; }
+.pi-pending-card > .approval-heading > span:last-child { margin-left: auto; }
+.approval-disclosure {
+  display: inline-grid;
+  place-items: center;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 4px;
+  border-radius: 6px;
+  color: var(--pi-secondary);
+}
+.pi-pending-preview > .approval-disclosure { color: var(--pi-secondary); }
+.approval-disclosure::-webkit-details-marker { display: none; }
+.approval-disclosure:is(:hover, :focus-visible, [aria-expanded=true]),
+.pi-pending-preview[open] > .approval-disclosure { background: var(--pi-fill); color: var(--pi-ink); }
+.approval-disclosure:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+.approval-consequence { display: block; color: var(--pi-warning); overflow-wrap: anywhere; }
 .work-approval-impact {
   display: grid;
-  gap: 8px;
+  gap: 6px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
   line-height: 1.6;
   color: var(--pi-ink);
   font-size: 13px;
@@ -15,6 +40,16 @@
   overflow-wrap: anywhere;
 }
 .work-approval-impact strong { font-size: 14px; }
+.work-approval-command > summary { color: var(--pi-secondary); cursor: pointer; }
+.work-approval-command[open] > bdi { display: block; margin-top: 6px; }
+.work-approval-impact:focus-visible,
+.work-approval-command > summary:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+.work-approval-parameters { margin: 4px 0; }
+.work-approval-parameters > div { margin: 4px 0; }
+.work-approval-parameters dt { color: var(--pi-secondary); }
+.work-approval-parameters dd { margin: 0 0 0 12px; }
+.work-approval-values { margin: 4px 0; padding-inline-start: 24px; }
+.work-approval-audit { white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0; }
 .work-approval-field {
   display: flex;
   gap: 12px;
@@ -29,4 +64,5 @@
 }
 .work-approval-field bdi { min-width: 0; }
 
-.pi-pending-card[data-work-approval] .pi-pending-actions { position: static; }
+.pi-pending-card[data-work-approval] .pi-pending-actions { position: static; flex: none; }
+.pi-pending-card[data-work-approval] .pi-danger { flex: none; max-height: 3em; overflow: auto; margin: 3px 0 0; }

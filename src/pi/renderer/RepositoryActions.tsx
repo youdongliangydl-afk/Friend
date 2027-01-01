@@ -37,9 +37,9 @@ function Confirmation({ repository: { status }, request, disabled, write, cancel
       {hooks.map(hook => <div key={hook.name} className="pwr-hook">
         <label><input type="checkbox" checked={allowed.includes(hook)} disabled={disabled || !hook.script}
           onChange={e => setAllowed(e.target.checked ? [...allowed, hook] : allowed.filter(h => h !== hook))}/>
-          仅本次允许运行 {hook.name}</label>
+          本次运行 {hook.name}</label>
         {hook.script ? <details><summary>查看脚本</summary><pre tabIndex={0}>{hook.script}</pre></details>
-          : <p>脚本无法预览，请在终端核对。</p>}
+          : <p>脚本无法预览</p>}
       </div>)}
       <p>脚本可能修改文件或访问网络。</p>
     </div>}
@@ -107,8 +107,8 @@ export function CommitReview(props: ReviewProps & {
     {choice && staged.some(c => c.path === choice.path) &&
       <FileDiff key={JSON.stringify([status.version, choice.path])} id={id} status={status} choice={choice}
         reveal={checking && needsReview} onReady={() => setReady(true)}/>}
-    {!!unstaged.length && <p className="pwr-message">本次不提交 · {unstaged.map(c => c.path).join('、')}</p>}
-    {conflict && <p className="pwr-error">请先解决冲突并暂存文件。</p>}
+    {!!unstaged.length && <p className="pwr-message">未暂存 · {unstaged.map(c => c.path).join('、')}</p>}
+    {conflict && <p className="pwr-error">解决冲突后再暂存</p>}
     <label className="pwr-field">提交说明
       <textarea rows={2} maxLength={4000} disabled={disabled} value={message} onChange={e => edit(e.target.value)}/>
     </label>
@@ -133,9 +133,9 @@ export function PushReview(props: ReviewProps) {
   const tracked = remotes.filter(name => status.upstream?.startsWith(name + '/')).sort((a, b) => b.length - a.length)[0];
   const [remote, setRemote] = useState(tracked ?? (remotes.length === 1 ? remotes[0] : ''));
   return <>
-    <h2>确认推送</h2>
-    {!remotes.length ? <p className="pwr-message">请先配置远程仓库。</p> :
-      remotes.length > 1 && <label className="pwr-field">选择远程仓库
+    <h2>推送</h2>
+    {!remotes.length ? <p className="pwr-message">尚未配置远程仓库</p> :
+      remotes.length > 1 && <label className="pwr-field">远程仓库
         <select value={remote} onChange={e => setRemote(e.target.value)} disabled={props.disabled}>
           <option value="">请选择</option>
           {remotes.map(name => <option key={name}>{name}</option>)}
@@ -154,7 +154,7 @@ function PushPreview(props: ReviewProps & { remote: string; branch: string }) {
   const { preview } = data;
   const request = pushRequest(status, remote, preview);
   if (data.root !== status.root || (!request && preview.commits.length))
-    return <ReadState error="推送目标或提交已变化，请返回重新核对。"/>;
+    return <ReadState error="推送目标或提交已变化，请返回核对。"/>;
   return <>
     <div className="pwr-box">
       <div className="pwr-pair"><small>远程仓库</small><strong>{remote}</strong><code>{preview.url}</code></div>
@@ -191,10 +191,10 @@ export function BranchReview(props: ReviewProps & { worktree: () => void; act: (
     <label className="pwr-field">新分支名称
       <input value={name} maxLength={240} disabled={disabled || !status.head || dirty} onChange={e => setName(e.target.value)}/>
     </label>
-    {dirty ? <p className="pwr-message">请先处理未提交改动。</p> :
-      !status.head && <p className="pwr-message">请先创建首个提交。</p>}
-    {taken && <p className="pwr-error">同名分支已存在，请换一个名称。</p>}
-    <p className="pwr-note">切换会更新 {status.root} 中所有会话共用的文件。</p>
+    {dirty ? <p className="pwr-message">处理未提交改动后再切换</p> :
+      !status.head && <p className="pwr-message">创建首个提交后再切换</p>}
+    {taken && <p className="pwr-error">同名分支已存在</p>}
+    <p className="pwr-note">切换将更新 {status.root} 的共享文件。</p>
     <Confirm {...props} request={{ op: 'branch-create', name: name.trim(), switchTo: true }}
       label="创建并切换" invalid={dirty || !status.head || !name.trim() || taken}/>
   </>;
@@ -246,7 +246,7 @@ export function WorktreeReview(props: ReviewProps) {
         <button className="pwr-link" disabled={locked} onClick={() => void choose()}>选择…</button>
       </div>
     </div>
-    {taken && <p className="pwr-error">同名分支已存在，请换一个名称。</p>}
+    {taken && <p className="pwr-error">同名分支已存在</p>}
     {error && <ReadState error={error}/>}
     <label className="pwr-choice"><input type="checkbox" disabled={locked} checked={open}
       onChange={e => setOpen(e.target.checked)}/>创建后作为新项目打开</label>

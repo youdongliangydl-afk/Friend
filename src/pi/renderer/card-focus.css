@@ -41,7 +41,7 @@
   margin-top: 7px;
   overflow-wrap: anywhere;
 }
-.pi-card-conclusion button, .pi-card-omitted button, .pi-card-edit-heading > span {
+.pi-card-conclusion button, .pi-card-omitted button {
   max-width: 100%;
   padding: 4px 10px;
   border-radius: 7px;
@@ -49,11 +49,10 @@
   font-size: 12px;
   color: var(--pi-secondary);
 }
-.pi-card-conclusion button, .pi-card-omitted button, .pi-card-edit-heading small { margin-inline-start: auto; }
+.pi-card-conclusion button, .pi-card-omitted button { margin-inline-start: auto; }
 .pi-card-omitted { color: var(--pi-warning); font-size: 12px; }
 .pi-generated-ui .pi-card-omitted button { color: var(--gui-blue); white-space: normal; }
 .pi-card-edit-heading { margin-top: 0; }
-.pi-card-edit-heading small { color: var(--pi-muted); font-size: 12px; }
 .pi-generated-ui .pi-generated-editor {
   max-height: none;
   min-width: 0;
