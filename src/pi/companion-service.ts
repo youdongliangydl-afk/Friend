@@ -368,6 +368,11 @@ export class CompanionService {
     const needed = chatOnce ? classes.filter(type => type !== 'chat') : classes;
     return (chatOnce && !needed.length) || this.allows(s, s.profileId, needed);
   }
+  // Overlay references live here, outside the serializable send action. Routing
+  // must not consume the reference or bypass its checks at model dispatch.
+  hasPendingReference(owner: string, request: string) {
+    return this.contexts.get(request)?.owner === owner;
+  }
   transient=(s:Session,request:string)=>{
     const pending=this.contexts.get(request);
     if(!pending||pending.owner!==s.id)return;

@@ -2239,7 +2239,8 @@ function register() {
       return path;
     },
   });
-  const desk = new WorkDesk(currentDesk,lookup,quotes,priceWatch);
+  const desk = new WorkDesk(currentDesk,lookup,quotes,priceWatch,
+    (owner, request) => companion.hasPendingReference(owner, request));
   workDesk = desk;
   coordinator.manager.setWorkDesk(desk);
   on('workDesk', (request: import('./work-desk-contract').WorkDeskAction) => desk.act(request));

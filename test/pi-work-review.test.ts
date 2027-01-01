@@ -10,7 +10,6 @@ import type { WorkContentTab } from '../src/pi/renderer/WorkTools';
 import { checkAfterEdit, checkedSnapshot, checkEvidence, pendingCheck, retest, workChecks } from '../src/pi/renderer/work-issue-model';
 import { ordinaryWorkDisplay, workProject } from '../src/pi/renderer/work-preview-model';
 import { emptyDeck, visitTab, workTab } from '../src/pi/renderer/workspace-tabs';
-import { changeTurns, compareSnapshot, diffRows } from '../src/pi/renderer/workbench-diff-model';
 
 const style = registerHooks({
   load(url, context, next) {
@@ -20,13 +19,11 @@ const style = registerHooks({
 const { WorkIssuePanel } = await import('../src/pi/renderer/WorkIssuePanel');
 const { WorkActivity, activityPairs } = await import('../src/pi/renderer/WorkActivity');
 const { ReviewPause } = await import('../src/pi/renderer/WorkCheckParts');
-const { WorkReview, WorkTools, watchWorkTabs, revealWorkTab } = await import('../src/pi/renderer/WorkTools');
+const { WorkTools, watchWorkTabs, revealWorkTab } = await import('../src/pi/renderer/WorkTools');
 const { Workbench } = await import('../src/pi/renderer/Workbench');
 const { WorkspaceTabs } = await import('../src/pi/renderer/WorkspaceTabs');
-const { WorkbenchDiff } = await import('../src/pi/renderer/WorkbenchDiff');
 const { WorkMenu } = await import('../src/pi/renderer/WorkMenu');
 const { TrajectoryPanel } = await import('../src/pi/renderer/TrajectoryPanel');
-const { SourceComparison, sourceHunk } = await import('../src/pi/renderer/SourceComparison');
 const { Conversation } = await import('../src/pi/renderer/Conversation');
 style.deregister();
 
@@ -134,7 +131,7 @@ test('one click uses the original edit snapshot or its own trace, never a newer 
   assert.doesNotMatch(html, /定位快照/);
 });
 
-test('ordinary forks show one immutable card per turn, never extending voice eligibility', () => {
+test('ordinary forks keep file receipts without showing per-turn diffs, never extending voice eligibility', () => {
   const v = view(scenario.messages, {parentId:'source'});
   assert.ok(ordinaryWorkDisplay(v.session));
   assert.equal(workProject(v.session), false);
@@ -144,48 +141,36 @@ test('ordinary forks show one immutable card per turn, never extending voice eli
     assert.ok(!ordinaryWorkDisplay({...v.session, ...patch}));
   }
   const html = render(h(Conversation,{view:v, act:async()=>({}), onQuote:noop, onOpenFile:noop, onOpenUrl:noop,
-    workReview:{ checks:noop, preview:noop }}));
-  assert.equal((html.match(/data-work-change=/g) ?? []).length, 2);
-  // Execution history keeps its tool summary. Only the duplicate file cards go away.
-  assert.doesNotMatch(html, /pi-turn-file-summary/);
+    workReview:{ checks:noop }}));
+  assert.doesNotMatch(html, /data-work-change|pi-turn-file-summary|pi-trace-file-delta|work-snippet|查看完整变更|查看代码差异/);
   assert.equal((html.match(/class="pi-file-card[ "]/g) ?? []).length, 2);
   assert.match(html, /pi-tool-trace-collapse/);
 });
 
-test('daily work favors recorded effect over code and retains the old turn test when another question arrives', () => {
+test('local desk projections omit host-only quotes and model visual actions', () => {
+  const id = 'desk-' + 'b'.repeat(64);
+  const local = [
+    { ...prompt, id: id + '-user', text: '本地问题' },
+    { id, role: 'assistant' as const, at: 2, text: '本地回复的内容。'.repeat(80) },
+  ];
+  const real = { ...local[1], id: 'answer', text: '真实回复的内容。'.repeat(80) };
+  const html = render(h(Conversation, { view: view([...local, { ...prompt, id: 'question' }, real]),
+    act: async () => ({}), onQuote: noop, onOpenFile: noop, onOpenUrl: noop,
+    answerVisualScope: { surface: 'work', conversationId: session.id } }));
+  for (const row of local) {
+    const article = html.match(new RegExp('<article[^>]*data-message-id="' + row.id + '"[^>]*>[\\s\\S]*?</article>'))?.[0];
+    assert.ok(article, row.id);
+    assert.doesNotMatch(article, /aria-label="引用"|引用消息或选中的文本|answer-visual/);
+    assert.match(article, /aria-label="复制"/);
+  }
+  assert.match(html, /data-message-id="answer"[\s\S]*aria-label="引用"/);
+});
+
+test('check attribution retains the old turn test when another question arrives', () => {
   const v = view([...scenario.messages, {...prompt,id:'third'}]);
   assert.equal(checkAfterEdit(v,first),earlier);
   assert.equal(checkAfterEdit(v,second),later);
   assert.equal(checkAfterEdit(view([second,prompt,later]),second),undefined);
-  const output = (daily: boolean) => render(h(WorkReview, {
-    view:v, turn: changeTurns(v.messages)[1], latest:false, lookup:compareSnapshot,
-    grouped:{file:'file', openFile:noop}, actions:{daily, preview:noop, checks:noop},
-  }));
-  assert.match(output(true), /实测从 8 px 变为 28 px.*项目测试通过.*查看代码差异.*查看页面/s);
-  assert.doesNotMatch(output(true), /work-snippet|button \{ margin/);
-  assert.match(output(false), /work-snippet.*8px.*28px/s);
-});
-
-test('source comparison starts at the edit and expands real adjacent source lines', () => {
-  const diff = compareSnapshot(second);
-  assert.ok('parts' in diff);
-  const rows = diffRows(diff);
-  const hunk = sourceHunk(rows, second.before!, second.after!)!;
-  assert.equal(hunk.above, 15);
-  assert.equal(hunk.below, 12);
-  assert.deepEqual(hunk.rows.map(r=>r.line.number), [16,17,17,18]);
-  assert.equal(sourceHunk(rows, second.before!, second.after!,0,100,100)!.rows.length,31);
-  const html = render(h(SourceComparison, {path:page, before:second.before!, after:second.after!, baseline:'编辑前', open:noop}));
-  assert.match(html, /查看全文.*展开上方 15 行.*row16.*编辑前.*当前文件.*row18.*展开下方 12 行/s);
-  assert.doesNotMatch(html, /row1<|row30/);
-});
-
-test('changes distinguish file count and edit count, folding older versions without losing them', () => {
-  const html = render(h(WorkbenchDiff,{ messages:scenario.messages, scope:'all', onSessionChanges:noop,
-    layout:'unified', treeOpen:false, onScope:noop, onLayout:noop, onTree:noop, folded:[], onFold:noop, onSelect:noop }));
-  assert.match(html,/1 个文件 · 2 次修改/);
-  assert.equal((html.match(/class="pwd-turn wr-file-group"/g) ?? []).length, 1);
-  assert.match(html,/第 2 轮 · 第 2 次修改.*展开变更 ui\/cards.html.*第 1 轮 · 第 1 次修改/s);
 });
 
 test('preview options use a keyboard-accessible app selection list', () => {
@@ -211,7 +196,7 @@ test('the progress panel places both actual runs together and keeps explicit fil
     selection:{tab:'activity'}, navigate:noop}));
   assert.equal((html.match(/aria-label="两次项目测试"/g) ?? []).length, 1);
   assert.equal((html.match(/class="wr-file-links"/g) ?? []).length, 2);
-  assert.match(html,/ui\/cards.html · 第 17 行.*定位会话<\/button><button[^>]+>查看文件 ↗/s);
+  assert.match(html,/ui\/cards.html.*定位会话<\/button><button[^>]+>查看文件 ↗/s);
   const snap = checkedSnapshot(scenario, earlier)!;
   const file = render(h(Workbench, {view:scenario, memory:{}, tree, prefs:desktopPrefs(),
     selection:{tab:'files',...snap}, navigate:noop}));
@@ -224,7 +209,7 @@ test('Work shows only supplied content in caller order, with no tools or manager
     {id:'fileA', kind:'files', title:'a/data.csv', selected:false, onSelect:noop, onClose:noop},
     {id:'web', kind:'browser', selected:false, onSelect:noop},
     {id:'tab2', kind:'terminal', selected:false, onSelect:noop, onClose:noop},
-    {id:'diff', kind:'changes', selected:false, onSelect:noop},
+    {id:'git', kind:'repository', selected:false, onSelect:noop},
     {id:'thread', kind:'side', title:'独立讨论', selected:false, onSelect:noop, onClose:noop},
     {id:'fileB', kind:'files', title:'b/data.csv', selected:true, onSelect:noop, onClose:noop},
   ] satisfies WorkContentTab[];
@@ -233,7 +218,7 @@ test('Work shows only supplied content in caller order, with no tools or manager
   const html = draw(true,items);
   assert.deepEqual([...html.matchAll(/data-work-tab="([^"]+)"/g)].map(m=>m[1]),items.map(t=>t.id));
   assert.deepEqual([...html.matchAll(/data-work-tool="([^"]+)"/g)].map(m=>m[1]),items.map(t=>t.kind));
-  assert.match(html,/文件 · a\/data.csv.*网页.*终端.*变更.*侧边对话 · 独立讨论.*文件 · b\/data.csv/s);
+  assert.match(html,/文件 · a\/data.csv.*网页.*终端.*Git.*侧边对话 · 独立讨论.*文件 · b\/data.csv/s);
   assert.equal((html.match(/data-tab-close/g) ?? []).length,4);
   assert.equal((html.match(/aria-pressed="true"/g) ?? []).length,1);
   assert.doesNotMatch(html,/更多|管理标签|查看全部|最近的标签|预览|检查|进度|交付|原标签区域|关闭标签 网页/);

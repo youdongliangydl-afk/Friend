@@ -191,9 +191,9 @@ if (executablePath) test('Work search, find, schedules and terminal overview kee
   assert.equal(await view.evaluate(node => node.scrollTop), top);
   await page.getByRole('button', { name: '交互终端测试' }).click();
   const calls = () => page.locator('body').getAttribute('data-calls');
-  await page.locator('[data-terminal-owner]').locator('.pi-terminal-status.ready').waitFor();
+  await page.locator('[data-terminal-owner]').locator('.pi-terminal[data-state=ready]').waitFor();
   await page.getByRole('button', { name: '会话乙' }).click();
-  await page.locator('[data-terminal-owner]').locator('.pi-terminal-status.ready').waitFor();
+  await page.locator('[data-terminal-owner]').locator('.pi-terminal[data-state=ready]').waitFor();
   await page.getByRole('button', { name: '甲输出' }).click();
   assert.equal(await page.getByText('local-only').count(), 0);
   await page.getByRole('button', { name: '会话甲' }).click();

@@ -3,7 +3,6 @@ import { workFileError } from './work-file-preview';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { FileResult, View } from '../shared';
 import { Icon } from '../../renderer/Icons';
-import { SourceComparison } from './SourceComparison';
 import './work-preview-controls.css';
 import { earlierEdits, beforePreview, htmlChanges, htmlPath } from './work-preview-model';
 
@@ -273,10 +272,6 @@ function Page({ view, path, owner, choices, onSource, onSelect, onContinue, onQu
               {area && <AreaPanel area={area} busy={busy} change={change} error={failure}
                 cancel={() => change()} submit={() => void submit()} />}
             </div>
-          )}
-          {both && disk && baseline && (
-            <SourceComparison key={binding + ':' + first} path={path} before={baseline} after={disk.text}
-              baseline={first ? '连续修改前' : '上次编辑前'} open={() => onSource(path)} />
           )}
           {prior?.reason && <footer role="status">{prior.reason}</footer>}
         </>

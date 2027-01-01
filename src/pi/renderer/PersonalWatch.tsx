@@ -54,7 +54,7 @@ export function WatchAuthor({ at }: { at: number }) {
 
 function ScopeRows({ targets, view }: { targets: WatchTarget[]; view: CompanionView }) {
   return <ul className="watch-sources">{targets.map(t => <li key={JSON.stringify([t.kind, t.object])}>
-    <span>{targetName(t, view)}</span>{t.filter && <small>只关注含「{t.filter}」的内容</small>}
+    <span>{targetName(t, view)}</span>{t.filter && <small>关键词：{t.filter}</small>}
   </li>)}</ul>;
 }
 
@@ -124,7 +124,7 @@ export function WatchProposal({ view, run, request, close, settings, once }: Pro
   }
   return <section className="watch-panel watch-proposal" aria-label="核对跟进范围" aria-busy={pending}>
     <header>
-      <strong>{requiresCondition ? (picking ? '跟进条件' : '待你允许') : (picking ? '跟进范围' : '持续跟进')}</strong>
+      <strong>{requiresCondition ? (picking ? '跟进条件' : '报名提醒') : (picking ? '跟进范围' : '持续跟进')}</strong>
       <button type="button" className="companion-button is-plain" onClick={close} disabled={pending}>
         {changing ? '取消修改' : '取消'}</button>
     </header>
@@ -144,12 +144,12 @@ export function WatchProposal({ view, run, request, close, settings, once }: Pro
             }}/>}
         </div>;
       })}</div>}
-      {stale && <p role="status">资料授权已变化，请重新核对范围。</p>}
+      {stale && <p role="status">资料授权已变更</p>}
       {!!choices.length && <label className="watch-end">跟进到
         <input type="datetime-local" aria-label="跟进到" value={time} min={goalDateField(Date.now())}
           disabled={pending} onChange={event => setTime(event.target.value)}/>
       </label>}
-      {time && !validTime && <p role="status">请选择将来的截止时间。</p>}
+      {time && !validTime && <p role="status">截止时间须晚于现在</p>}
       {requiresCondition && <div className="watch-condition-fields">
         {!request.condition && !quantity && <label htmlFor={'condition-' + request.anchor}>到多少人再提醒你？</label>}
         <select aria-label="提醒条件" value={operator} disabled={pending}
@@ -167,7 +167,7 @@ export function WatchProposal({ view, run, request, close, settings, once }: Pro
         <dt>提醒条件</dt><dd>达到 {firstCount(condition)} 人时提醒一次</dd>
       </dl>}
       <p className="watch-proposal-end"><span>跟进到</span>{goalWhen(deadline)}</p>
-      <p className="watch-permissions">仅整理资料和起草 · 发送、预订、付费需确认</p>
+      <p className="watch-permissions">授权：整理、起草</p>
     </>}
     {unavailable && <div className="watch-actions" role="status"><span>{unavailable.message}</span>
       {settings && <button type="button" className="companion-button is-link"
@@ -220,13 +220,13 @@ export function WatchMatter({ watch, view, run, onSettings }: WatchProps & {
             <dt>范围</dt><dd><ul className="watch-sources">{watch.meeting.parties.map(p =>
               <li key={p.id}><span>{p.name} · {p.role}</span>
                 <small>{p.revoked ? '已撤权' : p.target
-                  ? targetName(p.target, view) + ' · ' + p.sender + ' · 只关注「' + p.target.filter + '」' : '手动粘贴'}</small>
+                  ? targetName(p.target, view) + ' · ' + p.sender + ' · 关键词：' + p.target.filter : '手动粘贴'}</small>
               </li>)}</ul></dd>
           </> : <><dt>范围</dt><dd><ScopeRows targets={watch.targets} view={view}/></dd></>}
           <dt>期限</dt><dd>{goalWhen(watch.deadline)}</dd>
           {watch.condition && <><dt>提醒条件</dt><dd>达到 {firstCount(watch.condition)} 人时提醒一次</dd></>}
           {watch.progress && <><dt>最新报名</dt><dd>{watch.progress.count} 人</dd></>}
-          <dt>授权</dt><dd>核对资料和拟稿</dd>
+          <dt>授权</dt><dd>整理、起草</dd>
         </dl>
         {open && <div className="watch-actions">
           <PersonalMatterPauseButton target={{ kind: 'watch', id: watch.id }} paused={watch.state === 'paused'}

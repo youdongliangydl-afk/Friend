@@ -107,8 +107,8 @@ function Preview({ item, pending, adopt, ignore, back, revise, canIgnore, previo
         onClick={back}>返回原消息</button></header>
     <p className="watch-document">{full ? item.body : shown}</p>
     {abbreviated && <button type="button" aria-expanded={full} className="companion-button is-link"
-      onClick={() => expand(!full)}>{full ? '收起完整预览' : '完整预览'}<Icon name="forward" size={14}/></button>}
-    <small>第 {item.version} 版 · 依据 {item.source}</small>
+      onClick={() => expand(!full)}>{full ? '收起' : '完整预览'}<Icon name="forward" size={14}/></button>}
+    <small>第 {item.version} 版 · {item.source}</small>
     {previous && <details className="watch-history">
       <summary>对照第 {previous.version} 版</summary><p>{previous.body}</p>
     </details>}
@@ -193,7 +193,7 @@ function ResultCard({ watch, view, run, gallery, revise, onOpen }: CardProps & {
       revise={() => revise({ owner: view.owner, id: selected.id, version: selected.version, watchId: watch.id, title: selected.title })}
       ignore={() => { gallery.ignore(selected); back(); }}/>}
     {selection && !selected && !pending && <div role="status" className="watch-actions">
-      <span>这版成果已更新或到期。</span>
+      <span>成果已更新或到期</span>
       {latest && <button type="button" className="companion-button" onClick={() => choose(latest)}>核对新版</button>}
       <button type="button" className="companion-button is-link" onClick={back}>返回原消息</button>
     </div>}
@@ -240,7 +240,7 @@ export function WatchRevision({ view, run, edit, text, close, back }: WatchProps
   return <section className="watch-panel watch-revision" aria-label="修改成果" aria-busy={pending}>
     <header><strong>{edit.title} · 第 {edit.version} 版</strong>
       <button type="button" className="companion-button is-plain" disabled={pending} onClick={() => close()}>移除引用</button></header>
-    {!item ? <p role="status">成果已更新或到期，请重新预览。</p> : reviewed && <>
+    {!item ? <p role="status">成果已更新或到期</p> : reviewed && <>
       <p>{reviewed}</p>
       <div className="watch-actions">
         <button type="button" className="companion-button is-primary" disabled={pending}

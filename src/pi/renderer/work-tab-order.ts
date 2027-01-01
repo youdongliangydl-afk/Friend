@@ -15,7 +15,7 @@ export function fingerprint(value: string) {
 
 function tabKey(t: Tab) {
   // The single changes pane can point at a different turn after navigation.
-  return fingerprint(t.kind === 'changes' ? 'changes' : t.kind + ':' + t.id);
+  return fingerprint(t.kind + ':' + t.id);
 }
 
 function storageKey(sessionId: string) {

@@ -258,12 +258,12 @@ test('the review card presents the actionable steps without showing internal ide
     run: async () => { throw Error('unexpected during render'); },
     settings() {},
   }));
-  assert.match(text, /周六看展/u);
+  assert.match(text, /周六看展.*待确认继续/u);
   assert.match(text, /只继续整理/u);
   assert.match(text, /核对权限/u);
   assert.match(text, /保持暂停/u);
   assert.match(text, /结果待核实/u);
-  assert.doesNotMatch(text, /weekend|replies|unconfirmed/u);
+  assert.doesNotMatch(text, /weekend|replies|unconfirmed|继续「周六看展」前/u);
 });
 
 test('a submitted invitation with no actionable steps never creates a pause receipt', async t => {

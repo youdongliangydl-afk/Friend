@@ -44,11 +44,13 @@ const props = {
   repository: { status, branches: [], remotes: ['origin'] },
 };
 
-test('G01 Work opening preserves the independent changes view and exposes exactly two Git tabs', () => {
-  const home = { id: 'work', page: noop, side: noop, terminal: noop, files: noop, changes: noop,
+test('G01 Work opens Git directly and exposes two repository views', () => {
+  const home = { id: 'work', page: noop, side: noop, terminal: noop, files: noop,
     pending: false, archived: false, recent: [] };
   assert.doesNotMatch(render(h(StudioHome, home)), />Git</);
-  assert.match(render(h(StudioHome, { ...home, repository: noop })), />变更<.*>Git</);
+  const withGit = render(h(StudioHome, { ...home, repository: noop }));
+  assert.match(withGit, />Git<\/button>/);
+  assert.doesNotMatch(withGit, />变更</);
   assert.doesNotMatch(render(h(StudioHome, { ...home, archived: true, repository: noop })), />Git</);
   const page = render(h(WorkRepository, { sessionId: 'work' }));
   assert.match(page, /aria-pressed="true">未提交<.*aria-pressed="false">提交历史</);
@@ -105,7 +107,7 @@ test('G03 commit renders only staged rows and requires all matching current hook
   assert.equal(reviewedWrite(status, request, hooks.map(hook => ({ ...hook }))), undefined);
   assert.deepEqual(reviewedWrite(status, request, hooks.slice(0, 2)), { ...request, expectedVersion: status.version, allowHooks: true });
   const html = render(h(CommitReview, { ...props, message: 'reviewed', edit: noop }));
-  assert.match(html, /未包含的改动.*both.ts、readme.md/);
+  assert.match(html, /本次不提交.*both.ts、readme.md/);
   assert.match(html, /echo review.*echo second.*disabled="">仅提交已暂存的 1 个文件/);
   assert.doesNotMatch(html, /checked=""|echo remote|确认推送/);
 });
@@ -127,7 +129,7 @@ test('G05 dirty checkout is disabled while G06 retains its independent creation 
   const branches = render(h(BranchReview, { ...props, worktree: noop, act: noop }));
   assert.match(branches, /<button class="pwr-link">新建工作树/);
   assert.match(branches, /disabled="">创建并切换/);
-  assert.match(branches, /其他使用这个目录的会话/);
+  assert.match(branches, /请先处理未提交改动.*切换会更新 \/sample 中所有会话共用的文件/);
   const worktree = render(h(WorktreeReview, props));
   assert.match(worktree, /起始提交.*新分支.*新目录.*checked="".*创建后作为新项目打开.*创建并打开/);
 });

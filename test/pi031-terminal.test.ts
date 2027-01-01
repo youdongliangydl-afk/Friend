@@ -142,8 +142,10 @@ test('same xterm and output on return, chat focus retained, explicit restart has
   const operations = () => page.evaluate(() => (window as any).calls.filter((call: any) => call.op !== 'resize'));
 
   await button('打开终端').click();
-  await state.getByText('已连接').waitFor();
+  await terminal.and(page.locator('[data-state=ready]')).waitFor();
   await page.waitForFunction(() => !!document.activeElement?.closest('.xterm'));
+  assert.equal(await state.count(), 0);
+  assert.equal(await terminal.getByRole('button', { name: '关闭终端' }).count(), 0);
   await page.keyboard.type('x');
   const xterm = await terminal.locator('.xterm').elementHandle();
   const defaultHeight = (await terminal.boundingBox())!.height;
@@ -158,7 +160,7 @@ test('same xterm and output on return, chat focus retained, explicit restart has
   await terminal.waitFor({ state: 'detached' });
   await page.evaluate(() => (window as any).emit('a', 'data', 'dev server ready\r\n'));
   await button('手机报名页').click();
-  await state.getByText('已连接').waitFor();
+  await terminal.and(page.locator('[data-state=ready]')).waitFor();
   await terminal.locator('.xterm-rows').getByText('dev server ready').waitFor();
   assert.equal((await terminal.boundingBox())!.width, width);
   assert.equal(await xterm!.evaluate(node => node.isConnected), true);
@@ -181,7 +183,7 @@ test('same xterm and output on return, chat focus retained, explicit restart has
   assert.deepEqual(await operations(), [{ id: 'a', op: 'start' }, { id: 'a', op: 'write', data: 'x' }]);
   await shot('exited');
   await terminal.getByRole('button', { name: '重新启动' }).click();
-  await state.getByText('已连接').waitFor();
+  await terminal.and(page.locator('[data-state=ready]')).waitFor();
   await page.evaluate(() => (window as any).emit('a', 'exit', '终端关闭失败，请重试关闭'));
   await state.getByText('连接失败').waitFor();
   await terminal.getByRole('alert').getByText('进程状态未知').waitFor();

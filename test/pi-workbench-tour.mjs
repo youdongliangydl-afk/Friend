@@ -38,8 +38,8 @@ try{
  await home();await page.locator('.studio-result').filter({hasText:'路线.html'}).click();await shot('07-html');await page.locator('.pi-right-panel button').filter({hasText:'网页效果'}).click();
  await page.locator('.work-page iframe[sandbox=""]').first().waitFor();await page.frameLocator('.work-page iframe').first().getByText('沿着河畔去书店').waitFor();await shot('12-rendered');
  await go('侧边聊天');await page.locator('.pi-side-chat').waitFor();await shot('08-side');
- await go('终端');const ready=page.locator('.pi-work-terminal-slot .pi-terminal-status.ready');await ready.waitFor();const term=await page.locator('.xterm').first().elementHandle();await page.locator('.xterm-screen').first().click();await page.keyboard.type('echo WORKBENCH_OK; ls');await page.keyboard.press('Enter');await shot('09-terminal');
- await b('底部显示').click();await page.locator('.wc-bottom-terminal .pi-terminal-status.ready').waitFor();assert(await term.evaluate(el=>el.isConnected));await shot('11-bottom');await b('右侧显示').click();await ready.waitFor();assert(await term.evaluate(el=>el.isConnected));
+ await go('终端');const ready=page.locator('.pi-work-terminal-slot .pi-terminal[data-state=ready]');await ready.waitFor();const term=await page.locator('.xterm').first().elementHandle();await page.locator('.xterm-screen').first().click();await page.keyboard.type('echo WORKBENCH_OK; ls');await page.keyboard.press('Enter');await shot('09-terminal');
+ await b('底部显示').click();await page.locator('.wc-bottom-terminal .pi-terminal[data-state=ready]').waitFor();assert(await term.evaluate(el=>el.isConnected));await shot('11-bottom');await b('右侧显示').click();await ready.waitFor();assert(await term.evaluate(el=>el.isConnected));
  await b('任务详情').click();await page.getByLabel('会话任务详情').waitFor();await shot('10-task');await page.keyboard.press('Escape');await b('关闭标签 文件 · 路线.html').click();assert.equal(await b('关闭标签 文件 · 路线.html').count(),0);await b('收起工作台').click();await b('工作台').waitFor();
  assert.deepEqual(errors,[]);
 }catch(e){if(page){await dump();await shot('debug');}throw e;}finally{await client.close();await server.close();}

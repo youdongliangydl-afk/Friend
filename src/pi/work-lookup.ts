@@ -499,15 +499,15 @@ export class WorkLookup {
 
   private summary(card: WorkLookupCard) {
     switch (card.state) {
-      case 'choose': return '请选择你要核对的项目会话';
-      case 'permit': return '允许我核对这项测试吗';
+      case 'choose': return '选择项目会话';
+      case 'permit': return '授权核对测试';
       case 'reading': return '';
       case 'result': return workLookupResultText(card.check);
-      case 'expired': return '本次核对已失效';
-      case 'missing': return '找不到这项检查';
+      case 'expired': return '核对已失效';
+      case 'missing': return '未找到检查';
       case 'cancelled': return '';
-      case 'watchPermit': return '是否模拟一次测试提醒';
-      case 'watchResult': return card.passedAt ? '模拟结束：有新版通过记录' : '模拟结束：没有新版通过记录';
+      case 'watchPermit': return '测试提醒模拟';
+      case 'watchResult': return card.passedAt ? '模拟 · 新版已通过' : '模拟 · 无新版通过记录';
     }
   }
 }

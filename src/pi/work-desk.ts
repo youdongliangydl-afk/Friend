@@ -45,10 +45,11 @@ export class WorkDesk implements WorkDeskInputHandler {
     readonly lookup: WorkLookup,
     private readonly quote: WorkQuote,
     private readonly watch: QuoteWatch,
+    private readonly hasReference: (owner: string, request: string) => boolean,
   ) {}
 
   input(turn: WorkDeskInput) {
-    if (!this.current(turn.owner)) return false;
+    if (!this.current(turn.owner) || this.hasReference(turn.owner, turn.request)) return false;
     return this.lookup.input(turn) || this.quote.input(turn);
   }
 

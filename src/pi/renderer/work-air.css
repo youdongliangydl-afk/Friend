@@ -265,7 +265,6 @@
   }
   .friend-tabs > div.chosen > button:first-child,
   .pwb-file-icon,
-  .pwb-show-diff,
   .pwb-overview-heading .pwb-overview-open {
     color: var(--pi-brand);
   }

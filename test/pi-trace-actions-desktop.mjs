@@ -124,13 +124,7 @@ try {
   const read = rows(second).last();
   await read.locator('.pi-trace-file').waitFor();
   await shot('02-batch-actions');
-  const delta = edit.locator('.pi-trace-file-delta');
-  assert.match(await delta.innerText(), /\+1.*−1/s);
-  await delta.click();
-  await edit.locator('.pi-line-diff').filter({ hasText: '新稿' }).waitFor();
-  await edit.locator('.pi-line-diff').filter({ hasText: '旧稿' }).waitFor();
-  await shot('03-edit-diff');
-  await delta.click();
+  assert.equal(await edit.locator('.pi-trace-file-delta, .pi-line-diff').count(), 0);
   await read.locator('.pi-trace-file').click();
   await read.locator('.pi-tool-output').filter({ hasText: noteContent }).first().waitFor();
   await shot('04-read-receipt');
@@ -144,7 +138,7 @@ try {
   await page.getByRole('button', { name: '关闭工作台', exact: true }).click();
   assert.equal(readFileSync(join(session.workspace, report), 'utf8'), newContent);
   assert.equal(readFileSync(join(session.workspace, notes), 'utf8'), noteContent);
-  assert.equal(await chat().locator('.pi-turn-file-summary').count(), 2);
+  assert.equal(await chat().locator('.pi-turn-file-summary').count(), 0);
   result.evidence = { writeId, editId, report, notes };
 
   await send(delegate);

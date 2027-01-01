@@ -21,8 +21,8 @@ test('Q103 the call row has just one navigation action, never approval', () => {
   let jumps = 0;
   const row = FreefallRequestRow({target:request.title!,show:()=>jumps++});
   const html = renderToStaticMarkup(row);
-  assert.match(html,/等你确认，尚未操作.*清单.txt.*查看请求/s);
-  assert.doesNotMatch(html,/允许|已提交|取消/);
+  assert.match(html,/待确认操作.*清单.txt.*查看请求/s);
+  assert.doesNotMatch(html,/允许|已提交|取消|尚未操作/);
   assert.equal(jumps,0);
   const buttons = Children.toArray(row.props.children).filter(el=>isValidElement(el)&&el.type==='button');
   assert.equal(buttons.length,1);
@@ -39,7 +39,8 @@ test('Q105 a takeover fragment keeps stop available without a grant banner or a 
   assert.doesNotMatch(render({phase:'active'},call('transcribing','我来接手吗？')),/听到「我来接手/);
   assert.doesNotMatch(render({phase:'stopping'}),/已交还|通话继续/);
   const stopped = render({phase:'stopped'},call('listening'));
-  assert.match(stopped,/操作已停止.*键鼠已交还.*通话继续/s);
+  assert.match(stopped,/操作已停止.*清单.txt.*知道了/s);
+  assert.doesNotMatch(stopped,/键鼠已交还|通话继续|避免重复操作/);
   const permission=renderToStaticMarkup(createElement(FreefallPermission,{ownerId:'owner',compact:true,
     grant:{token:'unused-key',app:'文稿',title:'清单.txt',actions:['输入文字']}}));
   assert.match(permission,/撤销授权/);
@@ -49,7 +50,7 @@ test('Q105 a takeover fragment keeps stop available without a grant banner or a 
 test('Q106 a recheck binds the window and current action, with a separate microphone decision', () => {
   const next = { rechecked:true, input:undefined, action:'向上滚动一页', similarAction:'滚动' };
   const html = render(next,call('muted'));
-  assert.match(html,/请重新确认这一次操作.*原许可已结束.*清单.txt.*向上滚动一页.*不截图.*没有私密内容/s);
+  assert.match(html,/重新确认.*清单.txt.*向上滚动一页.*控件与文字.*请先关闭私密内容/s);
   assert.match(html,/到此为止.*仅允许本次.*允许后续操作.*麦克风和播报仍关闭.*单独恢复通话/s);
   assert.equal(html.match(/向上滚动一页/g)?.length,1);
   assert.doesNotMatch(render(next,call('listening')),/单独恢复通话|仍关闭/);
@@ -61,8 +62,8 @@ test('Q107 a single short decision row replaces the checkbox and extra confirmat
   const html = render({input,voice:false});
   assert.equal(Array.from(input).length,800);
   assert.ok(html.includes(input));
-  assert.match(html,/本会话.*同一窗口同类操作.*后续需你明确提出.*取消.*仅允许本次.*允许后续操作/s);
-  assert.doesNotMatch(html,/checkbox|确认允许|允许后续类似操作|需本人点按|internal-ticket/);
+  assert.match(html,/本会话.*同一窗口同类操作.*后续仅限你再次要求的「输入文字」.*取消.*仅允许本次.*允许后续操作/s);
+  assert.doesNotMatch(html,/checkbox|确认允许|允许后续类似操作|需本人点按|后续需你明确提出|internal-ticket/);
   assert.equal((html.match(/pa-freefall-allow/g)??[]).length,1);
   const once = render({similarAction:undefined});
   assert.match(once,/仅允许本次/);

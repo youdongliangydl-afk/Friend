@@ -8,6 +8,7 @@ import type { CompanionCommand } from '../src/pi/companion-contract';
 import { CompanionMaterials } from '../src/pi/companion-materials';
 import { modelIdentity } from '../src/pi/companion-policy';
 import { CompanionService } from '../src/pi/companion-service';
+import { WorkDesk } from '../src/pi/work-desk';
 import { PiHost } from '../src/pi/host';
 import { Manager } from '../src/pi/manager';
 import { PiSchedule } from '../src/pi/schedule';
@@ -207,4 +208,35 @@ test('单次确认可用于本人引用的对话，不能替代应用资料授�
   assert.equal(grant.allows(session, profile.id, requestId), true);
   service.invalidate();
   assert.equal(grant.allows(session, profile.id, requestId), false);
+});
+
+test('an overlay reference stays bound when its question also matches the local Work lookup', async t => {
+  const { service, session } = await fixture(t);
+  const owner = session.id;
+  const text = '现在这版测过吗？';
+  const captured: string[] = [];
+  const desk = new WorkDesk(
+    () => true,
+    { input: ({ request }: { request: string }) => { captured.push(request); return true; } } as unknown as ConstructorParameters<typeof WorkDesk>[1],
+    {} as ConstructorParameters<typeof WorkDesk>[2],
+    {} as ConstructorParameters<typeof WorkDesk>[3],
+    (id, key) => service.hasPendingReference(id, key),
+  );
+  for (const voice of [false, true]) {
+    const request = randomUUID();
+    const turn = { owner, request, text, voice, at: Date.now() };
+    const chip = { text: 'Work 会话「报名表」', categories: ['apps' as const, 'chat' as const], current: () => true };
+    service.send(owner, request, text, () => {
+      assert.equal(service.hasPendingReference(owner, request), true);
+      assert.equal(service.hasPendingReference('another-owner', request), false);
+      assert.equal(desk.input(turn), false);
+    }, { chip });
+    assert.match(service.transient(session, request)?.text ?? '', /报名表/);
+    assert.equal(service.hasPendingReference(owner, request), false);
+    assert.equal(service.transient(session, request), undefined);
+  }
+  assert.deepEqual(captured, []);
+  const request = randomUUID();
+  assert.equal(desk.input({ owner, request, text, voice: false, at: Date.now() }), true);
+  assert.deepEqual(captured, [request]);
 });

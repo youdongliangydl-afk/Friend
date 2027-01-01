@@ -4,27 +4,27 @@ import type { WorkContentTab } from '../src/pi/renderer/WorkTools';
 import { dropIndex, moveTab, orderedTabs, readTabOrder, saveTabOrder, startTabDrag }
   from '../src/pi/renderer/work-tab-order';
 
-const kinds = ['browser','terminal','files','files','changes','side'] as const;
+const kinds = ['browser','terminal','files','files','repository','side'] as const;
 const items = kinds.map<WorkContentTab>((kind, i) => ({
   kind, id: '/private/path?token=' + i, title: '同名', selected:i === 3,
   onSelect:assert.fail, onClose:assert.fail,
 }));
-test('manual order moves real and synthetic tabs, preserving live instances and selection', () => {
+test('manual order moves files, Git and conversation tabs, preserving live instances and selection', () => {
   assert.equal(orderedTabs(items,[]), items);
-  const [web,term,a,b,diff,side] = items;
+  const [web,term,a,b,git,side] = items;
   const first = moveTab(items, [], 5, 4);
   const live = orderedTabs(items,first);
-  assert.deepEqual(live,[web,term,a,b,side,diff]);
+  assert.deepEqual(live,[web,term,a,b,side,git]);
   assert.equal(live[3], b);
   const second = moveTab(live,first,3,0);
-  const otherTurn = {...diff,id:'changes:next'};
-  const now = [web,term,a,b,otherTurn,side];
-  assert.deepEqual(orderedTabs(now,second), [b,web,term,a,side,otherTurn]);
+  const refreshedGit = {...git,title:'Git'};
+  const now = [web,term,a,b,refreshedGit,side];
+  assert.deepEqual(orderedTabs(now,second), [b,web,term,a,side,refreshedGit]);
   const visible = orderedTabs([web,b,side],second);
   assert.deepEqual(visible,[b,web,side]);
   const third = moveTab(visible,second,1,2);
   assert.deepEqual(orderedTabs([web,b,side],third),[b,side,web]);
-  assert.deepEqual(orderedTabs(now,third),[b,side,term,a,web,otherTurn]);
+  assert.deepEqual(orderedTabs(now,third),[b,side,term,a,web,refreshedGit]);
   assert.equal(moveTab(live,first,0,-1),first);
   assert.equal(moveTab(live,first,5,6),first);
 });

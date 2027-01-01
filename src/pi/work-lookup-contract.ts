@@ -18,9 +18,9 @@ export type WorkLookupAction =
   | { op: 'permit' | 'cancel' | 'reselect' | 'simulate'; token: string };
 
 export function workLookupResultText(check: WorkCheckResult | null) {
-  if (!check) return '没有找到测试记录';
-  if (check.status === 'current') return '当前版本的这项测试已通过';
-  if (check.status === 'failed') return '当前版本测过了，未通过';
-  if (check.status === 'stale') return '文件有改动，未找到这版的测试记录';
-  return '无法确认这版是否测过';
+  if (!check) return '无测试记录';
+  if (check.status === 'current') return '当前版已通过';
+  if (check.status === 'failed') return '当前版未通过';
+  if (check.status === 'stale') return '文件已改动 · 当前版无记录';
+  return '当前版测试未知';
 }

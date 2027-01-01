@@ -209,14 +209,14 @@ test('F06 unknown result survives restart, stopped or expired inquiry cannot ver
   await h.confirm(id);
   h.restart();
   assert.equal(h.view().receipts[0].status,'unknown');
-  assert.match(h.render(), /原会话发送后两分钟内/);
+  assert.match(h.render(), /原会话 · 提交后 2 分钟/);
   await h.command({op:'outgoingVerify',id});
   h.item.canAsk = false;
   await assert.rejects(h.command({op:'outgoingVerify',id}));
   assert.equal(h.view().receipts[0].verificationBlocked,true);
-  assert.match(h.render(), /授权或跟进已变更/);
+  assert.match(h.render(), /核对权限已变更/);
   assert.match(h.render(), /<button[^>]+disabled=""[^>]*>允许核对一次/);
-  assert.doesNotMatch(h.render(), /发送后两分钟|确认发送|<textarea/);
+  assert.doesNotMatch(h.render(), /提交后 2 分钟|确认发送|<textarea/);
   assert.equal(h.calls.filter(c => c === 'verify').length,1);
   await h.command({op:'outgoingStop',id});
   await h.confirm(id);

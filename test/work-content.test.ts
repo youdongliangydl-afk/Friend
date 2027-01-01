@@ -7,7 +7,7 @@ import type { ReadingState } from '../src/pi/renderer/Workbench';
 
 const owner='project';
 const files=workTab(owner,{tab:'files'});
-const changes=workTab(owner,{tab:'changes'});
+const git=workTab(owner,{tab:'repository'});
 const delivered=workTab(owner,{tab:'delivery'});
 const blank=workTab(owner,{tab:'browser'});
 const url=workTab(owner,{tab:'browser',url:'https://example.invalid'});
@@ -17,14 +17,15 @@ const cards=(tabs:WorkspaceTab[], messages:Message[]=[], terminal:'open'|'hidden
   memory:ReadingState={})=>{
   const deck={tabs,history:tabs.map(t=>t.id)};
   const view={session:{id:owner},messages} as View;
-  return contentForWork({view,deck,current:workRoute(deck,owner,messages.length>0),
+  return contentForWork({view,deck,current:workRoute(deck,owner),
     memory:()=>memory,terminal,showTerminal:()=>actions.push('shell'),
     visit:t=>actions.push(t.id),close:id=>actions.push('close:'+id)});
 };
 
 test('empty and old workbench routes never manufacture content or start a terminal',()=>{
-  const empty=[blank,delivered,changes,workTab(owner,{tab:'activity'}),workTab(owner,{tab:'render'}),files];
+  const empty=[blank,delivered,workTab(owner,{tab:'activity'}),workTab(owner,{tab:'render'}),files];
   assert.deepEqual(cards(empty),[]);
+  assert.deepEqual(cards(empty,[write]),[], 'a completed write does not add a diff tab');
   assert.deepEqual(cards(empty,[{...write,priorWorkspace:true},{...write,error:true},{...write,running:true}]),[]);
   assert.deepEqual(cards([blank],[],'closed',{url:'https://example.invalid'}).map(c=>c.kind),['browser']);
   assert.deepEqual(cards([files],[],'closed',{directoryHasFiles:true}).map(c=>c.kind),['files']);
@@ -34,8 +35,8 @@ test('empty and old workbench routes never manufacture content or start a termin
 test('select only live content and preserve the selected file or reply identity',()=>{
   const a=workTab(owner,{tab:'files',path:'one/a.txt'}), b=workTab(owner,{tab:'files',path:'two/a.txt'});
   const chat=chatTab('fork',false);
-  const row=cards([chat,changes,url,a,b,delivered],[write],'hidden');
-  assert.deepEqual(row.map(c=>c.kind),['browser','terminal','files','files','changes','side']);
+  const row=cards([chat,git,url,a,b,delivered],[write],'hidden');
+  assert.deepEqual(row.map(c=>c.kind),['browser','terminal','files','files','repository','side']);
   assert.deepEqual(row.filter(c=>c.selected).map(c=>c.id),[b.id]);
   row[2].onSelect();row[3].onClose?.();row[1].onSelect();
   assert.deepEqual(actions.splice(0),[a.id,'close:'+b.id,'shell']);
@@ -45,12 +46,11 @@ test('select only live content and preserve the selected file or reply identity'
 test('renders and plans keep their own routes without adding tool categories',()=>{
   const preview=workTab(owner,{tab:'render',previewPath:'site/test.html'});
   const plan=workTab(owner,{tab:'plan',messageId:'version-a'});
-  const turns=workTab(owner,{tab:'changes',turnId:'12'});
-  const parts=cards([plan,preview,turns],[write]);
-  assert.deepEqual(parts.map(c=>c.kind),['browser','files','changes']);
+  const parts=cards([plan,preview],[write]);
+  assert.deepEqual(parts.map(c=>c.kind),['browser','files']);
   parts.forEach(c=>c.onSelect());
-  assert.deepEqual(actions.splice(0),[preview.id,plan.id,turns.id]);
+  assert.deepEqual(actions.splice(0),[preview.id,plan.id]);
   const legacy={tabs:[delivered],history:[delivered.id]};
-  assert.deepEqual(workRoute(legacy,owner,false),files);
+  assert.deepEqual(workRoute(legacy,owner),files);
   assert.deepEqual(legacy.tabs,[delivered]);
 });

@@ -243,7 +243,7 @@ export function TerminalPanel({
   if (!open) return null;
   const resizeBottom = placement === 'bottom' && onResizeBottom;
   return (
-    <section ref={panel} className="pi-terminal" aria-label="会话终端" hidden={hidden}
+    <section ref={panel} className="pi-terminal" aria-label="会话终端" data-state={state} hidden={hidden}
       data-bottom-resize={!!resizeBottom || undefined}
       style={resizeBottom ? { '--terminal-bottom-height': `${bottomHeight}px` } as CSSProperties : undefined}>
       {resizeBottom && <div className="pi-terminal-resizer" role="separator" tabIndex={0}
@@ -269,9 +269,9 @@ export function TerminalPanel({
         }} />}
       <header className="pi-terminal-header">
         <strong>
-          <span aria-hidden="true">&gt;_</span> 终端
+          {!attachedWorkTerminal && <span aria-hidden="true">&gt;_</span>}终端
         </strong>
-        <span className={'pi-terminal-status ' + state} role="status">
+        {(!attachedWorkTerminal || state !== 'ready') && <span className={'pi-terminal-status ' + state} role="status">
           {state === 'starting'
             ? '正在连接…'
             : state === 'ready'
@@ -279,7 +279,7 @@ export function TerminalPanel({
               : state === 'exited'
                 ? detail ? `已退出 · ${detail}` : '已退出'
                 : '连接失败'}
-        </span>
+        </span>}
         <div className="pi-terminal-actions">
           {onMove && <button type="button" onClick={onMove}>{placement==='bottom'?'右侧显示':'底部显示'}</button>}
           {(state === 'exited' || state === 'error') && (
@@ -303,15 +303,15 @@ export function TerminalPanel({
             <button type="button" className="pi-terminal-stop" disabled={state === 'starting' || stopping}
               onClick={() => setConfirm('stop')}>终止进程</button>
           )}
-          <button type="button" aria-label="关闭终端" title="关闭终端标签"
+          {(!attachedWorkTerminal || state === 'exited') && <button type="button" aria-label="关闭终端"
             onClick={state === 'exited' ? onClose : onHide}>
             ×
-          </button>
+          </button>}
         </div>
       </header>
       {confirm && state !== 'exited' &&
         <div className="desk-stop" role="group" aria-label="确认终止进程">
-          <span>终止后，此终端中运行的程序也会停止。</span>
+          <span>终止终端及其运行的程序？</span>
           <button disabled={stopping} onClick={() => setConfirm(undefined)}>取消</button>
           <button disabled={stopping} onClick={() => void stop()}>
             {stopping ? '终止中…' : confirm === 'restart' ? '终止并重新启动' : '确认终止'}

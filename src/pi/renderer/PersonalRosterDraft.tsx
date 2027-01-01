@@ -55,9 +55,6 @@ export function RosterDraftCard({ view, run, roster, editable, command, saved }:
       roster.decision === 'original' ? `沿用 ${roster.original.length} 人版` : preview ?
         `预览 ${attending.length} 人版` : '名单草稿 · 人数未定'}</strong></header>
     <div className="personal-roster-draft__source">{roster.source} · {roster.original.length} 人 · 场地 {roster.capacity} 座</div>
-    {isTentative && <div className="personal-roster-draft__count">
-      <b>{attending.length}</b> 人暂列出席 <span>· {withdrawn.size} 人待核</span>
-    </div>}
     {isTentative && <details className="personal-roster-draft__people">
       <summary>查看出席名单</summary>
       <ul>{attending.map(person => <li key={person}>{person}</li>)}</ul>
@@ -67,7 +64,7 @@ export function RosterDraftCard({ view, run, roster, editable, command, saved }:
       <ul>{roster.original.map(person => <li key={person}>{person}</li>)}</ul>
     </details>}
     <details className="personal-roster-draft__people">
-      <summary>{withdrawn.size} 人说要退出{isTentative ? ' · 待核' : ''}</summary>
+      <summary>退出待核 · {withdrawn.size} 人</summary>
       <ul>{roster.withdrawals.map(person => <li key={person.name}>
         <b>{person.name}</b><span>{person.source} · {person.quote}</span>
       </li>)}</ul>
@@ -77,7 +74,7 @@ export function RosterDraftCard({ view, run, roster, editable, command, saved }:
         onClick={() => choose('undo')}>撤回选择</button> : preview ? <>
         <button type="button" className="companion-button is-primary" disabled={pending}
           onClick={() => choose('tentative')}>确认按 {attending.length} 人整理</button>
-        <button type="button" className="companion-button" disabled={pending} onClick={back}>回到两版</button>
+        <button type="button" className="companion-button" disabled={pending} onClick={back}>返回</button>
       </> : <>
         <button ref={origin} type="button" className="companion-button is-primary" disabled={pending}
           onClick={() => setPreview(true)}>预览 {attending.length} 人版</button>

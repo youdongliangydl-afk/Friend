@@ -194,7 +194,7 @@ test('watch cards keep previews inert, submit exact versions, and separate one-o
   await button('完整预览').click();
   await page.getByText(/完整的最后一条/).waitFor();
   await shot('full');
-  await button('收起完整预览').click();
+  await button('收起').click();
   await button('忽略').click();
   await button('撤回').click();
   assert.deepEqual(await events(), []);

@@ -54,7 +54,7 @@ export function WorkLookupCard({ row, act }: {
   let body;
   switch (card.state) {
     case 'choose':
-      body = <><strong>选择要核对的项目会话</strong><div className="work-lookup-choices">
+      body = <><strong>选择项目会话</strong><div className="work-lookup-choices">
         {card.choices.map(choice => <button key={choice.choice} type="button" disabled={pending}
           onClick={() => void submit({ op: 'choose', token, choice: choice.choice })}>
           <Target target={choice} />
@@ -62,12 +62,12 @@ export function WorkLookupCard({ row, act }: {
       </div><div className="work-lookup-actions">{action('cancel', '取消')}</div></>;
       break;
     case 'permit':
-      body = <><strong>核对这项测试？</strong><Target target={card.target} />
+      body = <><strong>授权核对测试</strong><Target target={card.target} />
         <small>{card.file}{card.viewport && ' · ' + card.viewport.join(' × ') + ' px'}</small>
         <div className="work-lookup-actions">{action('cancel', '取消')}{action('permit', '仅允许这一次', true)}</div></>;
       break;
     case 'reading':
-      body = <><strong>正在核对测试</strong><Target target={card.target} />
+      body = <><strong>核对中</strong><Target target={card.target} />
         <div className="work-lookup-actions">{action('cancel', '取消')}</div></>;
       break;
     case 'result':
@@ -75,27 +75,27 @@ export function WorkLookupCard({ row, act }: {
         <TestFacts check={card.check} /></>;
       break;
     case 'expired':
-      body = <><strong>本次核对已失效</strong><div className="work-lookup-actions">
+      body = <><strong>核对已失效</strong><div className="work-lookup-actions">
         {action('cancel', '取消')}{card.reselect && action('reselect', '改选项目', true)}</div></>;
       break;
     case 'missing':
-      body = <strong>找不到这项检查</strong>;
+      body = <strong>未找到检查</strong>;
       break;
     case 'cancelled':
       body = <strong>已取消</strong>;
       break;
     case 'watchPermit':
-      body = <><strong>模拟一次测试提醒？</strong><Target target={card.target} />
-        <small>新版测试通过 · {localTime(card.until)} 截止</small>
+      body = <><strong>测试提醒模拟</strong><Target target={card.target} />
+        <small>新版通过 · 截至 {localTime(card.until)}</small>
         <div className="work-lookup-actions">{action('cancel', '取消')}{action('simulate', '模拟一次提醒', true)}</div></>;
       break;
     case 'watchResult':
-      body = <><strong role="status">{card.passedAt ? '模拟结束：有新版通过记录' : '模拟结束：没有新版通过记录'}</strong>
+      body = <><strong role="status">{card.passedAt ? '模拟 · 新版已通过' : '模拟 · 无新版通过记录'}</strong>
         <Target target={card.target} />{card.passedAt && <small>{localTime(card.passedAt)}</small>}</>;
       break;
   }
 
   return <section className="work-lookup-card">
-    {body}{token && errorToken === token && <p role="status">本次操作未完成</p>}
+    {body}{token && errorToken === token && <p role="status">操作失败，请重试</p>}
   </section>;
 }

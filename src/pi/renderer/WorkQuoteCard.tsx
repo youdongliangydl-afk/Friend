@@ -76,7 +76,7 @@ function QuoteReply({ card, act }: { card: QuoteCard; act: Props['act'] }) {
       const choice = card.sources.find(source => source.id === selected);
       content = <>
         <fieldset className="work-quote__choices" disabled={pending}>
-          <legend>{card.sources.length ? '用哪份报价？' : '未找到可用报价'}</legend>
+          <legend>{card.sources.length ? '报价来源' : '未找到可用报价'}</legend>
           {card.sources.map(source => <label key={source.id}>
             <input type="radio" name={sourceGroup} checked={selected === source.id} onChange={() => select(source.id)}/>
             <span>{source.title}</span>
@@ -86,7 +86,7 @@ function QuoteReply({ card, act }: { card: QuoteCard; act: Props['act'] }) {
         <div className="work-quote__actions">
           {cancel()}
           {card.sources.length > 0 && <button type="button" className="work-quote__primary" disabled={pending || !choice}
-            onClick={() => choice && void perform({ op: 'select', version, id: choice.id })}>使用所选报价</button>}
+            onClick={() => choice && void perform({ op: 'select', version, id: choice.id })}>使用这份报价</button>}
         </div>
       </>;
       break;
@@ -100,7 +100,7 @@ function QuoteReply({ card, act }: { card: QuoteCard; act: Props['act'] }) {
           event.preventDefault();
           if (card.canReplace && reply) void perform({ op: 'supply', version, text: reply });
         }}>
-          {card.canReplace && <textarea aria-label="补充报价" placeholder="补充报价" rows={2} maxLength={8000}
+          {card.canReplace && <textarea aria-label="补充报价" placeholder="例如：运输费 480 元" rows={2} maxLength={8000}
             value={entry} disabled={pending} onChange={event => setEntry(event.target.value)}/>}
           <div className="work-quote__actions">
             {cancel()}
@@ -121,7 +121,7 @@ function QuoteReply({ card, act }: { card: QuoteCard; act: Props['act'] }) {
         ]}/>
         <div className="work-quote__actions">
           {cancel()}
-          {card.canConfirm && primary('核对账号与费用', { op: 'confirmRoute', version })}
+          {card.canConfirm && primary('核对账户与费用', { op: 'confirmRoute', version })}
         </div>
       </>;
       break;
@@ -156,7 +156,7 @@ function QuoteReply({ card, act }: { card: QuoteCard; act: Props['act'] }) {
           ...(card.observedCents === undefined ? [] : [{ label: '表内合计', value: amount(card.observedCents, card.currency) }]),
         ]}/>
         {card.items.length > 0 && <details>
-          <summary>查看已核对的原条目</summary>
+          <summary>原报价条目</summary>
           <QuoteRows rows={card.items.map(item => ({ label: item.name, value: amount(item.amountCents, card.currency) }))}/>
         </details>}
         <div className="work-quote__actions">{cancel('结束制表')}</div>
@@ -164,23 +164,19 @@ function QuoteReply({ card, act }: { card: QuoteCard; act: Props['act'] }) {
       break;
     case 'ready': {
       const format = (value: number) => amount(value, card.currency);
-      const balanceLabel = card.remainingCents < 0 ? '超出预算' : '预算还剩';
+      const balanceLabel = card.remainingCents < 0 ? '超出预算' : '预算余额';
       const previous = card.previous;
       content = <>
-        <div className="work-quote__heading">
-          <h3>{balanceLabel} {format(Math.abs(card.remainingCents))}</h3>
-          {card.recovered && <span>已找回原表格</span>}
-        </div>
+        <h3>{balanceLabel} {format(Math.abs(card.remainingCents))}</h3>
         <QuoteRows rows={[
           ...(card.items ?? []).map(item => ({ label: item.name, value: format(item.amountCents) })),
           { label: '合计', value: format(card.totalCents) },
           { label: '预算', value: previous && previous.budgetCents !== card.budgetCents
             ? `${format(previous.budgetCents)} → ${format(card.budgetCents)}` : format(card.budgetCents) },
-          ...(previous ? [{ label: '上版余额', value: format(previous.remainingCents) }] : []),
         ]}/>
         <button type="button" className="work-quote__file" disabled={pending}
           onClick={() => void perform({ op: 'open', version, fileVersion: card.file.version })}>
-          <Icon name="file" size={17}/><span>{card.file.name}</span><small>打开表格</small>
+          <Icon name="file" size={17}/><span>{card.file.name}</span>
         </button>
         {previous && <div className="work-quote__actions">
           <button type="button" disabled={pending} onClick={() => void perform({
@@ -200,6 +196,6 @@ function QuoteReply({ card, act }: { card: QuoteCard; act: Props['act'] }) {
 
   return <section className="work-quote" aria-label="报价制表" aria-busy={pending || undefined}>
     {content}
-    {failed && <p role="alert">操作未完成。请重试。</p>}
+    {failed && <p role="alert">操作失败，请重试</p>}
   </section>;
 }

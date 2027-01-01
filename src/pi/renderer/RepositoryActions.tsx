@@ -20,7 +20,7 @@ export type ReviewProps = {
   write: (request: WorkGitWriteRequest, open?: boolean) => void;
 };
 type ConfirmProps = ReviewProps & {
-  request: WorkGitWriteRequest; label: string; hint?: string; open?: boolean; invalid?: boolean;
+  request: WorkGitWriteRequest; label: string; open?: boolean; invalid?: boolean;
 };
 
 export function Confirm(props: ConfirmProps) {
@@ -28,7 +28,7 @@ export function Confirm(props: ConfirmProps) {
   return <Confirmation key={JSON.stringify([props.attempt, props.request, props.open])} {...props}/>;
 }
 
-function Confirmation({ repository: { status }, request, disabled, write, cancel, label, hint, open, invalid }: ConfirmProps) {
+function Confirmation({ repository: { status }, request, disabled, write, cancel, label, open, invalid }: ConfirmProps) {
   const [allowed, setAllowed] = useState<WorkGitHook[]>([]);
   const hooks = relevantHooks(status, request);
   const reviewed = reviewedWrite(status, request, allowed);
@@ -39,12 +39,11 @@ function Confirmation({ repository: { status }, request, disabled, write, cancel
           onChange={e => setAllowed(e.target.checked ? [...allowed, hook] : allowed.filter(h => h !== hook))}/>
           仅本次允许运行 {hook.name}</label>
         {hook.script ? <details><summary>查看脚本</summary><pre tabIndex={0}>{hook.script}</pre></details>
-          : <p>无法预览脚本，请在终端核对后操作。</p>}
+          : <p>脚本无法预览，请在终端核对。</p>}
       </div>)}
       <p>脚本可能修改文件或访问网络。</p>
     </div>}
     <footer className="pwr-actions">
-      <small>{hint}</small>
       <button className="pwr-button" onClick={cancel} disabled={disabled}>{request.op === 'commit' ? '返回' : '取消'}</button>
       <button className="pwr-button pwr-primary" disabled={disabled || invalid || !reviewed}
         onClick={() => { if (reviewed) write(reviewed, open); }}>{label}</button>
@@ -108,7 +107,7 @@ export function CommitReview(props: ReviewProps & {
     {choice && staged.some(c => c.path === choice.path) &&
       <FileDiff key={JSON.stringify([status.version, choice.path])} id={id} status={status} choice={choice}
         reveal={checking && needsReview} onReady={() => setReady(true)}/>}
-    {!!unstaged.length && <p className="pwr-message">未包含的改动 · {unstaged.map(c => c.path).join('、')}</p>}
+    {!!unstaged.length && <p className="pwr-message">本次不提交 · {unstaged.map(c => c.path).join('、')}</p>}
     {conflict && <p className="pwr-error">请先解决冲突并暂存文件。</p>}
     <label className="pwr-field">提交说明
       <textarea rows={2} maxLength={4000} disabled={disabled} value={message} onChange={e => edit(e.target.value)}/>
@@ -163,13 +162,11 @@ function PushPreview(props: ReviewProps & { remote: string; branch: string }) {
       <div className="pwr-pair"><small>远程分支</small><code>{remote}/{branch}</code></div>
     </div>
     {!request ? <p className="pwr-message">没有待推送的提交</p> : <>
-      <div className="pwr-row">将发送 {preview.commits.length} 个提交</div>
       <div className="pwr-box pwr-log">
         <CommitList showDiff commits={preview.commits} selected={hash} select={next => setHash(hash === next ? '' : next)}/>
       </div>
       {hash && <CommitDiff key={hash} id={id} hash={hash} root={status.root}/>}
-      <p className="pwr-note">确认后会上传所列提交及其所需的历史对象。远程拒绝更新时停止，不会强制覆盖。</p>
-      <Confirm {...props} request={request} label={`确认推送 ${preview.commits.length} 个提交`} hint="取消后保留本机提交"/>
+      <Confirm {...props} request={request} label={`确认推送 ${preview.commits.length} 个提交`}/>
     </>}
   </>;
 }
@@ -194,12 +191,12 @@ export function BranchReview(props: ReviewProps & { worktree: () => void; act: (
     <label className="pwr-field">新分支名称
       <input value={name} maxLength={240} disabled={disabled || !status.head || dirty} onChange={e => setName(e.target.value)}/>
     </label>
-    <p className="pwr-message">{status.head ? `基于 ${status.branch ?? 'HEAD'} · ${status.head.slice(0, 7)} 创建` : '尚无提交'} ·
-      {dirty ? ' 请先处理未提交的改动' : ' 工作区干净'}</p>
+    {dirty ? <p className="pwr-message">请先处理未提交改动。</p> :
+      !status.head && <p className="pwr-message">请先创建首个提交。</p>}
     {taken && <p className="pwr-error">同名分支已存在，请换一个名称。</p>}
-    <p className="pwr-note">切换会更新 {status.root} 目录中的文件。其他使用这个目录的会话也会看到新分支。</p>
+    <p className="pwr-note">切换会更新 {status.root} 中所有会话共用的文件。</p>
     <Confirm {...props} request={{ op: 'branch-create', name: name.trim(), switchTo: true }}
-      label="创建并切换" hint="原分支保留" invalid={dirty || !status.head || !name.trim() || taken}/>
+      label="创建并切换" invalid={dirty || !status.head || !name.trim() || taken}/>
   </>;
 }
 
@@ -226,7 +223,7 @@ export function WorktreeReview(props: ReviewProps) {
   }
   const locked = disabled || picking;
   return <>
-    <h2>新建工作树（Worktree）</h2>
+    <h2>新建工作树</h2>
     <div className="pwr-box">
       <label className="pwr-pair"><small>起点</small>
         <select aria-label="起始提交" value={source} disabled={locked} onChange={e => setSource(e.target.value)}>
@@ -253,9 +250,8 @@ export function WorktreeReview(props: ReviewProps) {
     {error && <ReadState error={error}/>}
     <label className="pwr-choice"><input type="checkbox" disabled={locked} checked={open}
       onChange={e => setOpen(e.target.checked)}/>创建后作为新项目打开</label>
-    <p className="pwr-note">新目录从所选提交开始，共用仓库历史。原目录的未提交改动留在原处，当前会话仍属于 {status.root}。</p>
     <Confirm {...props} request={{ op: 'worktree-add', path, from: start, newBranch: name.trim() }}
       open={open} invalid={locked || !name.trim() || !start || !path.trim() || taken}
-      label={open ? '创建并打开' : '创建工作树'} hint={open ? '新项目将单独显示在侧栏' : ''}/>
+      label={open ? '创建并打开' : '创建工作树'}/>
   </>;
 }

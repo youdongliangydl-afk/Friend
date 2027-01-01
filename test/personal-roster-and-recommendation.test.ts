@@ -163,7 +163,8 @@ test('P04 only prepares a private alternate with named, topic-matched withdrawal
   const draw = (state: typeof armed.state) => renderToStaticMarkup(createElement(PersonalRosterDraft, {
     view, run: () => assert.fail('Preview must never submit'), watch: { ...armed, state, deadline: Date.now() + 60_000 }, roster: draft,
   }));
-  assert.match(draw('active'), /名单草稿.*2 人说要退出.*预览 2 人版.*沿用 4 人版/s);
+  assert.match(draw('active'), /名单草稿.*退出待核 · 2 人.*预览 2 人版.*沿用 4 人版/s);
+  assert.doesNotMatch(draw('active'), /人暂列出席|人说要退出/);
   assert.doesNotMatch(draw('paused'), /预览 2 人版|沿用 4 人版/);
   const action = { op: 'watchUpdate', action: 'roster', id: armed.id, version: armed.version, decision: 'tentative' } as const;
   assert.throws(() => watches.act('another-owner', action));

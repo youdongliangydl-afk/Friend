@@ -64,7 +64,7 @@ test('an offline reply stays editable, links to the original message and changes
   });
   const after = render(current);
   assert.match(after, /只保留我的改稿/);
-  assert.match(after, /在「应用与服务」选择原账号的已发送邮箱/);
+  assert.match(after, /在「应用与服务」选已发送邮箱/);
   assert.match(after, /<button[^>]+disabled=""[^>]*>允许核对一次/);
   assert.doesNotMatch(after, /飞书已接收|确认发送|核对发送内容|<textarea/);
   const [row] = outgoingItems(messages, current);
@@ -137,5 +137,5 @@ test('a missing or invalid address has an inline correction and never counts as 
   };
   assert.match(render(''), /已保存 · 待补充.*收件人邮箱<input.*disabled=""[^>]*>核对发送内容/);
   assert.doesNotMatch(render(''), /正文已起草|补充收件人邮箱后/);
-  assert.match(render('oops@'), /请填写一个完整的收件人邮箱/);
+  assert.match(render('oops@'), /收件人邮箱无效/);
 });

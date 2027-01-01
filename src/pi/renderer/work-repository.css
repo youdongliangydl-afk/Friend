@@ -201,6 +201,8 @@
 }
 @container git (width < 410px) {
   .pwb-repository {
+    & .pwr-top { column-gap: 5px; }
+    & .pwr-top > button { gap: 5px; padding-inline: 4px; }
     & .pwr-pages button { padding-inline: 7px; }
     & .pwr-file { padding-inline: 3px; gap: 5px; }
     & .pwr-name { flex-wrap: wrap; gap: 5px; }

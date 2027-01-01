@@ -307,7 +307,7 @@ try {
     await button('终端').click();
     const term = page.locator('.pi-terminal');
     await term.waitFor();
-    await term.locator('.pi-terminal-status.ready').waitFor();
+    await term.locator('.pi-terminal[data-state=ready]').waitFor();
     assert.equal(await button('终端').getAttribute('aria-pressed'), 'true');
 
     await trigger().click();

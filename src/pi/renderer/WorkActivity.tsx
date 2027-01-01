@@ -1,5 +1,3 @@
-import { useMemo } from 'react';
-import { compareSnapshot, isAppliedFileChange } from './workbench-diff-model';
 import type { Message, View } from '../shared';
 import { CheckOutput, difference, quantity } from './WorkCheckParts';
 import { checkEvidence, retest, workChecks } from './work-issue-model';
@@ -61,15 +59,5 @@ export function WorkActivity({ view, pair, locate }: {
 
 
 export function ActivityFile({ row }: { row: Message }) {
-  const diff = useMemo(() => isAppliedFileChange(row) && !row.truncated ? compareSnapshot(row) : undefined, [row]);
-  if (!row.file || row.error) return null;
-  if (!diff || 'reason' in diff) return <div className="wr-file-name">{row.file}</div>;
-  const first = diff.parts.findIndex(part => part.added || part.removed);
-  const start = first < 0 ? undefined : diff.parts.slice(0, first).reduce((line, part) => line + part.count, 1);
-  return (
-    <div className="wr-file-name">
-      {row.file}{start && ' · 第 ' + start + ' 行'}
-      <span className="pi-change-size"> +{diff.plus} <span>−{diff.minus}</span></span>
-    </div>
-  );
+  return row.file && !row.error ? <div className="wr-file-name">{row.file}</div> : null;
 }

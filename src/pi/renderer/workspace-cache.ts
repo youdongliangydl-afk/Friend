@@ -73,7 +73,7 @@ function restoreTab(value: unknown, owner: string, sessions: Map<string, Session
     return chatTab(sessionId, type === 'child');
   }
   if (type !== 'work') return;
-  const { tab, path, messageId, turnId } = object(selection);
+  const { tab, path, messageId } = object(selection);
   switch (tab) {
     case 'table': {
       const { tableKey } = object(selection);
@@ -91,9 +91,6 @@ function restoreTab(value: unknown, owner: string, sessions: Map<string, Session
         ...workTab(sessionId, { tab, path, messageId }),
         ...(object(value).pinned === true ? { pinned: true } : {}),
       };
-    case 'changes':
-      if (turnId !== undefined && !identifier(turnId)) return;
-      return workTab(sessionId, turnId === undefined ? { tab } : { tab, turnId });
     case 'repository':
       return sessionId === owner && canOpenWorkRepository(session) ? workTab(sessionId, { tab }) : undefined;
     case 'activity':
@@ -104,15 +101,12 @@ function restoreTab(value: unknown, owner: string, sessions: Map<string, Session
   }
 }
 function cleanReading(value: unknown, session: Session): ReadingState {
-  const { source, diff, dir, scrollTop, collapsedChanges } = object(value);
+  const { source, dir, scrollTop } = object(value);
   const reading: ReadingState = {};
   if (typeof source === 'boolean') reading.source = source;
-  if (typeof diff === 'boolean') reading.diff = diff;
   if (regularPath(dir, session) && !dir.startsWith('/')) reading.dir = dir;
   if (typeof scrollTop === 'number' && Number.isFinite(scrollTop))
     reading.scrollTop = Math.max(0, Math.min(MAX_SCROLL, scrollTop));
-  if (Array.isArray(collapsedChanges))
-    reading.collapsedChanges = [...new Set(collapsedChanges.filter(identifier))];
   return reading;
 }
 function cleanTree(value: unknown, session: Session) {

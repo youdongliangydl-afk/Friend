@@ -11,9 +11,9 @@ import {
   toggleFilePin,
   workTab,
 } from '../src/pi/renderer/workspace-tabs';
-test('tabs retain recent child, changes and exact versions even for identical file names', () => {
+test('tabs retain recent child, Git and exact versions even for identical file names', () => {
   const sub = chatTab('child', true),
-    diff = workTab('root', { tab: 'changes' });
+    diff = workTab('root', { tab: 'repository' });
   const v1 = workTab('root', { tab: 'files', path: 'a.md', messageId: 'first' });
   const v2 = workTab('root', { tab: 'files', path: 'a.md', messageId: 'second' });
   const other = workTab('child', { tab: 'files', path: 'a.md', messageId: 'first' });

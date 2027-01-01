@@ -518,7 +518,7 @@ await check('P09', '模拟来源只读回显，核对范围、期限和行动边
     const text = await card.innerText();
     assert.match(text, /活动报名/);
     assert.match(text, /跟进到\s*.*14:00/);
-    assert.match(text, /仅整理资料和起草.*发送、预订、付费需确认/);
+    assert.match(text, /授权：整理、起草/);
     assert.doesNotMatch(text, /预算|额度|本机|在线/);
     await shot('scope');
     await button('修改范围', card).click();
@@ -529,7 +529,7 @@ await check('P09', '模拟来源只读回显，核对范围、期限和行动边
     assert.equal(new Date(deadline).toDateString(), tomorrow.toDateString());
     await card.getByRole('textbox', { name: /关键词/ }).fill('候补');
     await button('核对范围', card).click();
-    await card.getByText(/只关注含「候补」/).waitFor();
+    await card.getByText(/关键词：候补/).waitFor();
     await shot('changed');
     await button('取消', card).click();
     await card.waitFor({ state: 'detached' });

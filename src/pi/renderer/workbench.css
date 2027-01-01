@@ -214,19 +214,6 @@
   font-variant-numeric: tabular-nums;
   color: var(--pi-muted);
 }
-.pwb-version .pwb-show-diff {
-  margin-left: auto;
-  display: flex;
-  gap: 3px;
-  align-items: center;
-  padding: 4px;
-}
-.pwb-version .pwb-show-diff[aria-expanded='true'] {
-  background: var(--pi-accent);
-}
-.pwb-file-diff {
-  padding: 5px 16px 10px;
-}
 .pwb-document :is(div.file-reading, pre.file-source) {
   margin: 0;
   border-radius: 0;

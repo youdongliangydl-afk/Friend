@@ -161,7 +161,6 @@ html[data-companion-overlay] #root {
   min-height: 0;
   padding: 13px 21px 15px;
 }
-.companion-overlay-picker h2 { margin: 0 0 5px; font-size: calc(var(--appearance-size, 14px) + 2px); font-weight: 600; }
 .companion-overlay-tabs { display: flex; align-items: center; gap: 2px; border-bottom: 1px solid var(--pi-line); }
 .companion-overlay .companion-overlay-tabs button {
   padding: 6px 9px;
@@ -202,7 +201,7 @@ html[data-companion-overlay] #root {
 }
 .companion-overlay-choice[aria-pressed='true'] .companion-overlay-choice-selected { color: var(--overlay-on-action); background: var(--overlay-action); border-color: var(--overlay-action); }
 .companion-overlay-empty { color: var(--pi-secondary); font-size: 13px; margin: 9px 0; }
-.companion-overlay-picker-footer { display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--pi-line); padding: 11px 0 0; }
+.companion-overlay-picker-footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; border-top: 1px solid var(--pi-line); padding: 11px 0 0; }
 .companion-overlay-picker-footer small { margin-right: auto; font-size: 12px; color: var(--pi-secondary); }
 .companion-overlay .companion-overlay-secondary { border-color: var(--pi-line); }
 .companion-overlay .companion-overlay-primary, .companion-overlay .voice-prompt-actions .wf-primary {

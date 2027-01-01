@@ -7,8 +7,8 @@ import {
   compareSnapshot,
   isAppliedFileChange,
 } from '../src/pi/renderer/workbench-diff-model';
-import { currentTab, emptyDeck, visitTab, workTab } from '../src/pi/renderer/workspace-tabs';
-import { emptyWorkspaceMemory, persistWorkspace, restoreWorkspace } from '../src/pi/renderer/workspace-cache';
+import { currentTab, workTab } from '../src/pi/renderer/workspace-tabs';
+import { WORKSPACE_CACHE, restoreWorkspace } from '../src/pi/renderer/workspace-cache';
 
 const user = (id: string): Message => ({ id, role: 'user', text: id, at: 0 });
 const write = (id: string, file: string, patch: Partial<Message> = {}): Message => ({
@@ -80,7 +80,7 @@ test('applied write with missing snapshot stays an applied file with unknown lin
   assert.ok('reason' in compareSnapshot(receipt));
 });
 
-test('specified turns are stable distinct workbench identities and survive ordinary workspace restart', () => {
+test('restart discards legacy turn and session diff tabs and keeps Git and file tabs', () => {
   const session: Session = {
     id: 'session',
     kind: 'chat',
@@ -94,29 +94,26 @@ test('specified turns are stable distinct workbench identities and survive ordin
     archived: false,
     status: 'idle',
   };
-  const general = workTab(session.id, { tab: 'changes' });
-  const historical = workTab(session.id, { tab: 'changes', turnId: 'turn-one' });
-  const latest = workTab(session.id, { tab: 'changes', turnId: 'turn-two' });
-  const deck = visitTab(visitTab(visitTab(emptyDeck, general), latest), historical);
-  assert.equal(deck.tabs.length, 3);
-  assert.equal(currentTab(deck, session.id).id, historical.id);
-  const memory = emptyWorkspaceMemory();
-  memory.decks[session.id] = deck;
-  let encoded: string | null = null;
-  const storage = {
-    getItem: () => encoded,
-    setItem: (_key: string, value: string) => {
-      encoded = value;
-    },
-    removeItem: () => {
-      encoded = null;
-    },
-  };
-  persistWorkspace(storage, [session], memory);
-  const restored = restoreWorkspace(storage, [session]);
-  assert.deepEqual(restored.decks[session.id], deck);
-  assert.deepEqual(currentTab(restored.decks[session.id], session.id).selection, {
-    tab: 'changes',
-    turnId: 'turn-one',
-  });
+  const file = workTab(session.id, { tab: 'files', path: 'report.md', messageId: 'saved' });
+  const git = workTab(session.id, { tab: 'repository' });
+  const legacy = [
+    { id: 'session-diff', sessionId: session.id, type: 'work', selection: { tab: 'changes' } },
+    { id: 'turn-diff', sessionId: session.id, type: 'work', selection: { tab: 'changes', turnId: 'turn-one' } },
+  ];
+  const restored = restoreWorkspace({
+    getItem: key => key === WORKSPACE_CACHE ? JSON.stringify({
+      version: 1,
+      roots: { [session.id]: {
+        open: true,
+        deck: { tabs: [file, ...legacy, git], history: [file.id, git.id, ...legacy.map(tab => tab.id)] },
+        reading: { [file.id]: { source: true, diff: true, collapsedChanges: ['first'] } },
+      } },
+    }) : null,
+    setItem: () => {},
+    removeItem: () => {},
+  }, [session]);
+  const deck = restored.decks[session.id];
+  assert.deepEqual(deck.tabs, [file, git]);
+  assert.deepEqual(currentTab(deck, session.id), git);
+  assert.deepEqual([...restored.reading.values()], [{ source: true }]);
 });

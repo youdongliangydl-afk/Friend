@@ -78,7 +78,7 @@ test('approval starts on the actual hunks, retaining old and new offsets across 
   assert.doesNotMatch(html, /其他授权|write-other/);
   view.session.kind = 'assistant';
   const personal = renderToStaticMarkup(h(PendingRequests, { view, act }));
-  assert.match(personal, /仅对当前版本生效，覆盖后可能无法撤销。.*核对覆盖原文件/s);
+  assert.match(personal, /当前版本覆盖后可能无法撤销。.*核对覆盖原文件/s);
   assert.doesNotMatch(personal, />确认覆盖原文件</);
   assert.doesNotMatch(personal, /其他授权|始终允许/);
 });

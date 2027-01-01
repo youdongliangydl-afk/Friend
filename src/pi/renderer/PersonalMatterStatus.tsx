@@ -74,9 +74,9 @@ export function PersonalMatterStatus({ card, onOpen, onQuote, onFile }: {
         <Icon name="file" size={15} />{displayName(file.path)}
       </button>
     ))}
-    <p>{status.text}</p>
+    {!conclusion && <p>{status.text}</p>}
     {limitation && <p>{limitation}</p>}
-    {next && next !== limitation && next !== status.text && <p>下一步　{next}</p>}
+    {next && next !== limitation && next !== status.text && <p>{next}</p>}
     <footer>
       {missing && <button type="button" onClick={() => onQuote(group.key)}>现在补充</button>}
       <button type="button" onClick={() => onOpen(group.key)}>查看事项<Icon name="forward" size={14} /></button>

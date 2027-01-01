@@ -19,7 +19,6 @@ export function workTab(sessionId: string, selection?: WorkbenchSelection): Work
         selection.url,
         ...(selection.tableKey ? ['table', selection.tableKey] : []),
         ...(selection.previewPath ? ['preview', selection.previewPath] : []),
-        ...(selection.turnId ? [selection.turnId] : []),
       ])
     : homeId;
   return { id, sessionId, type: 'work', selection };
@@ -68,19 +67,16 @@ export function toggleFilePin(deck: Deck, id: string): Deck {
     ),
   };
 }
-export function tabTitle(tab: WorkspaceTab, title?: string, turnNumber?: number) {
+export function tabTitle(tab: WorkspaceTab, title?: string) {
   if (tab.type !== 'work')
     return title?.replace(/^子任务 · /, '') || (tab.type === 'side' ? '侧聊' : '子任务');
   if (tab.selection?.path) return tab.selection.path.split('/').at(-1) || tab.selection.path;
-  if (tab.selection?.tab === 'changes' && tab.selection.turnId)
-    return turnNumber ? `第 ${turnNumber} 轮变更` : '指定轮次变更';
-  const labels = { jobs: '终端', table:'对话表格', plan: '计划.md', render:'预览', checks:'检查', changes: '变更', activity: '进度', delivery: '交付', browser: '网页', files: '文件', repository: 'Git' };
+  const labels = { jobs: '终端', table:'对话表格', plan: '计划.md', render:'预览', checks:'检查', activity: '进度', delivery: '交付', browser: '网页', files: '文件', repository: 'Git' };
   return tab.selection?.tab ? labels[tab.selection.tab] : '概览';
 }
 
 export const workspaceViews = [
   ['files', '文件', 'folder', '⌘ P'],
-  ['changes', '变更', 'changes', ''],
   ['repository', 'Git', 'source', ''],
   ['activity', '进度', 'plan', ''],
   ['delivery', '交付', 'file', ''],

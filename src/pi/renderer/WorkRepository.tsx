@@ -15,7 +15,7 @@ import './work-repository.css';
 
 type Action = 'commit' | 'push' | 'branch' | 'worktree' | WorkGitWriteRequest;
 const completed = {
-  stage: '已暂存', unstage: '已取消暂存，文件改动已保留', commit: '已提交到本机', push: '已推送',
+  stage: '已暂存', unstage: '已取消暂存', commit: '已提交到本机', push: '已推送',
   'branch-create': '已创建并切换分支', 'branch-switch': '已切换分支', 'worktree-add': '已创建工作树',
 } satisfies Record<WorkGitWriteRequest['op'], string>;
 
@@ -273,7 +273,7 @@ export function WorkRepository({ sessionId: id, workspace, revision }: {
         onClick={() => { setEpoch(n => n + 1); void refresh(); }}>↻</button>}
     </header>
     {phase && <p role="status" className="pwr-message">
-      {phase === 'write' ? '正在处理 Git 操作…' : phase === 'open' ? '正在打开项目…' : '正在读取仓库…'}
+      {phase === 'write' ? '处理中…' : phase === 'open' ? '打开项目中…' : '读取仓库中…'}
     </p>}
     {error && <p className="pwr-error" role="alert">{error}</p>}
     {notice && <p className="pwr-message" role="status">{notice}</p>}
@@ -311,7 +311,7 @@ export function WorkRepository({ sessionId: id, workspace, revision }: {
             <FileRows files={groups[side]} side={side} choice={choice} select={select} act={act} disabled={disabled}/>
           </section>;
         })}
-        {!status.changes.length && <p className="pwr-message">工作树没有未提交改动</p>}
+        {!status.changes.length && <p className="pwr-message">没有未提交改动</p>}
         {choice && <FileDiff id={id} status={status} choice={choice}
           key={JSON.stringify([reviewKey, choice.path, choice.side])}
           position={{ anchor: choice.anchor, remember: rememberAnchor, unavailable: lostFile }}/>}

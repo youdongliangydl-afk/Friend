@@ -113,6 +113,7 @@ test('one-line overlay expands, transcribes on release and hides private content
     assert.doesNotMatch(await panel.innerText(),/详细内容/);
     await status.click();
     assert.match(await panel.innerText(),/详细内容/);
+    assert.doesNotMatch(await panel.innerText(),/接手键盘或鼠标即可停止/);
     await button('停止操作').click();
     assert.equal(await page.evaluate("events.includes('stopOperation')"),true);
     assert.deepEqual(errors,[]);

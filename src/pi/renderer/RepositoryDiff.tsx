@@ -231,7 +231,7 @@ export function RepositoryHistory({ id, root, worktreeIdentity, location, rememb
       root: data.root, nextCursor: data.nextCursor,
     }));
   }, [data, root, worktreeIdentity]);
-  const hash = location === undefined ? history?.commits[0]?.hash : location?.hash;
+  const hash = location?.hash;
   const appended = verified && verified.hash === hash && !history?.commits.some(commit => commit.hash === hash)
     ? verified : undefined;
   useLayoutEffect(() => {
@@ -256,11 +256,7 @@ export function RepositoryHistory({ id, root, worktreeIdentity, location, rememb
     if (next !== location?.hash) remember({ hash: next });
   };
   return <>
-    <div ref={log} className="pwr-log" aria-label="所有分支的提交记录" onScroll={e => {
-      const view = e.currentTarget;
-      if (data && history.nextCursor && view.scrollHeight - view.scrollTop - view.clientHeight < 48)
-        setCursor(history.nextCursor);
-    }}>
+    <div ref={log} className="pwr-log" aria-label="提交记录">
       <CommitList commits={appended ? [...history.commits, appended] : history.commits} selected={hash} select={choose}/>
       {!data ? <ReadState error={error}/> : history.nextCursor &&
         <button className="pwr-link" onClick={() => setCursor(history.nextCursor!)}>加载更早的提交</button>}

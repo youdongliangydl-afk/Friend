@@ -4,7 +4,6 @@ import { canOpenWorkRepository } from '../work-repository-guard';
 import { homeId, workspaceViews, tabTitle, workTab, type Deck, type WorkspaceTab } from './workspace-tabs';
 import { GitIcon } from './GitIcon';
 import { Icon } from '../../renderer/Icons';
-import { changeTurns } from './workbench-diff-model';
 export function WorkspaceTabs({
   compact,
   owner,
@@ -86,10 +85,7 @@ export function WorkspaceTabs({
       const index = plans.findIndex(doc => doc.id === tab.selection?.messageId);
       if (index >= 0) return '计划 ' + (index + 1) + ' · ' + plans[index].title;
     }
-    const turn =
-      tab.selection?.turnId &&
-      changeTurns(views[tab.sessionId]?.messages ?? []).find((turn) => turn.id === tab.selection?.turnId);
-    return tabTitle(tab, sessions.find((s) => s.id === tab.sessionId)?.title, turn ? turn.number : undefined);
+    return tabTitle(tab, sessions.find((s) => s.id === tab.sessionId)?.title);
   }
   return (
     <div className="friend-tabs-head">
@@ -104,9 +100,7 @@ export function WorkspaceTabs({
           const tag = revision ? (version >= 0 ? 'v' + (version + 1) : '快照') : '当前';
           const location = t.selection?.path
             ? [sessions.find((s) => s.id === t.sessionId)?.title, full, tag].filter(Boolean).join(' · ')
-            : t.selection?.turnId
-              ? [sessions.find((s) => s.id === t.sessionId)?.title, full].filter(Boolean).join(' · ')
-              : full;
+            : full;
           const duplicate = deck.tabs.filter((x) => nameOfTab(x) === name).length > 1;
           return (
             <div

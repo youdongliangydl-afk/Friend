@@ -114,7 +114,7 @@ test('ordinary file panel keeps the selected tab, saved version and actual text 
   assert.match(panel, /aria-current="page"/);
   assert.match(panel, /aria-label="版本"/);
   assert.match(panel, /沿溪步行到南门/);
-  assert.match(panel, /查看本轮变更/);
+  assert.doesNotMatch(panel, /查看本轮变更|pi-line-diff/);
 });
 
 // Optional isolated Chromium pass for local layout checks. No Electron, service, external URL or build.

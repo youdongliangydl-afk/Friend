@@ -31,12 +31,12 @@ export function PersonalInvitationChanges({ changes, unchangedLocation }: {
   </dl>;
 }
 
-function displayProposal(issue: InvitationIssue) {
+function displayProposal(issue: InvitationIssue, admissionAt?: number) {
   const proposed = time(issue.proposedAt);
-  if (!proposed) return undefined;
-  const gap = issue.gapMinutes;
+  if (!proposed || issue.proposedAt === undefined) return undefined;
+  const gap = admissionAt === undefined ? 0 : Math.floor((admissionAt - issue.proposedAt) / 60_000);
   return typeof gap === 'number' && gap > 0
-    ? `${proposed} 碰面，离入场还有 ${gap} 分钟。来得及吗？`
+    ? `${proposed} 碰面（距入场 ${gap} 分钟），来得及吗？`
     : `${proposed} 碰面可以吗？`;
 }
 
@@ -118,7 +118,7 @@ function InvitationCard({ item, run, outgoing, onVoiceInput, canInspectEvidence 
   const issues = item.issues.map(issue => ({
     issue,
     label: evidence.some(row => row.detail === issue.label) ? undefined : issue.label,
-    proposal: held ? undefined : displayProposal(issue),
+    proposal: held ? undefined : displayProposal(issue, item.admissionAt),
   })).filter(({ issue, label, proposal }) => label || proposal || issue.options?.length);
   const busy = pending !== undefined;
   const allowedSource = source && canInspectEvidence && item.evidence.some(row => row.kind === 'mail' && row.key === source.key);
@@ -188,7 +188,7 @@ function InvitationCard({ item, run, outgoing, onVoiceInput, canInspectEvidence 
         {admission && <div><dt>入场</dt><dd>{admission}</dd></div>}
         {shownLocation && <div><dt>地点</dt><dd>{shownLocation}</dd></div>}
       </dl>}
-      {!hasDetails && !evidence.length && !item.issues.length && item.summary && <p>{item.summary}</p>}
+      {!held && !hasDetails && !evidence.length && !item.issues.length && item.summary && <p>{item.summary}</p>}
       {evidence.length > 0 && <dl className="personal-invitation__evidence" aria-label="资料">
         {evidence.map(row => <Evidence key={row.key} row={row} source={sourceButton(row)} />)}
       </dl>}
@@ -228,13 +228,13 @@ function InvitationCard({ item, run, outgoing, onVoiceInput, canInspectEvidence 
       </div>}
       {checking && !editing && <div className="personal-invitation__actions">
         {missingCalendar && <button className="companion-button is-primary" type="button" disabled={busy}
-          onClick={() => void perform({ op: 'invitationCalendar', ...location })}>{pending === 'invitationCalendar' ? '正在核对…' : '核对这次范围'}</button>}
+          onClick={() => void perform({ op: 'invitationCalendar', ...location })}>{pending === 'invitationCalendar' ? '正在核对…' : '核对日历'}</button>}
         {onVoiceInput && <button className="companion-button" type="button" disabled={busy}
           onClick={onVoiceInput}>口述补充</button>}
         <button className={'companion-button' + (missingCalendar || onVoiceInput ? '' : ' is-primary')} type="button"
-          disabled={busy} onClick={() => edit(true)}>{onVoiceInput ? '改用文字' : '我来补充'}</button>
+          disabled={busy} onClick={() => edit(true)}>{onVoiceInput ? '文字补充' : '补充'}</button>
         <button className="companion-button is-plain" type="button" disabled={busy}
-          onClick={() => void perform({ op: 'invitationHold', ...location })}>{missingCalendar ? '先不查' : '先保留草稿'}</button>
+          onClick={() => void perform({ op: 'invitationHold', ...location })}>{missingCalendar ? '先不查' : '保留草稿'}</button>
       </div>}
       {checking && editing && <form className="personal-invitation__answer" onSubmit={event => {
         event.preventDefault();

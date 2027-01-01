@@ -15,6 +15,11 @@ const time = new Intl.DateTimeFormat('zh-CN', { month: 'short', day: 'numeric', 
 const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const localInput = (at?: number) => at ? localDate(at) + 'T' + clock.format(at) : '';
 const channel = { mail: '邮件', lark: '飞书单聊' };
+const pauseReason = new Map([
+  ['资料范围或授权已变化，请重新确认跟进范围。', '资料范围或授权已变更'],
+  ['本机已锁定，请解锁后恢复。', '本机已锁定'],
+  ['你已暂停这件事。', ''],
+]);
 
 const button = 'companion-button';
 const primary = button + ' is-primary';
@@ -67,13 +72,14 @@ function Followup({ item, view, run }: Omit<Props, 'receiptId'> & { item: ReplyW
     });
   }
   const isAgreed = state === 'agreed';
+  const reason = item.reason && (pauseReason.get(item.reason) ?? item.reason);
   return <section className="personal-reply-watch" aria-label="邀约跟进" aria-busy={busy}>
     {state === 'offer' ? <>
-      <h3>只等这次邀约的回复</h3>
+      <h3>跟进本次邀约</h3>
       <dl className="personal-reply-watch__scope">
-        <dt>范围</dt><dd>{recipient}{recipient === channel[item.kind] ? '' : ' · ' + channel[item.kind]}</dd>
-        <dt>跟进到</dt><dd>
-          {editDeadline !== undefined || !deadline ? <input type="datetime-local" aria-label="跟进到"
+        <dt>收件人</dt><dd>{recipient}{recipient === channel[item.kind] ? '' : ' · ' + channel[item.kind]}</dd>
+        <dt>截止</dt><dd>
+          {editDeadline !== undefined || !deadline ? <input type="datetime-local" aria-label="截止"
             value={editDeadline ?? ''} disabled={busy} onChange={event => setEditDeadline(event.currentTarget.value)}/>
             : <time dateTime={new Date(deadline).toISOString()}>{time.format(deadline)}</time>}
         </dd>
@@ -85,20 +91,20 @@ function Followup({ item, view, run }: Omit<Props, 'receiptId'> & { item: ReplyW
         <button type="button" className={plain} disabled={busy} onClick={() => act('decline')}>不用了</button>
       </div>
     </> : state === 'declined' ? <p>未开启跟进</p> : <>
-      <h3>{state === 'expired' ? item.title + ' · 尚未约好' : state === 'stopped' ? '已停止等回复' :
-        state === 'paused' ? '已暂停跟进' : state === 'reschedule' && correction ? '改约 ' + correction.time + ' 吗？' :
-        isAgreed ? '已约好' : '等' + recipient + '确认'}</h3>
+      <h3>{state === 'expired' ? item.title + ' · 尚未约好' : state === 'stopped' ? '已停止跟进' :
+        state === 'paused' ? '已暂停跟进' : state === 'reschedule' && correction ? '改约 ' + correction.time :
+        isAgreed ? '已约好' : state === 'received' ? '已回复 · 待确认' : '等' + recipient + '确认'}</h3>
       {isAgreed && item.appointment && <p role="status">{item.appointment}</p>}
-      {state === 'expired' && deadline && <p>{time.format(deadline)} 前未收到确认</p>}
-      {state === 'paused' && item.reason && <p>{item.reason}</p>}
+      {state === 'expired' && deadline && <p>{time.format(deadline)} 截止</p>}
+      {state === 'paused' && reason && <p>{reason}</p>}
       {state === 'reschedule' && cutoff && <p>{cutoff.action} {cutoff.label} · {
         cutoff.gap > 0 ? '只剩 ' + cutoff.gap + ' 分钟' : cutoff.gap === 0 ? '没有余量' : '晚 ' + Math.abs(cutoff.gap) + ' 分钟'
       }</p>}
       {item.quote && state !== 'paused' && <blockquote>{item.quote}</blockquote>}
-      {(obsolete || item.oldDraftStopped) && <p role="status">旧草稿已停用</p>}
+      {(obsolete || item.oldDraftStopped) && <p role="status">旧稿已失效</p>}
       {open && state !== 'paused' && !item.quote && deadline && <time dateTime={new Date(deadline).toISOString()}>{time.format(deadline)} 截止</time>}
       {canCorrect && !editing && <div className="personal-reply-watch__actions">
-        <button type="button" className={primary} disabled={busy} onClick={() => showDraft(false)}>看新草稿</button>
+        <button type="button" className={primary} disabled={busy} onClick={() => showDraft(false)}>查看新稿</button>
         <button type="button" className={button} disabled={busy} onClick={() => showDraft(true)}>换个时间</button>
         <button type="button" className={plain} disabled={busy} onClick={() => act('skip')}>暂不回复</button>
       </div>}
@@ -120,7 +126,7 @@ function Followup({ item, view, run }: Omit<Props, 'receiptId'> & { item: ReplyW
       <div className="personal-reply-watch__actions">
         {state === 'paused' && <button type="button" className={primary} disabled={busy} onClick={() => act('resume')}>恢复跟进</button>}
         {open && <button type="button" className={plain} disabled={busy} onClick={() => act('stop')}>停止跟进</button>}
-        {state === 'expired' && <button type="button" className={button} disabled={busy} onClick={() => act('renew')}>重新核对跟进范围</button>}
+        {state === 'expired' && <button type="button" className={button} disabled={busy} onClick={() => act('renew')}>重新核对范围</button>}
       </div>
     </>}
     {error && <p className="companion-error" role="alert">{error}</p>}

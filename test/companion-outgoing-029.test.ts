@@ -76,7 +76,7 @@ test('P12 only the anchored recipient, actual sender, channel and full text appe
   const id = await h.preview();
   const html = h.render();
   for (const label of ['个人邮箱','Apple Mail',h.sender,draft.to,draft.subject,'待确认','&lt;只发这句话&gt;',
-    '确认发送这一次','返回修改','取消','仅文字，无附件','截止']) assert.ok(html.includes(label), label);
+    '确认发送这一次','返回修改','取消','纯文字','截止']) assert.ok(html.includes(label), label);
   assert.doesNotMatch(html, /更改内容、收件人|仅授权这一次|只发以上文字/);
   assert.equal(html.split(draft.to).length,2);
   const expired = h.render({ ...h.view(), preview: { ...h.view().preview!, expires: Date.now() - 1 } });
@@ -103,11 +103,11 @@ test('P07 lost receipt stays on its own draft, verification is scoped, missing a
   await h.confirm(id);
   h.restart();
   const html = h.render();
-  for (const label of ['允许核对一次','我自己查看','结果待核实','仅核对原账号','个人邮箱 / 已发送',h.sender,draft.to,'查看提交原文','&lt;只发这句话&gt;'])
+  for (const label of ['允许核对一次','停止核对','发送待核实','核对范围','个人邮箱 / 已发送',h.sender,draft.to,'提交原文','&lt;只发这句话&gt;'])
     assert.ok(html.includes(label),label);
   assert.doesNotMatch(html,/确认发送|<textarea|Work|查看会话|暂时不会再发|草稿保留在这里/);
   assert.equal(html.split(draft.subject).length,2);
-  assert.equal(html.split('结果待核实').length,2);
+  assert.equal(html.split('发送待核实').length,2);
   assert.equal(h.service.invalidateDraft(owner,'letter'),'submitted');
   const count = h.calls.length;
   assert.match(h.service.showStatus(owner,messages,'mail'), /暂时不会再发/);
@@ -118,7 +118,7 @@ test('P07 lost receipt stays on its own draft, verification is scoped, missing a
   assert.equal(reads.length,1);
   assert.deepEqual(reads[0].match,{from:h.sender,to:draft.to,subject:draft.subject});
   assert.equal(h.view().receipts[0].verification,'missing');
-  assert.match(h.render(),/未找到记录，发送结果未知/);
+  assert.match(h.render(),/未找到记录 · 发送未知/);
   assert.doesNotMatch(h.render(),/允许核对一次|确认发送/);
   await h.service.command(owner,{ op:'outgoingStop', id });
   h.restart();
@@ -130,7 +130,7 @@ test('P07 lost receipt stays on its own draft, verification is scoped, missing a
   assert.equal(h.calls.filter(c => c.action === 'verify').length,1);
   assert.equal(h.calls.filter(c => c.action === 'send').length,1);
   assert.match(h.render(),/已停止跟进/);
-  assert.doesNotMatch(h.render(),/允许核对一次|确认发送|仅核对原账号/);
+  assert.doesNotMatch(h.render(),/允许核对一次|确认发送|核对范围/);
 });
 
 test('B02 an explicit linked change invalidates only its source during identity checks and survives reopening', async t => {

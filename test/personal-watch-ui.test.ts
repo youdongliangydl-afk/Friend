@@ -61,8 +61,8 @@ test('P09 uses only currently watched objects, honors exclusions, and never turn
   assert.deepEqual(watchOptions({ ...scoped, sourceChecks: { lark: { checked: [], failed: [1] } } }), watch.targets);
   const request = { anchor: 'test', owner: view.owner, title: '请帮我持续关注日历变动', created: now, deadline: now + day };
   const draw = (data: CompanionView) => render(h(WatchProposal, { view: data, request, run: forbidden, close: forbidden, once: forbidden }));
-  assert.match(draw(view), /持续跟进.*来源.*合成日历.*跟进到.*仅整理资料和起草.*发送、预订、付费需确认.*允许持续跟进.*修改范围.*仅查这次/s);
-  assert.doesNotMatch(draw(view), /我只跟进|允许跟进到|前会先问你|在线|额度|预算|Work|未选资料|oc_paused/);
+  assert.match(draw(view), /持续跟进.*来源.*合成日历.*跟进到.*授权：整理、起草.*允许持续跟进.*修改范围.*仅查这次/s);
+  assert.doesNotMatch(draw(view), /我只跟进|仅整理资料和起草|发送、预订、付费|允许跟进到|前会先问你|在线|额度|预算|Work|未选资料|oc_paused/);
   assert.match(draw(scoped), /checkbox.*核对范围/s);
   assert.doesNotMatch(draw(scoped), /允许持续跟进|未选资料|oc_paused/);
   const blocked = draw({ ...view, prefs: { ...view.prefs, proactive: false } });
@@ -120,6 +120,6 @@ test('P11 verifies exact version and owner before editing, and P16 groups archiv
   const next = { ...view, watches: [active] };
   assert.equal(companionMatterCount(next, '上一版清单'), 1);
   assert.match(render(h(CompanionMatters, { view: next, run: forbidden, onChat: forbidden, onSettings: forbidden,
-    focusedId: watch.id })), /本机离线.*最后核对时间.*范围.*合成日历.*期限.*核对资料和拟稿.*核对后继续.*修改范围.*结束跟进.*剩余 36%.*查看用量.*上一版清单/s);
+    focusedId: watch.id })), /本机离线.*最后核对时间.*范围.*合成日历.*期限.*授权.*整理、起草.*核对后继续.*修改范围.*结束跟进.*剩余 36%.*查看用量.*上一版清单/s);
   assert.deepEqual(watchUpdate(active, 'resume'), { op: 'watchUpdate', id: watch.id, version: watch.version, action: 'resume' });
 });

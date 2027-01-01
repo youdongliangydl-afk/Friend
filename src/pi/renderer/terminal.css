@@ -78,7 +78,7 @@
   padding: 3px 7px;
   font-size: 12px;
 }
-.pi-terminal-actions button:last-child {
+.pi-terminal-actions button[aria-label="关闭终端"] {
   font-size: 17px;
   line-height: 1;
 }

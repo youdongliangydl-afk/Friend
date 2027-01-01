@@ -177,16 +177,16 @@ export function MeetingProposal({ view, run, request, close, settings }: Props) 
     </div>
   </section>;
   return <section className="watch-panel meeting-card meeting-proposal" aria-label="多方约时间" aria-busy={pending}>
-    <header><strong>{reviewing ? '核对跟进范围' : subject.trim() || '多方约时间'}</strong>
+    <header><strong>{subject.trim() || '多方约时间'}</strong>
       <button type="button" className="companion-button is-plain" disabled={pending} onClick={close}>取消</button>
     </header>
     <div className="meeting-proposal-facts">
       {summary && validDay && <span>{day}</span>}
       {summary && validDuration && <span>{duration} 分钟</span>}
-      {!reviewing && summary && validTime && <span>跟进到 {goalWhen(deadline)}</span>}
+      {summary && validTime && <span>跟进到 {goalWhen(deadline)}</span>}
     </div>
     {reviewing ? <>
-      {targets.length > 0 && <p className="meeting-filter">关注「{subject.trim()}」的回复</p>}
+      {targets.length > 0 && <p className="meeting-filter">关键词：{subject.trim()}</p>}
       <ul className="meeting-proposal-people">{meeting.parties.map((p, i) => <li className="meeting-proposal-party" key={i}>
         <div className="meeting-party-name"><strong>{p.name}</strong><span>{p.role}</span></div>
         <span className="meeting-source-name">{bindings[i].source?.label ? '飞书 · ' + bindings[i].source?.label : '手动粘贴'}</span>
@@ -201,22 +201,22 @@ export function MeetingProposal({ view, run, request, close, settings }: Props) 
         {(editing || !validTime) && <label>跟进到<input type="datetime-local" value={time} min={goalDateField(now)}
           max={validDay ? day + 'T23:59' : undefined} onChange={e => setField({ time: e.target.value })}/></label>}
       </div>}
-      {time && !validTime && <small role="status">截止时间须晚于现在，最迟为活动当天。</small>}
+      {time && !validTime && <small role="status">截止时间须在现在与活动日结束之间</small>}
       <ul className="meeting-proposal-people">{parties.map((party, index) => <Participant key={index} party={party} index={index}
         binding={bindings[index]} editing={editing} checked={searched === lookupKey}
         update={patch => setField({ parties: parties.map((p, i) => i === index ? { ...p, ...patch } : p) })}
         remove={parties.length > 2 ? () => setField({ parties: parties.filter((_, i) => i !== index) }) : undefined}/>)}</ul>
-      {duplicate && <small role="status">请用不同的称呼区分每个人。</small>}
+      {duplicate && <small role="status">称呼重复</small>}
       {editing && parties.length < 8 && <button type="button" className="companion-button is-link"
         onClick={() => setField({ parties: [...parties, empty()] })}>添加一人</button>}
-      {review !== undefined && <small role="status">请重新核对范围。</small>}
+      {review !== undefined && <small role="status">范围已变更</small>}
       {unavailable && <div role="status">{unavailable.message}
         {settings && <button type="button" className="companion-button is-link"
           onClick={() => settings(unavailable.section)}>查看设置</button>}</div>}
     </>}
     <div className="watch-actions">
       <button type="button" className="companion-button is-primary" disabled={pending || (!lookup && !ready)} onClick={submit}>
-        {reviewing ? '允许跟进到 ' + goalWhen(deadline) : lookup || targets.length ? '核对来源' : '核对范围'}</button>
+        {reviewing ? '允许跟进' : lookup || targets.length ? '核对来源' : '核对范围'}</button>
       <button type="button" className="companion-button" disabled={pending} onClick={() => {
         setReview(undefined);
         edit(reviewing || !editing);

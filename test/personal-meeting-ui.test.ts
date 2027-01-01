@@ -210,12 +210,14 @@ test('meeting cards isolate the original quotes, one recipient, updated evidence
   await button('核对范围').click();
   await shot('review');
   assert.deepEqual(await calls(), []);
-  await page.getByRole('button', { name: /允许跟进到/ }).click();
+  await page.getByText(/^跟进到 /).waitFor();
+  await button('允许跟进').click();
   await button('看三人回复').waitFor();
   const [created] = await calls();
   assert.equal(created.op, 'watchCreate');
   assert.deepEqual(created.targets, []);
   assert.deepEqual(created.meeting, { day, duration: 120, parties: people });
+  assert.doesNotMatch(await page.locator('.meeting-card').innerText(), /仅手动更新原话|可以先问/);
   await shot('conflict');
   await button('看三人回复').click();
   for (const [i, p] of people.entries()) {
@@ -252,9 +254,10 @@ test('meeting cards isolate the original quotes, one recipient, updated evidence
   assert.equal(attempts[2].body, '可否改为 14:30 至 16:30？');
   await page.evaluate(() => Reflect.get(window, 'finish')());
   await page.getByText(/三方都可以/).waitFor();
+  assert.doesNotMatch(await page.locator('.meeting-card').innerText(), /时间可用，尚未预订/);
   assert.equal(await button('确认发送这一次').count(), 0);
   assert.equal(await button('看询问草稿').count(), 0);
-  await page.getByText(/原询问无需发送/).click();
+  await page.getByText('查看原询问', { exact: true }).click();
   await page.getByText(attempts[2].body).waitFor();
   await shot('aligned');
   await page.setViewportSize({ width: 345, height: 790 });
@@ -270,9 +273,9 @@ test('meeting cards isolate the original quotes, one recipient, updated evidence
   assert.equal(actions[0].partyId, meeting.parties[0].id);
   assert.equal(actions[0].version, 3);
   await page.evaluate(() => Reflect.get(window, 'receipt')('unknown'));
-  await page.getByRole('status').filter({ hasText: '结果待核实' }).waitFor();
-  await button('我自己查看').waitFor();
-  assert.equal(await button('允许核对一次').count(), 0, 'no sent mailbox has been authorized');
+  await page.getByRole('status').filter({ hasText: '发送待核实' }).waitFor();
+  await button('停止核对').waitFor();
+  assert.equal(await button('允许核对一次').isDisabled(), true, 'no sent mailbox has been authorized');
   assert.equal(await button('准备发送').count(), 0);
   assert.equal(await button('确认发送这一次').count(), 0);
   assert.deepEqual(await calls(), []);
@@ -378,8 +381,11 @@ test('oral updates, source disambiguation, permission loss and authorization are
   await button('粘贴原话').click();
   await page.getByLabel('第3人原话').fill('14:00 到 16:00 有空');
   await button('核对来源').click();
-  const allow = page.getByRole('button', { name: /允许跟进到/ });
+  const allow = button('允许跟进');
   await allow.waitFor();
+  const scope = page.getByRole('region', { name: '多方约时间' });
+  assert.match(await scope.innerText(), /跟进到 .*关键词：/s);
+  assert.doesNotMatch(await scope.innerText(), /关注「.*」的回复|允许跟进到/);
   await shot('p13-scope-review');
   await page.evaluate(() => Reflect.get(window, 'supplement')('等等，改成90分钟。'));
   await page.getByText('90 分钟', { exact: true }).waitFor();

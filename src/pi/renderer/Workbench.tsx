@@ -9,8 +9,6 @@ import { planOf, stepStatus, toolName, toolStatus } from './progress';
 import { ShellJobs } from './ShellJobs';
 import { ActivityList } from './ActivityList';
 import { ActivityFile } from './WorkActivity';
-import { FileDelta } from './Changes';
-import { WorkbenchDiff, type DiffLayout, type DiffScope } from './WorkbenchDiff';
 import { isAppliedFileChange, isPriorWorkspaceMessage } from './workbench-diff-model';
 import { Icon } from '../../renderer/Icons';
 import { ProjectTree, type TreeState } from './ProjectTree';
@@ -31,8 +29,7 @@ export interface WorkbenchSelection {
   url?: string;
   path?: string;
   messageId?: string;
-  turnId?: string;
-  tab?: 'files' | 'changes' | 'activity' | 'delivery' | 'browser' | 'render' | 'checks' | 'plan' | 'table' | 'jobs' | 'repository';
+  tab?: 'files' | 'activity' | 'delivery' | 'browser' | 'render' | 'checks' | 'plan' | 'table' | 'jobs' | 'repository';
   tableKey?: string;
   previewPath?: string;
   line?: number;
@@ -40,14 +37,9 @@ export interface WorkbenchSelection {
 export interface ReadingState {
   directoryHasFiles?: boolean;
   projectFiles?: boolean;
-  collapsedChanges?: string[];
   overviewCollapsed?: string[];
-  changeScope?: DiffScope;
-  changeLayout?: DiffLayout;
-  changeTree?: boolean;
   scrollTop?: number;
   dir?: string;
-  diff?: boolean;
   source?: boolean;
   url?: string;
   page?: { finalUrl: string; title: string; text: string; truncated: boolean };
@@ -121,15 +113,6 @@ export function Workbench({
     setTree(!treeOpen);
     onMemoryChange?.();
   };
-  const [folded, setFolded] = useState(memory.collapsedChanges ?? []);
-  const [changeScope, setChangeScope] = useState<DiffScope>(memory.changeScope ?? 'latest');
-  const [changeLayout, setChangeLayout] = useState<DiffLayout>(memory.changeLayout ?? 'unified');
-  const [changeTree, setChangeTree] = useState(memory.changeTree ?? false);
-  function fold(ids: string[]) {
-    memory.collapsedChanges = ids;
-    setFolded(ids);
-    onMemoryChange?.();
-  }
   // Overview sections live in session-scoped ReadingState, so switching sessions
   // keeps each session's fold state and expanded workbench reading is untouched.
   const overviewFolded = memory.overviewCollapsed ?? [];
@@ -161,7 +144,6 @@ export function Workbench({
   // A new result must verify disk contents. Leaving search keeps the current preview mounted.
   const [loadSpot, setLoadSpot] = useState(spot);
   const body = useRef<HTMLDivElement>(null);
-  const [showDiff, setShowDiff] = useState(memory.diff ?? false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(!!path && !version);
   const [url, setUrl] = useState(memory.url ?? selection?.url ?? '');
@@ -180,14 +162,6 @@ export function Workbench({
   // prior-workspace snapshots and ordinary text files keep the existing path.
   const isImage = workImagePath(path, version);
   const documentPath = path && !version && documentPreviewKind(path) ? path : undefined;
-  // Current-project diffs must not include receipts from the previous directory.
-  const diffMessages = useMemo(
-    () =>
-      view.messages.some((m) => m.role === 'tool' && isPriorWorkspaceMessage(m))
-        ? view.messages.filter((m) => !(m.role === 'tool' && isPriorWorkspaceMessage(m)))
-        : view.messages,
-    [view.messages],
-  );
   const latestSteps = useMemo(() => latestTurnPlan(view.messages), [view.messages]);
   const completed = latestSteps.filter((step) => step.status === 'completed').length;
   const runningTerminals = useMemo(
@@ -420,11 +394,6 @@ export function Workbench({
               <Icon name="folder" size={16} />
               <span>文件</span>
             </button>
-            <button onClick={() => showTab('changes')}>
-              <Icon name="changes" size={16} />
-              <span>变更</span>
-              {changes.length > 0 && <small>{changes.length}</small>}
-            </button>
             {repositoryAvailable && (
               <button onClick={() => showTab('repository')}>
                 <Icon name="source" size={16} />
@@ -590,14 +559,6 @@ export function Workbench({
                   ) : (
                     <Empty text="没有保存可预览的内容快照" />
                   )}
-                  {(priorSnapshot.before !== undefined || priorSnapshot.after !== undefined) && (
-                    <details>
-                      <summary>原项目快照内的变更</summary>
-                      <div className="pwb-file-diff">
-                        <FileDelta before={priorSnapshot.before} after={priorSnapshot.after ?? ''} />
-                      </div>
-                    </details>
-                  )}
                 </>
               ) : (
                 <>
@@ -629,24 +590,6 @@ export function Workbench({
                           })}
                         </time>
                       )}
-                      {selectedVersion?.after !== undefined && (
-                        <button
-                          className="pwb-show-diff"
-                          aria-expanded={showDiff}
-                          onClick={() => {
-                            memory.diff = !showDiff;
-                            setShowDiff(!showDiff);
-                            onMemoryChange?.();
-                          }}
-                        >
-                          {showDiff ? '收起本轮变更' : '查看本轮变更'} <Icon name="changes" size={15} />
-                        </button>
-                      )}
-                    </div>
-                  )}
-                  {showDiff && selectedVersion?.after !== undefined && (
-                    <div className="pwb-file-diff">
-                      <FileDelta before={selectedVersion.before} after={selectedVersion.after} />
                     </div>
                   )}
                   {isImage ? (
@@ -694,33 +637,6 @@ export function Workbench({
                 </>
               )}
             </>
-          )}
-          {tab === 'changes' && (
-            <WorkbenchDiff
-              messages={diffMessages}
-              scope={changeScope}
-              turnId={selection?.turnId}
-              onSessionChanges={() => navigate({ tab: 'changes' })}
-              layout={changeLayout}
-              treeOpen={changeTree}
-              onScope={(scope) => {
-                memory.changeScope = scope;
-                setChangeScope(scope);
-              }}
-              onLayout={(layout) => {
-                memory.changeLayout = layout;
-                setChangeLayout(layout);
-              }}
-              onTree={() => {
-                memory.changeTree = !changeTree;
-                setChangeTree(!changeTree);
-              }}
-              folded={folded}
-              onFold={fold}
-              onOriginal={selectFile}
-              onPreview={studio?.preview}
-              onSelect={(path, messageId, line) => navigate({tab: 'files', path, messageId, line})}
-            />
           )}
           {tab === 'repository' && (repositoryAvailable ? (
             <WorkRepository
@@ -861,7 +777,6 @@ export function Workbench({
       {studio && tab === 'files' && path && !priorSnapshot && !version && !loading && !error && !documentPath && !isImage &&
         <footer className="desk-footer">
           <span>{latestHash && revision ? latestHash === revision ? '已保存' : '磁盘文件已变化' : '当前文件 · 只读'}</span>
-          {versions.length > 0 && <button onClick={() => showTab('changes')}>查看变更 <Icon name="forward" size={13} /></button>}
         </footer>}
     </aside>
   );

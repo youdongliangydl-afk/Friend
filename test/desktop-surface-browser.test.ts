@@ -124,12 +124,25 @@ test('Personal and the overlay send distinct, scoped commands for viewing and op
         assert.deepEqual(await events(),[['allowOperation','numbers',8]]);
         await show('control',{token:'note',action:'在笔记末尾追加',allowOnce:false,input:'仅在主对话展示'});
         await panel.getByText('在笔记末尾追加').waitFor();
-        assert.doesNotMatch(await panel.innerText(),/仅在主对话展示|仅允许本次/);
+        assert.doesNotMatch(await panel.innerText(),/仅在主对话展示|请在主对话核对完整请求和范围|仅允许本次/);
         await button('回主对话核对').click();
         assert.deepEqual(await events(),[['reviewOperation','note',8]]);
         await page.keyboard.press('Escape');
         assert.deepEqual(await events(),[['stopOperation','note',8]]);
         assert.equal(await page.getByLabel('悬浮窗草稿').inputValue(),'保留的草稿');
+        await show('control', {token:'ticket', app:'示例票务', title:'周末展览', action:'查看详情',
+          scopeLabel:'本张票的入口', modelLabel:'本机', input:undefined,
+          ticket:{stage:'review',label:'周六 14:00 入场券',canRemember:true}});
+        const ticket = panel.getByRole('region', { name:'核对票务详情' });
+        await ticket.waitFor();
+        assert.match(await ticket.innerText(), /周六 14:00 入场券[\s\S]*示例票务[\s\S]*查看详情[\s\S]*本张票的入口[\s\S]*本机[\s\S]*有效至/);
+        assert.doesNotMatch(await ticket.innerText(), /允许查看详情？|按此范围允许/);
+        await fit('ticket');
+        const remember = ticket.getByRole('checkbox', { name:'本次通话允许再次查看' });
+        assert.equal(await remember.isChecked(),false);
+        await remember.check();
+        await button('允许本次通话').click();
+        assert.deepEqual(await events(),[['allowOperation','ticket',8]]);
       } else {
         await button('允许本次任务').click();
         assert.deepEqual(await events(),[['freefallAllow','numbers',true]]);

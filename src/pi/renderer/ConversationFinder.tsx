@@ -1,3 +1,4 @@
+import { isAppliedFileChange } from './workbench-diff-model';
 import { fileViewport, revealFilteredStep, scrollToRange } from './reveal-search';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { Message, View } from '../shared';
@@ -48,13 +49,8 @@ const roles = { user: '提问', assistant: '回复', tool: '工具' };
 // Search the displayed text, treating inline markup as one continuous text run.
 // Block boundaries and controls are deliberately separate from the message body.
 const structural = 'p,div,h1,h2,h3,h4,h5,h6,li,ul,ol,blockquote,pre,figure,table,thead,tbody,tr,td,th,br';
-// Change-panel chrome (card headings/counts, folded raw snapshots, file tree) is not diff row body text.
-const diffChrome =
-  '.pwd-card-top,.pwd-card-meta,.pwd-card-body > details,.pwd-turn-heading,.pwd-gap,.pwd-unavailable,.pwd-empty,.pwd-tree,' +
-  '.pwd-gutter,.pwd-split-head,.pwd-eol';
 const excluded =
-  'svg,dialog,summary,figcaption,script,style,input,textarea,select,[aria-hidden="true"],[hidden],.markdown-mermaid,' +
-  diffChrome;
+  'svg,dialog,summary,figcaption,script,style,input,textarea,select,[aria-hidden="true"],[hidden],.markdown-mermaid';
 function textRuns(root: Element): TextRun[] {
   const runs: TextRun[] = [];
   let nodes: Text[] = [];
@@ -133,8 +129,8 @@ function toolSections(message: Message, owner: HTMLElement, preview = false): Se
       add('output', ':scope > details > .pi-tool-output', message.text);
     }
   }
-  if (message.before !== undefined) add('before', '.pi-code-diff > div:first-child > pre', message.before);
-  if (message.after !== undefined) {
+  if (!isAppliedFileChange(message) && message.before !== undefined) add('before', '.pi-code-diff > div:first-child > pre', message.before);
+  if (!isAppliedFileChange(message) && message.after !== undefined) {
     add('after', '.pi-code-diff > div:last-child > pre', message.after);
   }
   return sections;
@@ -311,7 +307,6 @@ export function ConversationFinder({
   const chatList = useRef<HTMLDivElement>(null);
   const canMark = supportsTurnPreviews(view.session);
   const [hasFile, setHasFile] = useState(!!startInFile);
-  const [diffFile, setDiffFile] = useState(false);
   const [count, setCount] = useState({ current: 0, total: 0 });
   const bar = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -330,8 +325,6 @@ export function ConversationFinder({
     const latest = props.current;
     const page = visibleFile(layout);
     setHasFile(!!page);
-    // The change panel exposes its visible diff list as a file-like scroll container.
-    setDiffFile(!!page?.hasAttribute('data-review-diff'));
     if (latest.scope === 'project') {
       paint([]);
       return;
@@ -405,8 +398,7 @@ export function ConversationFinder({
       const target = current.range?.startContainer.parentElement ?? current.disclosure ?? current.owner;
       // The hidden attribute change reschedules this refresh after the trace expands.
       if (revealFilteredStep(target)) return;
-      // The visible diff list is itself the scroll container, so it needs no inner viewport lookup.
-      const viewport = file && !file.hasAttribute('data-review-diff') ? fileViewport(file) : scroll;
+      const viewport = file ? fileViewport(file) : scroll;
       if (current.range && scrollToRange(viewport, current.range)) {
         // Capture the same reading anchor as a quote jump, before closing the bar resizes the transcript.
         if (!file) scroll.dispatchEvent(new Event('pi-quote-located'));
@@ -554,16 +546,14 @@ export function ConversationFinder({
   const hasResults = !!term || (chat && listsMessages(filter));
   const modes = {
     chat: '在当前会话中搜索',
-    file: diffFile ? '在审查差异中搜索' : '在文件中搜索',
+    file: '在文件中搜索',
     project: '在项目文件中搜索',
   };
   const id =
     scope === 'chat'
       ? '搜索当前会话'
       : scope === 'file'
-        ? diffFile
-          ? '搜索审查差异'
-          : '搜索当前文件'
+        ? '搜索当前文件'
         : '搜索项目内容';
   const tabs: Scope[] = ['chat'];
   if (hasFile) tabs.push('file');
@@ -591,7 +581,7 @@ export function ConversationFinder({
                 >
                   <Icon
                     name={
-                      mode === 'chat' ? 'chat' : mode === 'file' ? (diffFile ? 'changes' : 'file') : 'folder'
+                      mode === 'chat' ? 'chat' : mode === 'file' ? 'file' : 'folder'
                     }
                     size={17}
                   />

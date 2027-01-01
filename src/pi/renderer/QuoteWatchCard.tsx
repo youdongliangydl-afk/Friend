@@ -74,8 +74,8 @@ export function QuoteWatchCard({ card, act }: { card: View; act: (action: QuoteW
           <input type="datetime-local" aria-label="截止时间" value={deadline}
             disabled={busy}
             onChange={event => setDeadline(event.currentTarget.value)}/>}</Item>
-        <Item label="本机核对">每小时</Item>
-        <Item label="首次超支">仅提醒本人一次</Item>
+        <Item label="核对频率">每小时</Item>
+        <Item label="超支提醒">仅通知本人一次</Item>
       </dl>
       {error}
       <div className="quote-watch__actions">
@@ -93,7 +93,7 @@ export function QuoteWatchCard({ card, act }: { card: View; act: (action: QuoteW
       <strong role="status">超出预算 {yuan(overMinor)}</strong>
       <dl>
         {increases.map(change => <Item key={change.label} label={change.label}>
-          {change.fromMinor === undefined ? '新增' : yuan(change.fromMinor) + ' →'} {yuan(change.toMinor)}
+          {change.fromMinor === undefined ? '新增 ' + yuan(change.toMinor) : '+' + yuan(change.toMinor - change.fromMinor)}
         </Item>)}
         <Item label="合计">{yuan(previousTotalMinor)} → {yuan(totalMinor)}</Item>
         <Item label="预算">{yuan(card.budgetMinor)}</Item>
@@ -108,10 +108,9 @@ export function QuoteWatchCard({ card, act }: { card: View; act: (action: QuoteW
   const manageable = active || card.stage === 'paused';
   const currentDialog = dialog?.token === card.token ? dialog.kind : undefined;
   const editedBudget = moneyInput(budget ?? '');
-  const recovered = card.stage === 'scheduled' && card.offline && card.checked && card.checked.at >= card.offline.to;
   const status = card.stage === 'unstable' && card.unavailable
-    ? (card.unavailable === 'changing' ? '等文件写完' : '无法读取报价金额')
-    : recovered ? '已恢复核对' : labels[card.stage];
+    ? (card.unavailable === 'changing' ? '文件写入中' : '报价金额无法读取')
+    : labels[card.stage];
   return <section className="quote-watch" aria-label="限时盯价">
     <strong role="status">{status}</strong>
     <dl>
@@ -120,8 +119,6 @@ export function QuoteWatchCard({ card, act }: { card: View; act: (action: QuoteW
       {card.deadline && <Item label="截止时间">{date.format(card.deadline)}</Item>}
       {card.checked && <Item label={'上次核对 · ' + date.format(card.checked.at)}>{yuan(card.checked.totalMinor)}</Item>}
       {card.offline && <Item label="离线未核对">{date.format(card.offline.from)} 至 {date.format(card.offline.to)}</Item>}
-      {card.stage === 'scheduled' && card.nextAt && <Item label="下次核对">{date.format(card.nextAt)}</Item>}
-      {card.stage === 'paused' && card.stoppedAt && <Item label="暂停时间">{date.format(card.stoppedAt)}</Item>}
     </dl>
     {error}
     {currentDialog === 'budget' ? <div className="quote-watch__decision">
@@ -129,7 +126,7 @@ export function QuoteWatchCard({ card, act }: { card: View; act: (action: QuoteW
         onChange={event => setBudget(event.currentTarget.value)}/></label>
       <div className="quote-watch__actions">
         {button('取消', () => setDialog(undefined))}
-        {button('保存新预算', () => {
+        {button('保存', () => {
           if (editedBudget !== undefined) void submit({ op: 'budget', budgetMinor: editedBudget });
         }, 'primary', !editedBudget || editedBudget === card.budgetMinor)}
       </div>

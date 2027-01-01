@@ -40,7 +40,7 @@ export function WatchPicker({
       setMore(result.more);
     } catch (cause: unknown) {
       if (requestVersion.current === version) {
-        setError(cause instanceof Error && cause.message ? cause.message : '最近会话加载失败，请重试。');
+        setError(cause instanceof Error && cause.message ? cause.message : '加载失败');
       }
     } finally {
       if (requestVersion.current === version) setLoading(false);
@@ -147,7 +147,6 @@ export function WatchPicker({
         <section className="watch-picker-panel" aria-label="最近会话选择器">
           <div className="watch-picker-filters">
             <label className="watch-picker-search">
-              <span>过滤会话</span>
               <input
                 autoFocus
                 type="search"
@@ -170,7 +169,6 @@ export function WatchPicker({
               />
             </label>
             <label className="watch-picker-kind">
-              <span>类型</span>
               <select
                 aria-label="会话类型"
                 disabled={disabled}
@@ -187,7 +185,7 @@ export function WatchPicker({
             </label>
             <div className="watch-picker-actions">
               <button type="button" disabled={disabled || loading} onClick={() => void load()}>
-                {loading ? '加载中…' : '刷新'}
+                刷新
               </button>
               <button type="button" onClick={() => close()}>
                 关闭
@@ -196,7 +194,7 @@ export function WatchPicker({
           </div>
           {loading && (
             <p className="watch-picker-status" role="status">
-              正在加载最近会话…
+              加载中…
             </p>
           )}
           {!loading && error && (

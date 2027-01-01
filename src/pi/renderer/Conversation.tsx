@@ -46,14 +46,9 @@ import './message-reading.css';
 import { messageSelection, useMessageSelection } from './use-message-selection';
 import { matchSnippet, replySources } from './code-receipts';
 import { UserText } from './UserText';
-import { focusReceipt } from './work-focus-model';
-import { WorkReview, type ReviewActions } from './WorkTools';
-import { TurnFileSummary } from './TurnFileSummary';
 import { TurnRail } from './TurnRail';
 import { isTurnQuestion, supportsTurnPreviews } from './turn-preview';
-import { useSnapshotDiffs } from './WorkbenchDiff';
 import {
-  changeTurns,
   isAppliedFileChange,
   isPriorFileSnapshot,
   isPriorWorkspaceMessage,
@@ -252,8 +247,7 @@ function Evidence({
                   <>原项目快照 · 仅内容可查看</>
                 ) : message.applied === true && message.after !== undefined ? (
                   <>
-                    {message.beforeHash === null ? '新建' : '已更新'} ·{' '}
-                    <FileDelta before={message.before} after={message.after} compact />
+                    {message.beforeHash === null ? '新建' : '已更新'}
                   </>
                 ) : message.file === nameOf(message.file) ? (
                   '查看文件'
@@ -397,12 +391,6 @@ function Evidence({
                 ) : (
                   <span>没有保存可预览的内容快照</span>
                 )}
-              </>
-            )}
-            {message.applied && message.after !== undefined && (
-              <>
-                <p>{priorWorkspace ? '原项目快照内的变更' : '本次变更'}</p>
-                <FileDelta before={message.before} after={message.after} compact />
               </>
             )}
           </dialog>
@@ -655,7 +643,7 @@ function ProjectChangeReview({ message }: { message: Message }) {
           <CopyButton compact text={message.projectTestVersion} label="复制测试版本" />
         </div>
       )}
-      {change.changes.map((item) => (
+      {change.status !== 'integrated' && change.changes.map((item) => (
         <details key={item.path}>
           <summary>{item.before === null ? '新增' : item.after === null ? '删除' : '修改'} · {item.path}</summary>
           {item.patch ? <pre className="pi-tool-output">{item.patch}</pre> : (
@@ -850,21 +838,6 @@ function ToolMessage({
               </span>
             )
           )}
-          {applied && message.after !== undefined && (
-            <button
-              className="pi-trace-file-delta"
-              title="查看本次变更"
-              aria-label={'查看 ' + (targetLabel || file) + ' 本次变更'}
-              aria-expanded={detailOpen}
-              onClick={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                toggleDetail();
-              }}
-            >
-              <FileDelta before={message.before} after={message.after} compact />
-            </button>
-          )}
           <span className="pi-tool-state">{status}</span>
         </summary>
         {detailOpen && (
@@ -883,9 +856,6 @@ function ToolMessage({
                 <CopyButton compact text={publicTarget} label="复制操作目标" />
               </div>
             )}
-            {applied && message.after !== undefined && (
-              <FileDelta before={message.before} after={message.after} />
-            )}
             {message.tool === 'verify_deliverable' && <VerificationSummary message={message} />}
             {!priorWorkspace && <ProjectChangeReview message={message} />}
             {message.tool === 'ptc_checkpoint' ? (
@@ -896,7 +866,7 @@ function ToolMessage({
                 原项目快照 · 来自切换前的项目，仅保留文件内容，不对应当前项目文件
               </small>
             )}
-            {(message.before !== undefined || message.after !== undefined) && (
+            {!applied && (message.before !== undefined || message.after !== undefined) && (
               <div className="pi-code-diff">
                 {message.before !== undefined && (
                   <div>
@@ -1168,8 +1138,11 @@ function ChatMessage({
   openUrl: (url: string) => void;
 }) {
   const articleRef = useRef<HTMLElement>(null);
+  // Desk cards and their matching user rows are local projections without host message IDs.
+  const localDesk = !!message.workDesk || /^desk-[a-f0-9]{64}(?:-user)?$/.test(message.id);
   const visualReply = useAnswerVisualReply({
-    articleRef, scope: answerVisualScope, message, completed: completedVisualReply === true, onQuote: onVisualQuote,
+    articleRef, scope: localDesk ? undefined : answerVisualScope, message,
+    completed: !localDesk && completedVisualReply === true, onQuote: onVisualQuote,
   });
   const { id: sessionId, personal } = useContext(DeliverySession);
   const priorWorkspace = isPriorWorkspaceMessage(message);
@@ -1258,6 +1231,7 @@ function ChatMessage({
     }
   }
   function requestQuote() {
+    if (localDesk) return;
     const excerpt = selection?.text ?? messageSelection(body.current)?.text;
     const range = document.getSelection();
     if (!excerpt && range?.rangeCount && !range.isCollapsed && body.current &&
@@ -1534,7 +1508,7 @@ function ChatMessage({
         <div className="pi-selection-actions" role="group" aria-label="选中文字操作"
           style={{ left: 'clamp(118px, ' + selection.x + 'px, 100vw - 118px)', top: selection.y }} onMouseDown={event => event.preventDefault()}>
           <CopyButton text={selection.text} floating label="复制选中文字" />
-          <button type="button" onClick={requestQuote} title="引用选中文字"><Icon name="reply" size={15} />引用</button>
+          {!localDesk && <button type="button" onClick={requestQuote} title="引用选中文字"><Icon name="reply" size={15} />引用</button>}
           {feedbackButton}
         </div>
       )}
@@ -1556,7 +1530,7 @@ function ChatMessage({
               <ReactionPicker {...reactionProps} />
               {feedbackButton}
               <CopyButton text={message.text} floating />
-              {message.text.trim() && !message.error && (
+              {!localDesk && message.text.trim() && !message.error && (
                 <button
                   title="引用消息或选中的文本"
                   onMouseDown={(e) => e.preventDefault()}
@@ -1598,7 +1572,7 @@ function ChatMessage({
           ) : (
             <>
               <CopyButton text={refused && !personal ? requestRefusedHint + '\nHTTP 403' : message.text} iconOnly label="复制" />
-              {message.text.trim() && !message.error && (
+              {!localDesk && message.text.trim() && !message.error && (
                 <button type="button" className="pi-message-icon-button" aria-label="引用" title="引用"
                   onMouseDown={e => e.preventDefault()} onClick={requestQuote}>
                   <Icon name="reply" size={15} />
@@ -1675,7 +1649,6 @@ function timeline(messages: Message[], awaitingRetry: boolean): TimelineGroup[] 
 }
 function ToolTrace({
   cardAnswers,
-  grouped,
   recovered,
   onQuote,
   onDraft,
@@ -1691,7 +1664,6 @@ function ToolTrace({
   sessions,
 }: {
   cardAnswers: ReadonlyMap<string, Message>;
-  grouped?: ReadonlySet<Message>;
   recovered?: ReadonlySet<Message>;
   onDraft?: (text: string) => void;
   onQuote: (message: Message, selection: string) => void;
@@ -1799,7 +1771,7 @@ function ToolTrace({
             {headline.stop && !active && <span> · {toolStatus(headline.stop)}</span>}
             {headline.failures > 0 && <span className="pi-tool-error-count"> · {headline.failures} 项失败</span>}
           </span>
-          {ordinary && summaryDetail && (live || failures || !messages.some(m => grouped?.has(m))) && <span className="pi-trace-brief" title={summaryDetail.slice(0, 500)}>
+          {ordinary && summaryDetail && <span className="pi-trace-brief" title={summaryDetail.slice(0, 500)}>
             {summaryDetail.slice(0, 180)}
           </span>}
         </summary>
@@ -1919,7 +1891,7 @@ function ToolTrace({
       <Citations messages={messages} openUrl={openUrl} />
       {messages.map((message) => (
         <Fragment key={message.id}>
-          {!grouped?.has(message) && (isAppliedFileChange(message) || isPriorFileSnapshot(message)) && (
+          {(isAppliedFileChange(message) || isPriorFileSnapshot(message)) && (
             <Evidence message={message} openFile={openFile} openUrl={openUrl} />
           )}
           {(message.tool === 'show_chart' || message.tool === 'show_image') && (
@@ -1982,7 +1954,6 @@ export function Conversation({
   onRetryWithoutImages,
   onRetryWithoutReadImage,
   onOpenFile,
-  onOpenChanges,
   onOpenUrl,
   onNewProject,
   renderExtra,
@@ -2000,7 +1971,7 @@ export function Conversation({
   sessions = [],
   onSelectSession,
 }: {
-  workReview?: ReviewActions;
+  workReview?: { checks: (id: string) => void };
   act: Act;
   onTrace?: (id: string) => void;
   onDraft?: (text: string) => void;
@@ -2023,7 +1994,6 @@ export function Conversation({
   onRetryWithoutImages?: (message: Message) => Promise<void>;
   onRetryWithoutReadImage?: (message: Message) => Promise<void>;
   onOpenFile: (path: string, messageId?: string, line?: number) => void;
-  onOpenChanges?: (turnId: string) => void;
   onOpenUrl: (url: string) => void;
   onNewProject?: () => void;
   renderExtra?: (message: Message) => ReactNode;
@@ -2126,56 +2096,7 @@ export function Conversation({
     view.session.status !== 'starting' &&
     isBusy(view) &&
     groups.some((group) => group.kind === 'tools' && group.current);
-  const turns = useMemo(
-    () => (session.kind === 'assistant' ? [] : changeTurns(view.messages)),
-    [session.kind, view.messages],
-  );
   const executions = useMemo(() => workReview ? executionTurns(view.messages).turns : undefined, [!!workReview, view.messages]);
-  const summaries = useMemo(() => new Map(turns.map((turn) => [turn.id, turn])), [turns]);
-  const fileReceipts = useMemo(() => turns.flatMap((turn) => turn.changes), [turns]);
-  const lookupDiff = useSnapshotDiffs(fileReceipts);
-  const grouped = useMemo(() => {
-    const cards = new Set<Message>();
-    if (!workReview) return cards;
-    for (const turn of turns) {
-      const entry = focusReceipt(turn);
-      if (entry && (turn !== turns[0] || (!awaitingRetry && !isBusy(view)))) cards.add(entry);
-    }
-    return cards;
-  }, [turns, !!workReview, awaitingRetry, isBusy(view)]);
-  function turnSummary(turnId: string) {
-    const turn = summaries.get(turnId);
-    if (!turn?.changes.length || (turn === turns[0] && isBusy(view))) return null;
-    const user = view.messages.find(
-      (message) => message.id === turnId && message.role === 'user' && message.entryId,
-    );
-    const entry = turn.changes[0];
-    if (workReview && grouped.has(entry)) {
-      return <WorkReview key={view.session.id + ':focus:' + turnId} view={view} turn={turn}
-        lookup={lookupDiff} actions={workReview} latest={turn.id === lastUser?.id}
-        grouped={{
-          file: <Evidence message={entry} openFile={onOpenFile} openUrl={onOpenUrl} />,
-          openFile: () => onOpenFile(entry.file!, entry.id),
-          changes: onOpenChanges ? () => onOpenChanges(turnId) : undefined,
-          rewind: user && !isPriorWorkspaceMessage(user) && onRewind ? () => onRewind(user) : undefined,
-        }} />;
-    }
-    return (
-      <Fragment key={view.session.id + ':files:' + turnId}>
-        <TurnFileSummary
-          compact={!!workReview}
-          turn={turn}
-          lookup={lookupDiff}
-          openFile={onOpenFile}
-          openChanges={onOpenChanges}
-          rewind={user && !isPriorWorkspaceMessage(user) && onRewind ? () => onRewind(user) : undefined}
-        />
-        {workReview && turn.id === lastUser?.id && (
-          <WorkReview view={view} turn={turn} lookup={lookupDiff} actions={workReview} />
-        )}
-      </Fragment>
-    );
-  }
   const questions = useMemo(() => view.messages.filter(isTurnQuestion), [view.messages]);
   function measure(outer: HTMLDivElement) {
     if (!outer.clientHeight) return;
@@ -2396,7 +2317,6 @@ export function Conversation({
                 group.kind === 'tools' ? (
                   <ToolTrace
                     cardAnswers={cardLinks.byTool}
-                    grouped={grouped}
                     recovered={recovered}
                     onQuote={onQuote}
                     onDraft={onDraft}
@@ -2414,7 +2334,6 @@ export function Conversation({
                   />
                 ) : group.kind === 'turn-end' ? (
                   <Fragment key={view.session.id + ':turn:' + group.turnId}>
-                    {turnSummary(group.turnId)}
                     {workReview && !(group.turnId === lastUser?.id && awaitingRetry) &&
                       <WorkExecutionResult view={view} turn={executions?.get(group.turnId)} inspect={workReview.checks} />}
                   </Fragment>

@@ -60,8 +60,8 @@ test('P14 卡片核对动作与人数，预览阶段没有执行命令', () => {
   const unknown = watchRequest(owner, '请帮我留意一下报名表，人多了就提醒我，跟到明天中午。', now)!;
   const draw = (request: typeof known) => renderToStaticMarkup(createElement(WatchProposal,
     { view, request, run: forbidden, close: forbidden }));
-  assert.match(draw(known), /待你允许.*达到 28 人时提醒一次.*允许跟进.*修改条件/s);
-  assert.doesNotMatch(draw(known), /\/tmp\/报名/);
+  assert.match(draw(known), /报名提醒.*达到 28 人时提醒一次.*允许跟进.*修改条件/s);
+  assert.doesNotMatch(draw(known), /\/tmp\/报名|待你允许|只关注含/);
   assert.match(draw(unknown), /到多少人再提醒你？/);
   assert.doesNotMatch(draw(unknown), /允许跟进/);
   db.close();

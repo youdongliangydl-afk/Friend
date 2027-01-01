@@ -68,7 +68,7 @@ test('round-trip restores owner-specific decks, order, history, exact file versi
   memory.decks[root.id] = deck;
   memory.visible.set(root.id, true);
   memory.visible.set(second.id, false);
-  memory.reading.set(workspaceKey(root.id, v1.id), { source: true, diff: true, scrollTop: 350 });
+  memory.reading.set(workspaceKey(root.id, v1.id), { source: true, scrollTop: 350 });
   memory.reading.set(workspaceKey(root.id, v2.id), { source: false, scrollTop: 2 });
   memory.trees.set(workspaceKey(root.id, root.id), {
     visible: true,

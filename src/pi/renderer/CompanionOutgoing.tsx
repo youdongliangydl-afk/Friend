@@ -12,8 +12,8 @@ import { OutgoingBody, OutgoingRevision, outgoingBodyChange } from './OutgoingRe
 
 const channel: Record<CompanionOutgoingKind, string> = { mail: 'Apple Mail', lark: '飞书' };
 const label: Record<CompanionOutgoingReceipt['status'], string> = {
-  sending: '正在提交', accepted: '飞书已接收', queued: 'Apple Mail 已接手，发送待核实',
-  unknown: '结果待核实', rejected: '未发送',
+  sending: '正在提交', accepted: '飞书已接收', queued: 'Apple Mail 已接手 · 待核实',
+  unknown: '发送待核实', rejected: '未发送',
 };
 const timestamp = new Intl.DateTimeFormat('zh-CN', {
   month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
@@ -42,8 +42,8 @@ function Receipt({ item, mailScope, busy, run, fallback, inquiry }: {
   const to = draft && outgoingRecipient(draft, record?.recipient);
   const firstLine = Array.from(draft?.body.split(/\r?\n/u).find(line => line.trim())?.trim() ?? '');
   const summary = record?.summary || firstLine.slice(0, 120).join('') + (firstLine.length > 120 ? '…' : '');
-  const status = item.stopped ? '已停止跟进' : item.verification === 'missing' ? '未找到记录，发送结果未知' :
-    item.verification === 'matching' ? '已找到发送记录，送达情况未知' : label[item.status];
+  const status = item.stopped ? '已停止跟进' : item.verification === 'missing' ? '未找到记录 · 发送未知' :
+    item.verification === 'matching' ? '已找到发送记录 · 送达未知' : label[item.status];
   return <article className="companion-outgoing-receipt">
     <header>
       <h3>{draft ? [subject, version].filter(Boolean).join(' · ') : channel[item.kind]}</h3>
@@ -58,18 +58,17 @@ function Receipt({ item, mailScope, busy, run, fallback, inquiry }: {
     </div>
     {inquiry && to && draft && <p className="companion-outgoing-recipient">发给 <bdi>{to}</bdi>
       {!mail && draft.to !== to && <> · <bdi>{draft.to}</bdi></>}</p>}
-    {item.status === 'rejected' && <p>请检查发送账号、收件人和连接后重新核对。</p>}
     {item.checkedAt !== undefined && <p>上次核对 <time dateTime={new Date(item.checkedAt).toISOString()}>{timestamp.format(item.checkedAt)}</time></p>}
-    {waiting && !item.stopped && item.verificationBlocked && <p>授权或跟进已变更，请自行查看发送记录。</p>}
+    {waiting && !item.stopped && item.verificationBlocked && <p>核对权限已变更</p>}
     {waiting && !item.stopped && canVerify && <p>{mail
-      ? <>仅核对原账号的「<bdi>{mailScope}</bdi>」</>
-      : '仅核对原账号在原会话发送后两分钟内的记录。'}</p>}
+      ? <>核对范围 <bdi>{mailScope}</bdi></>
+      : '核对范围 原会话 · 提交后 2 分钟'}</p>}
     {waiting && !item.stopped && !item.verificationBlocked && mail && !outgoingSentScope(mailScope) &&
       !verified &&
-      <p>请在「应用与服务」选择原账号的已发送邮箱。</p>}
-    {waiting && item.verification === 'unavailable' && <p>核对失败，请在{channel[item.kind]}中查看。</p>}
+      <p>在「应用与服务」选已发送邮箱</p>}
+    {waiting && item.verification === 'unavailable' && <p>核对失败</p>}
     {draft && <details className="companion-outgoing-origin">
-      <summary>{waiting ? '查看提交原文' : '查看发送原文'}</summary>
+      <summary>{waiting ? '提交原文' : '发送原文'}</summary>
       <OutgoingBody text={draft.body} />
     </details>}
     {waiting && !item.stopped && <div className="companion-outgoing-actions">
@@ -77,7 +76,7 @@ function Receipt({ item, mailScope, busy, run, fallback, inquiry }: {
         onClick={() => run({ op: 'outgoingVerify', id: item.id })}>允许核对一次</button>
       }
       <button type="button" className="companion-button is-plain" disabled={busy}
-        onClick={() => run({ op: 'outgoingStop', id: item.id })}>我自己查看</button>
+        onClick={() => run({ op: 'outgoingStop', id: item.id })}>停止核对</button>
     </div>}
   </article>;
 }
@@ -151,8 +150,6 @@ export function CompanionOutgoing({ view, run, card, onEdit, onCancel, reviewDet
   const region = useId();
   const outgoing = view.outgoing;
   const candidate = outgoing?.preview?.anchor === card?.id ? outgoing?.preview : undefined;
-  // An oral command cannot see uncommitted keystrokes. Keep the local editor,
-  // revoke the preview of the older version and require an explicit new review.
   const conflict = candidate?.fromDialogue && (edits || instruction !== undefined) ? candidate.id : undefined;
   const preview = conflict ? undefined : candidate;
   const notice = outgoing?.reviewNotice?.anchor === card?.id ? outgoing?.reviewNotice : undefined;
@@ -201,8 +198,6 @@ export function CompanionOutgoing({ view, run, card, onEdit, onCancel, reviewDet
     setError('');
     void run(command).then(next => {
       if (next.owner !== view.owner) return;
-      // Cancelling an inquiry unmounts this preview before the owner's
-      // editor receives the successful response. Only local state needs the guard.
       if (alive.current) done?.(next);
       parentDone?.();
     }).catch(cause => {
@@ -223,6 +218,7 @@ export function CompanionOutgoing({ view, run, card, onEdit, onCancel, reviewDet
     const revision = preview.revision ?? card?.saved?.revision;
     const canRestore = !!revision?.canRestore && revision.previous.body !== preview.draft.body;
     const privacy = preview.privacy;
+    const reviewState = expired ? '预览已过期' : privacy?.blocked ? version : [version, '待确认'].filter(Boolean).join(' · ');
     const previous = revision?.previous;
     const legacyTarget = !verified && preview.draft.kind === 'lark' ?
       (view.contactChoices?.find(choice => choice.target.object === preview.draft.to)?.label || preview.draft.to) : undefined;
@@ -233,7 +229,7 @@ export function CompanionOutgoing({ view, run, card, onEdit, onCancel, reviewDet
     <div className="companion-outgoing-card companion-outgoing-review" id={region}>
       <header>
         <h3>{correctionOf ? '更正发给' : '发送给'} <bdi>{preview.addressee || recipient}</bdi></h3>
-        <span className="companion-outgoing-state">{expired ? '预览已过期' : [version, '待确认'].filter(Boolean).join(' · ')}</span>
+        {reviewState && <span className="companion-outgoing-state">{reviewState}</span>}
       </header>
       <CorrectionSource source={correction} />
       <dl className="companion-outgoing-fields">
@@ -247,7 +243,7 @@ export function CompanionOutgoing({ view, run, card, onEdit, onCancel, reviewDet
       <OutgoingBody text={preview.draft.body} change={change} />
       <footer>
         <span>{privacy?.blocked ? <strong className="companion-outgoing-error" role="status">入场码待核对</strong> :
-          (privacy ? '不含入场码 · 不附带文件' : '仅文字，无附件')}{!expired && <> · <time dateTime={new Date(preview.expires).toISOString()}>
+          (privacy ? '纯文字 · 不含入场码' : '纯文字')}{!expired && <> · <time dateTime={new Date(preview.expires).toISOString()}>
           {timestamp.format(preview.expires)} 截止</time></>}</span>
         <div className="companion-outgoing-actions">
           {card && <button className="companion-button is-plain" type="button" disabled={busy} onClick={() =>
@@ -349,11 +345,11 @@ export function CompanionOutgoing({ view, run, card, onEdit, onCancel, reviewDet
     </header>
     <CorrectionSource source={correction} />
     {available && !missing && !saved?.needsUpdate && reminder}
-    {saved?.needsUpdate && <p role="status">旧确认已失效，请更新草稿。</p>}
+    {saved?.needsUpdate && <p role="status">旧确认已失效</p>}
     {blockedPrivacy && <p className="companion-outgoing-error" role="status">入场码待核对</p>}
     {concurrentEdit && <div className="companion-outgoing-conflict">
       <details>
-        <summary>另一处已更新草稿，查看新版</summary>
+        <summary>查看新版</summary>
         <Letter draft={card.draft} recipient={saved?.recipient?.label} />
         <div className="companion-outgoing-actions">
           <button type="button" className="companion-button" disabled={busy}
@@ -363,7 +359,7 @@ export function CompanionOutgoing({ view, run, card, onEdit, onCancel, reviewDet
         </div>
       </details>
     </div>}
-    {!concurrentEdit && edits && card.revisionId && <p role="status">对话中有新改稿。</p>}
+    {!concurrentEdit && edits && card.revisionId && <p role="status">对话中有新版</p>}
     <div className="companion-outgoing-contact">
       {!showAddress && <span>{channel[draft.kind]}
         {draft.kind === 'mail' && draft.from && <> · <bdi>{draft.from}</bdi></>}
@@ -381,7 +377,7 @@ export function CompanionOutgoing({ view, run, card, onEdit, onCancel, reviewDet
         </select>
       </label>}
       {draft.kind === 'mail' && <>
-        {showAddress && <label>发件地址（多个地址时填写）<input type="email" aria-invalid={badFrom} maxLength={254}
+        {showAddress && <label>发件地址<input type="email" aria-invalid={badFrom} maxLength={254}
           value={draft.from ?? ''} disabled={busy} onChange={event => edit({ ...draft, from: event.target.value || undefined })} /></label>}
         {(showAddress || !card.draft.to || !validTo) && <label>收件人邮箱<input type="email" aria-invalid={badAddress} maxLength={254} value={draft.to} disabled={busy}
           onChange={event => edit({ ...draft, to: event.target.value })} /></label>}
@@ -389,14 +385,14 @@ export function CompanionOutgoing({ view, run, card, onEdit, onCancel, reviewDet
           value={draft.subject} disabled={busy} onChange={event => edit({ ...draft, subject: event.target.value })} /></label>}
       </>}
       {draft.kind === 'lark' && !legacyLark && (showAddress || !validTo) && <fieldset className="companion-outgoing-contacts">
-        <legend>{card.addressee ? `你说的${card.addressee}是哪一位？` : '收件人'}</legend>
+        <legend>{card.addressee ? `选择${card.addressee}` : '收件人'}</legend>
         {options?.length ? options.map(option => <button type="button" className="companion-button" key={option.id}
           disabled={busy || !!concurrentEdit || !draft.body.trim()} onClick={() => {
             execute({ op: 'outgoingChooseRecipient', location, id: option.id, draft }, () => {
               setShowAddress(false); setEdits(undefined);
             });
           }}><bdi>{option.label}</bdi>{option.detail && <small>{option.detail}</small>}</button>) :
-          options && <p role="status">没有已核对的单聊</p>}
+          options && <p role="status">未找到单聊</p>}
         {!options?.length && available && <button type="button" className="companion-button is-link" disabled={busy}
           onClick={() => execute({ op: 'outgoingFindRecipients', location })}>{pending === 'outgoingFindRecipients' ? '正在查找…' : '查找收件人'}</button>}
       </fieldset>}
@@ -411,11 +407,10 @@ export function CompanionOutgoing({ view, run, card, onEdit, onCancel, reviewDet
         onChange={event => edit({ ...draft, body: event.target.value })} />
     </div>
     {(badAddress || badFrom) && <p className="companion-outgoing-error" role="alert">
-      {badAddress ? '请填写一个完整的收件人邮箱。' : '请检查发件地址或留空。'}</p>}
+      {badAddress ? '收件人邮箱无效' : '发件地址无效'}</p>}
     {instruction !== undefined && <div className="companion-outgoing-revise">
       <label>修改要求<input autoFocus maxLength={1000} value={instruction} disabled={busy}
         onChange={event => setInstruction(event.target.value)} /></label>
-      <p>仅向当前主对话模型发送正文和修改要求。</p>
       <div className="companion-outgoing-actions">
         <button type="button" className="companion-button" disabled={busy} onClick={() => setInstruction(undefined)}>取消</button>
         <button type="button" className="companion-button is-primary" disabled={blocked || !instruction.trim()}
@@ -428,7 +423,7 @@ export function CompanionOutgoing({ view, run, card, onEdit, onCancel, reviewDet
           })}>{pending === 'outgoingRevise' ? '正在改写…' : '请助理改写'}</button>
       </div>
     </div>}
-    {!available && <p>{channel[draft.kind]} 未连接，请在「应用与服务」中授权。</p>}
+    {!available && <p>{channel[draft.kind]}未连接</p>}
     <footer>
       {instruction === undefined && <button type="button" className="companion-button is-link" disabled={blocked}
         onClick={() => undo ? edit({ ...draft, body: undo }) : setInstruction('改得更简洁，保留重要细节。')}>
@@ -473,7 +468,6 @@ export function OutgoingReply({ id, children }: { id: string; children?: ReactNo
   const card = context?.cards.get(id);
   if (!context || !card) return children;
   return <>
-    {card.introduction && <p className="companion-outgoing-intro">{card.introduction}</p>}
     {children && <details className="companion-outgoing-origin"><summary>查看助理原文</summary>{children}</details>}
     <CompanionOutgoing key={context.view.owner + ':' + id} card={card} view={context.view} run={context.run} receiptExtra={context.receiptExtra} />
   </>;

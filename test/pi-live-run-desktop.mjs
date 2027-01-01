@@ -128,7 +128,8 @@ try {
   assert.deepEqual(await planStates(), ['completed', 'completed', 'in_progress']);
   release.resolve();
   await page.getByText('清单已整理，正在核对来源。最终结果已核对。', { exact: true }).waitFor();
-  await page.locator('.pi-turn-file-summary').waitFor();
+  await page.locator('.pi-file-card').first().waitFor();
+  assert.equal(await page.locator('.pi-turn-file-summary').count(), 0);
   assert.equal(await summary.count(), 0);
   assert.equal(await elapsed.count(), 0);
   await input.fill('简单回答一下。');

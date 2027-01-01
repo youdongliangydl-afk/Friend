@@ -66,7 +66,7 @@ test('lost receipt can be checked in the same account’s newly authorized Sent 
     view: { owner, outgoing: h.view() } as CompanionView, run: async () => { throw Error('must not send'); },
   }));
   assert.match(review, /截止/);
-  assert.match(review, /仅文字，无附件.*确认发送这一次/s);
+  assert.match(review, /纯文字.*确认发送这一次/s);
   assert.match(review, /from@example.invalid/);
   await h.confirm(id);
   h.restart();

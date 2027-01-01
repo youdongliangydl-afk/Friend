@@ -1,7 +1,6 @@
 import type { View } from '../shared';
 import type { WorkspaceTab, Deck } from './workspace-tabs';
 import { workTab, currentTab } from './workspace-tabs';
-import { isAppliedFileChange } from './workbench-diff-model';
 import type { WorkContentTab } from './WorkTools';
 import type { ReadingState } from './Workbench';
 
@@ -14,13 +13,11 @@ export function coverWorkChat(windowWidth: number, available: number = windowWid
 
 // Stored decks also contain historical routes. Keep the routes for direct
 // links, but do not give empty placeholders a permanent place in the strip.
-export function workRoute(deck: Deck, owner: string, hasChanges: boolean) {
+export function workRoute(deck: Deck, owner: string) {
   const active = currentTab(deck, owner);
   const usable = (t: WorkspaceTab) => t.type !== 'work' ||
-    (!!t.selection?.tab && !['delivery', 'activity'].includes(t.selection.tab) &&
-      (t.selection.tab !== 'changes' || t.sessionId !== owner || hasChanges));
-  // An explicit click on the fixed Changes tool must reach its empty state too.
-  if (active.selection?.tab === 'changes' || usable(active)) return active;
+    (!!t.selection?.tab && !['delivery', 'activity'].includes(t.selection.tab));
+  if (usable(active)) return active;
   for (let i = deck.history.length - 1; i >= 0; i--) {
     const candidate = deck.tabs.find(t => t.id === deck.history[i]);
     if (candidate && usable(candidate)) return candidate;
@@ -35,8 +32,7 @@ export function contentForWork(args: {
   showTerminal: () => void;
   visit: (t: WorkspaceTab) => void; close: (id:string) => void;
 }) {
-  const {view, current, deck, terminal, memory, visit, close} = args;
-  const owner = view.session.id;
+  const {current, deck, terminal, memory, visit, close} = args;
   const items: WorkContentTab[] = [];
   function add(item: WorkspaceTab, kind:Kind, title?:string, closable = true) {
     if (items.some(t => t.id === item.id)) return;
@@ -51,7 +47,6 @@ export function contentForWork(args: {
   if (terminal !== 'closed') items.push({
     id:'active-terminal', kind:'terminal', selected:terminal==='open', onSelect:args.showTerminal,
   });
-  const changes = view.messages.some(isAppliedFileChange);
   const tabs = deck.tabs.some(t=>t.id===current.id) ? deck.tabs : [...deck.tabs,current];
   const fileName = (path?:string) => path?.split('/').pop();
   for (const t of tabs) {
@@ -86,10 +81,6 @@ export function contentForWork(args: {
         break;
     }
   }
-  if (changes) {
-    const currentChange = current.sessionId === owner && current.selection?.tab === 'changes';
-    add(currentChange ? current : workTab(owner,{tab:'changes'}),'changes',undefined,false);
-  }
-  const order: Kind[] = ['browser','terminal','files','changes','repository','side'];
+  const order: Kind[] = ['browser','terminal','files','repository','side'];
   return items.sort((a,b)=>order.indexOf(a.kind)-order.indexOf(b.kind));
 }

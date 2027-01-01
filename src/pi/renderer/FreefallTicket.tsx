@@ -28,11 +28,11 @@ export function TicketReview({ operation, allow, cancel }: {
   }
   return <section className="companion-operation-review companion-ticket" aria-label="核对票务详情">
     <div className="companion-ticket-copy">
-      <strong>允许查看详情？</strong>
-      <div><bdi>{ticket.label}</bdi></div>
+      <strong><bdi>{ticket.label}</bdi></strong>
       <small><bdi>{operation.app}</bdi>{operation.title && <> · <bdi>{operation.title}</bdi></>}</small>
     </div>
     <dl className="companion-ticket-scope">
+      {operation.action && <><dt>操作</dt><dd><bdi>{operation.action}</bdi></dd></>}
       {operation.scopeLabel && <><dt>范围</dt><dd><bdi>{operation.scopeLabel}</bdi></dd></>}
       {operation.modelLabel && <><dt>去向</dt><dd><bdi>{operation.modelLabel}</bdi></dd></>}
       {deadline && <><dt>有效至</dt><dd><time>{deadline}</time></dd></>}
@@ -40,12 +40,12 @@ export function TicketReview({ operation, allow, cancel }: {
     {!eligible && <small role="status">{expired ? '请求已到期' : '无法核对查看范围'}</small>}
     {repeat && <label className="companion-ticket-remember">
       <input type="checkbox" checked={remember} disabled={busy} onChange={event => setRemember(event.currentTarget.checked)}/>
-      <span>本次通话可再看这张票</span>
+      <span>本次通话允许再次查看</span>
     </label>}
     <div className="companion-operation-actions">
       <button type="button" disabled={busy} onClick={() => void respond(cancel)}>拒绝</button>
       {eligible && <button type="button" className="companion-overlay-primary" disabled={busy}
-        onClick={() => void approve()}>{repeat && remember ? '按此范围允许' : '仅允许这一次'}</button>}
+        onClick={() => void approve()}>{repeat && remember ? '允许本次通话' : '仅允许本次'}</button>}
     </div>
   </section>;
 }
@@ -53,8 +53,8 @@ export function TicketReview({ operation, allow, cancel }: {
 const permissionStatus = {
   revoked: '后续查看已撤销',
   expired: '后续查看已到期',
-  windowChanged: '窗口已变化，后续查看已失效',
-  ended: '通话已结束，后续查看已失效',
+  windowChanged: '窗口已变化，许可失效',
+  ended: '通话已结束，许可失效',
 };
 
 export function TicketPermission({ grant, revoke }: { grant: FreefallTicketPermission; revoke: () => Promise<void> }) {
@@ -105,10 +105,11 @@ export function TicketResult({ operation, choose, dismiss }: {
   </section>;
   if (stage !== 'handedBack' && stage !== 'ambiguous') return null;
   const ambiguous = stage === 'ambiguous';
+  const detail = result || operation.reason || (ambiguous ? undefined : '入口尚未核实');
   return <section className="companion-ticket companion-operation-notice" aria-label={ambiguous ? '选择场次' : '查票已停止'}>
     <div className="companion-ticket-copy" role="status">
       <strong>{ambiguous ? '要查哪一场？' : operation.phase === 'changed' ? '窗口已变化' : <>已交还给你 · <bdi>{operation.app}</bdi></>}</strong>
-      <div>{result || operation.reason || (ambiguous ? '还没打开详情' : '入口尚未核实')}</div>
+      {detail && <div>{detail}</div>}
     </div>
     <div className="companion-operation-actions">
       {ambiguous ? choices?.map(choice => <button key={choice.id} type="button" disabled={busy}

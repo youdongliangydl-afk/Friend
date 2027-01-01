@@ -1210,11 +1210,6 @@
   font-size: 13px;
 }
 .pi-pending-card:has(.pi-line-diff) .pi-pending-preview summary,
-.pwb-file-diff summary {
-  cursor: pointer;
-  color: var(--pi-secondary);
-  font-size: 12px;
-}
 .pi-pending-preview .pi-code-diff {
   max-height: 18vh;
   overflow: auto;

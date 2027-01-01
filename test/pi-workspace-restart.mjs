@@ -82,10 +82,6 @@ async function send(text, answer, approve = false) {
   }
   await mainChat().getByText(answer, { exact: true }).waitFor();
 }
-async function showView(name) {
-  await button('添加标签页').click();
-  await page.getByRole('menuitem', { name, exact: true }).click();
-}
 async function pinnedTab() {
   return tabs().filter({ has: page.locator('.friend-pin-mark') });
 }
@@ -103,13 +99,8 @@ try {
     '未找到委派子会话',
   );
   await setting({ restoreWorkbench: true, separateFiles: false });
-  await page.keyboard.press('Meta+p');
-  await showView('变更');
-  const changes = panel().locator('.pwb-card').filter({ hasText: file });
-  await changes
-    .last()
-    .getByRole('button', { name: /查看此版本/ })
-    .click();
+  await page.locator('.pi-chat-area:not(.pi-side-chat) .pi-file-card')
+    .filter({ hasText: file }).first().click();
   await panel().getByText('ALDER_RESTART_BODY', { exact: true }).waitFor();
   await panel().getByRole('button', { name: '源码', exact: true }).click();
   assert.equal(await panel().locator('pre.pwb-code').textContent(), first);
@@ -119,7 +110,7 @@ try {
     .getByRole('button', { name: /参考资料/ })
     .click();
   await panel().locator('.pwb-tree').getByText('议程.md').waitFor();
-  await panel().getByRole('button', { name: '查看本轮变更', exact: true }).click();
+  assert.equal(await panel().locator('.pi-line-diff').count(), 0);
   const oldVersion = await panel().getByLabel('版本').inputValue();
   const active = tabs().locator('button[aria-current="page"]');
   await active.click({ button: 'right' });
@@ -195,7 +186,7 @@ try {
   assert.equal(await panel().locator('pre.pwb-code').textContent(), first);
   assert.equal(await panel().getByLabel('版本').inputValue(), oldVersion);
   await panel().locator('.pwb-tree').getByText('议程.md').waitFor();
-  await panel().getByRole('button', { name: '收起本轮变更', exact: true }).waitFor();
+  assert.equal(await panel().locator('.pi-line-diff').count(), 0);
   await capture('03-restored-version');
   await choose(second.id);
   await panel().waitFor({ state: 'hidden' });

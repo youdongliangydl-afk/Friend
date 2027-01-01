@@ -263,13 +263,13 @@ test('renders the local-only quote scope, confirmed outcome and disabled expiry 
   const draw = (card: Card) => renderToStaticMarkup(React.createElement(QuoteWatchCard, { card, act: async () => {} }));
   const base = { token: 'challenge', budgetMinor: 300_000, source: '活动报价.csv' };
   const setup = draw({ ...base, stage: 'setup', sourceSelected: true });
-  for (const label of ['只读来源', '预算（元）', '截止时间', '仅提醒本人一次', '确认只读盯价'])
+  for (const label of ['只读来源', '预算（元）', '截止时间', '每小时', '仅通知本人一次', '确认只读盯价'])
     assert.match(setup, new RegExp(label === '预算（元）' ? '预算' : label, 'u'));
   const trigger = draw({ ...base, stage: 'triggered', trigger: {
     at: start, previousTotalMinor: 288_000, totalMinor: 308_000, overMinor: 8_000,
     increases: [{ label: '运输费', fromMinor: 48_000, toMinor: 68_000 }],
   } });
-  assert.match(trigger, /超出预算 80 元.*运输费.*480 元 → 680 元.*盯价已结束/u);
+  assert.match(trigger, /超出预算 80 元.*运输费.*\+200 元.*盯价已结束/u);
   assert.doesNotMatch(trigger, /再次|重新|<button|challenge/u);
   const expiry = draw({ ...base, stage: 'expired', deadline: start, offline: { from: start - hour, to: start } });
   assert.match(expiry, /已到期.*离线未核对/u);

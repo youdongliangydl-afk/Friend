@@ -242,7 +242,7 @@ async function run() {
       await history.click();
       const list = panel.locator('.pwr-log .pwr-commit');
       await list.first().waitFor();
-      await diff.locator('code').filter({ hasText: 'TAG_885' }).waitFor();
+      assert.equal(await diff.count(), 0);
       await shot('G01-history');
       await button('加载更早的提交', panel).click();
       await list.nth(project.commits.length - 1).waitFor();

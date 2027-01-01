@@ -40,7 +40,7 @@ test('P01 unresolved original has no enabled consent, P02 and P03 never use an o
   assert.match(active, /aria-expanded="false".*正在操作.*停止操作/s);
   assert.doesNotMatch(active, /标签页|never-project-token|仅允许本次/);
   assert.doesNotMatch(panel({phase:'stopping'}),/操作已停止|仅允许本次/);
-  assert.match(panel({phase:'stopped',uncertain:true}),/结果尚未确定/);
+  assert.match(panel({phase:'stopped',uncertain:true}),/结果未知/);
   assert.doesNotMatch(panel({phase:'private',uncertain:true,muted:true}),/已处理，核对窗口|仅允许本次|并静音/);
   assert.doesNotMatch(panel({phase:'changed'}),/已处理，核对窗口|仅允许本次/);
 });

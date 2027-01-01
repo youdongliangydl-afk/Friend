@@ -25,7 +25,7 @@ const item: PersonalInvitation = {
       { value: '东馆南门', label: '东馆南门', sourceKey: 'private-sample-a' },
       { value: '东馆北门', label: '东馆北门', sourceKey: 'private-sample-b' },
     ] },
-    { kind: 'time_conflict', field: 'time', label: '13:40 前有安排', proposedAt: at(13, 45), delayMinutes: 10, gapMinutes: 15 },
+    { kind: 'time_conflict', field: 'time', label: '13:40 前有安排', proposedAt: at(13, 45), delayMinutes: 10, gapMinutes: 5 },
   ],
 };
 const changes: NonNullable<PersonalInvitation['changes']> = [{ field: 'time', before: '13:30', after: '13:45' }];
@@ -43,13 +43,13 @@ test('invitation surfaces preserve checked facts, hide raw identifiers and defer
   }
   const conflict = draw(item);
   assert.match(conflict, /入口不一致.*东馆南门.*周三预约确认.*东馆北门.*周四入场须知/s);
-  assert.match(conflict, /13:45 碰面，离入场还有 15 分钟/);
-  assert.doesNotMatch(conflict, /private-sample-|internal-id|现有外发核对|确认发送/);
+  assert.match(conflict, /13:45 碰面（距入场 15 分钟）/);
+  assert.doesNotMatch(conflict, /private-sample-|internal-id|现有外发核对|确认发送|离入场还有|距入场 5 分钟/);
   const missing = draw(waiting);
-  assert.match(missing, /入场.*14:00.*东馆南门.*忙闲还不能确定.*核对这次范围.*先不查/s);
+  assert.match(missing, /入场.*14:00.*东馆南门.*忙闲还不能确定.*核对日历.*先不查/s);
   const held = draw({ ...waiting, status: 'held' });
   assert.match(held, /草稿已保留.*东馆南门.*继续核对/s);
-  assert.doesNotMatch(held, /核对这次范围|我来补充|现有外发核对/);
+  assert.doesNotMatch(held, /核对日历|>补充<|>文字补充<|现有外发核对/);
   assert.match(draw({ ...item, status: 'review', issues: [] }), /现有外发核对/);
   const revisions = render(h(PersonalInvitationChanges, { changes, unchangedLocation: '东馆南门' }));
   assert.match(revisions, /碰面时间.*<del>13:30<\/del>.*<strong>13:45<\/strong>.*原地点.*东馆南门/s);
@@ -160,12 +160,12 @@ test('invitation choices post one versioned command, preserve the draft on failu
   await original.waitFor({ state: 'hidden' });
   await secondMail.click();
   await original.waitFor();
-  await page.getByRole('button', { name: '我来补充' }).click();
+  await page.getByRole('button', { name: '补充' }).click();
   const answer = page.getByRole('textbox', { name: '补充时间和地点' });
   await answer.fill('南门，一点四十五');
   await page.getByRole('button', { name: '取消', exact: true }).click();
   assert.equal(await answer.count(), 0);
-  await page.getByRole('button', { name: '我来补充' }).click();
+  await page.getByRole('button', { name: '补充' }).click();
   await answer.fill('南门，一点四十五');
   await page.getByRole('button', { name: '更新草稿' }).click();
   await page.getByRole('button', { name: '现有外发核对' }).waitFor();
@@ -183,7 +183,7 @@ test('invitation choices post one versioned command, preserve the draft on failu
   await page.evaluate('window.missing()');
   await firstMail.click();
   await original.waitFor();
-  await page.getByRole('button', { name: '核对这次范围' }).click();
+  await page.getByRole('button', { name: '核对日历' }).click();
   await original.waitFor({ state: 'hidden' });
   assert.equal(await page.getByRole('alert').textContent(), '暂时无法核对日历');
   await page.getByRole('button', { name: '先不查' }).click();
@@ -192,7 +192,7 @@ test('invitation choices post one versioned command, preserve the draft on failu
   assert.equal(await card.evaluate(el => el.scrollWidth <= el.clientWidth), true);
   if (evidenceDirectory) await page.locator('#root').screenshot({ path: join(evidenceDirectory, 'held-narrow.png') });
   await page.getByRole('button', { name: '继续核对' }).click();
-  await page.getByRole('button', { name: '核对这次范围' }).waitFor();
+  await page.getByRole('button', { name: '核对日历' }).waitFor();
   assert.deepEqual((await page.evaluate('window.calls') as { op: string; id: string; version: number }[]).slice(-3), [
     { op: 'invitationCalendar', id: item.id, version: 1 },
     { op: 'invitationHold', id: item.id, version: 1 },

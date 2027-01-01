@@ -82,21 +82,19 @@ export function MeetingSummary({ meeting, expanded, editor, sourceName }: {
           <summary aria-label={p.name + ' · ' + p.role + (r ? '，查看原话' : '，待核对')}>
             <b aria-hidden="true">{Array.from(p.name)[0]}</b>
             <span><strong>{p.name} · {p.role}</strong>
-              <small>{r ? sources[r.source] + ' · ' + new Date(r.at).toLocaleTimeString('zh-CN',
-                { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) : p.revoked ? '已撤权' : p.unavailable ? '读取失败' : '暂无原话'} ›</small>
+              <small>{r ? sources[r.source] + ' · ' + goalWhen(r.at) : p.revoked ? '已撤权' : p.unavailable ? '读取失败' : '暂无原话'} ›</small>
             </span>
             <span>{timed(r) ? period(r.start, r.end) : r ? '时间不明确' : '—'}</span>
             <span data-warn={needsCheck || asking || undefined}>{needsCheck ? '待核对' : asking ? '需协调'
               : status === 'aligned' || ask ? '可以' : '有空'}</span>
           </summary>
-          {source && !p.revoked && <small>{source} · 关注「{p.target?.filter}」</small>}
-          {p.revoked && r && <small>自动跟进已撤权</small>}
-          {r && <blockquote><small>{sources[r.source]} · {goalWhen(r.at)}</small>{r.quote}</blockquote>}
+          {source && !p.revoked && <small>{source} · 关键词：{p.target?.filter}</small>}
+          {p.revoked && r && <small>已撤权</small>}
+          {r && <blockquote>{r.quote}</blockquote>}
           {editor?.(p)}
         </details>;
       })}
     </div>}
-    {status === 'aligned' && <p>时间可用，尚未预订。</p>}
   </>;
 }
 
@@ -158,10 +156,8 @@ export function MeetingCard({ watch, meeting, view, run, onOpen }: MeetingProps 
     <MeetingSummary meeting={meeting} expanded={showRows} sourceName={sourceName}
       editor={open ? p => <ReplyEditor watch={watch} action={action} party={p}/> : undefined}/>
     {watch.reason && <small>{watch.reason}</small>}
-    {open && !watch.targets.length && <small>仅手动更新原话。</small>}
-    {draftAllowed && ask && !preview && <p>可以先问{ask.name}能否调整时间。</p>}
     {previous && !submitted && <details className="watch-history">
-      <summary>{meeting.status === 'aligned' ? '时间已对齐，原询问无需发送' : '安排已变化，查看原草稿'}</summary>
+      <summary>{meeting.status === 'aligned' ? '查看原询问' : '查看旧草稿'}</summary>
       <blockquote>{previous}</blockquote>
     </details>}
     {review || saved?.receipt ? <CompanionInquiryOutgoing view={view} run={run} anchor={anchor}
@@ -171,7 +167,7 @@ export function MeetingCard({ watch, meeting, view, run, onOpen }: MeetingProps 
       {editing ? <textarea rows={4} aria-label="询问正文" value={editing.body}
         maxLength={companionOutgoingBodyLimit} disabled={pending}
         onChange={e => setEdit({ ...editing, body: e.target.value })}/> : <blockquote>{body}</blockquote>}
-      {!connected && <small>{meeting.deliverable ? '未连接发送渠道，仅保留草稿。' : '未核实单人收件地址，仅保留草稿。'}</small>}
+      {!connected && <small>{meeting.deliverable ? '发送渠道未连接' : '收件人待核实'}</small>}
       <div className="watch-actions">
         {connected && <button type="button" className="companion-button is-primary"
           disabled={pending || !body?.trim()} onClick={() => save(true)}>准备发送</button>}

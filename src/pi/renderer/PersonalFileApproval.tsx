@@ -62,7 +62,7 @@ export function PersonalFileApproval({ pending, sessionId, act, replaced, onFile
     <section className="pi-pending-body" aria-label="文件改动">
       {target && <FileReviewTarget path={target} detail={personalFile &&
         '最后修改 ' + new Date(personalFile.modified).toLocaleString('zh-CN')} />}
-      {replaced && <p>旧稿已撤回，请核对新稿。</p>}
+      {replaced && <p>旧稿已撤回</p>}
       {replace ? <>
         {personalFile && !copy && <p>无法在原文件夹另存副本。</p>}
         {pending.tool === 'project_publish' && <p>{pending.title}。{pending.detail}</p>}
@@ -81,9 +81,9 @@ export function PersonalFileApproval({ pending, sessionId, act, replaced, onFile
         </details>
         {stage === 'copy' && copy ? <>
           <FileReviewTarget path={copy} destination detail="保留原件" />
-          {pending.tool === 'project_publish' && <p>本批其他改动不会写入。</p>}
-        </> : <p className="pa-file-impact">仅对当前版本生效，覆盖后可能无法撤销。</p>}
-      </> : <p>无法确认文件改动，请取消后重新核对。</p>}
+          {pending.tool === 'project_publish' && <p>仅另存此文件</p>}
+        </> : <p className="pa-file-impact">当前版本覆盖后可能无法撤销。</p>}
+      </> : <p>无法核对文件改动</p>}
       {error && <p className="pi-danger" role="alert">{error}</p>}
       <div className="pi-pending-actions">
         {stage === 'choose' ? <>

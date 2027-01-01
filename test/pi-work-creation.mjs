@@ -49,10 +49,10 @@ try {
   await eventually(async()=>server.requests.length===1,'first message did not arrive');
   assert.equal((await snap()).sessions.length,original+1);assert.equal((await snap()).sessions.filter(s=>s.workspace===otherPath).length,1);
   await b('任务详情').click();assert.equal(await page.locator('.work-detail-sheet>details').count(),5);await shot('03-details');await page.keyboard.press('Escape');
-  await b('打开项目终端').click();await page.locator('.wc-bottom-terminal .pi-terminal-status.ready').waitFor();
+  await b('打开项目终端').click();await page.locator('.wc-bottom-terminal .pi-terminal[data-state=ready]').waitFor();
   const term=await page.locator('.wc-bottom-terminal .pi-terminal').boundingBox();const comp=await page.locator('.pi-compose-wrap').first().boundingBox();
   assert(term.y>=comp.y+comp.height-1);await shot('04-terminal');
-  await b('右侧显示').click();await page.locator('.pi-right-panel .pi-terminal-status.ready').waitFor();await b('底部显示').click();await b('隐藏项目终端').click();
+  await b('右侧显示').click();await page.locator('.pi-right-panel .pi-terminal[data-state=ready]').waitFor();await b('底部显示').click();await b('隐藏项目终端').click();
   await b('工作台').click();await page.locator('.studio-home').waitFor();
   const ratio=(await page.locator('.pi-right-panel').boundingBox()).width/(await page.locator('.pi-main-layout').boundingBox()).width;
   console.log({ratio});assert(Math.abs(ratio-.5)<.04);proof.ratio=ratio;

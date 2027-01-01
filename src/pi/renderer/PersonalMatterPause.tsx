@@ -52,8 +52,8 @@ function PauseCard({ item, run, settings }: Omit<Props, 'view'> & { item: Person
     item.steps.some(step => ['paused', 'authorization', 'offline', 'unknown', 'blocked'].includes(step.state));
   return <section className="pi-matter-pause" aria-label={item.title + '的暂停状态'} aria-busy={pending}>
     <header>
-      <strong>{item.review ? '继续「' + item.title + '」前' : item.title}</strong>
-      {!item.review && <span role="status">{phases[item.phase]}</span>}
+      <strong>{item.title}</strong>
+      <span role="status">{item.review ? '待确认继续' : phases[item.phase]}</span>
     </header>
     {!!item.steps.length && <dl>
       {item.steps.map(step => <div key={step.id}>
@@ -63,7 +63,7 @@ function PauseCard({ item, run, settings }: Omit<Props, 'view'> & { item: Person
     {item.review ? <div className="pi-matter-pause__actions">
       {ready.length > 0 && <button type="button" className="companion-button is-primary" disabled={pending}
         onClick={() => void act({ ...base, action: 'resume', ticket: item.review!.ticket, steps: ready.map(s => s.id) })}>
-        {ready.length > 1 ? '继续这些步骤' : ready[0].label === '后台整理' ? '只继续整理' : '继续' + ready[0].label}
+        {ready.length > 1 ? '继续可用步骤' : ready[0].label === '后台整理' ? '只继续整理' : '继续' + ready[0].label}
       </button>}
       {settings && item.steps.some(step => step.state === 'authorization') &&
         <button type="button" className="companion-button" onClick={settings}>核对权限</button>}

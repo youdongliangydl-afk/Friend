@@ -16,8 +16,6 @@ const style = registerHooks({
 });
 const { WorkTools } = await import('../src/pi/renderer/WorkTools');
 const { WorkFileList } = await import('../src/pi/renderer/WorkFileList');
-const { changeExplanation } = await import('../src/pi/renderer/WorkbenchDiff');
-const { compareSnapshot } = await import('../src/pi/renderer/workbench-diff-model');
 style.deregister();
 
 const noop = () => {};
@@ -43,17 +41,17 @@ test('outputs use the actual latest turn, exclude stale and unconfirmed writes a
 });
 
 test('tool labels stay in a fixed row, the second row only shows actual files and previews', () => {
-  const tabs: WorkContentTab[] = (['side','browser','terminal','changes','files','files'] as const)
+  const tabs: WorkContentTab[] = (['side','browser','terminal','repository','files','files'] as const)
     .map((kind, i) => ({id: String(i), kind, title: i ? i + '.html' : 'side', selected:i === 5, onSelect:noop, onClose:noop}));
-  const panel = (selected:'files'|'changes'|'terminal'|'side', items = tabs) => render(h(WorkTools, {
-    active:true, children:null, items, controls:{selected,browse:noop,changes:noop,terminal:noop,side:noop,sidePending:false},
+  const panel = (selected:'files'|'repository'|'terminal'|'side', items = tabs) => render(h(WorkTools, {
+    active:true, children:null, items, controls:{selected,browse:noop,repository:noop,terminal:noop,side:noop,sidePending:false},
   }));
-  for (const selected of ['files','changes','terminal','side'] as const)
-    assert.deepEqual([...panel(selected, []).matchAll(/data-studio-tool="(\w+)"/g)].map(m=>m[1]), ['files','changes','terminal','side']);
+  for (const selected of ['files','repository','terminal','side'] as const)
+    assert.deepEqual([...panel(selected, []).matchAll(/data-studio-tool="(\w+)"/g)].map(m=>m[1]), ['files','repository','terminal','side']);
   assert.match(panel('files'), /工作台工具.*已打开的文件.*1.html.*4.html.*5.html.*全部打开的文件/s);
-  assert.doesNotMatch(panel('changes'), /已打开的文件|全部打开的文件/);
-  const tab = workTab('owner', {tab:'changes'});
-  assert.deepEqual(workRoute({tabs:[tab],history:[tab.id]}, 'owner', false), tab);
+  assert.doesNotMatch(panel('repository'), /已打开的文件|全部打开的文件/);
+  const tab = workTab('owner', {tab:'repository'});
+  assert.deepEqual(workRoute({tabs:[tab],history:[tab.id]}, 'owner'), tab);
 });
 
 test('only a verified excerpt of a settled answer becomes editable text with the original source', async () => {
@@ -65,14 +63,6 @@ test('only a verified excerpt of a settled answer becomes editable text with the
   for (const message of [{...reply, running:true}, {...reply, error:true}, {...reply, priorWorkspace:true},
     {...reply, text:'changed'}, user('side-1')]) assert.equal(sideDraft([message], '提问', excerpt), undefined);
   assert.equal(sideDraft([], '提问', excerpt), undefined);
-});
-
-test('diff summaries use real source line numbers and never infer an effect from unrelated measurements', () => {
-  assert.equal(changeExplanation(compareSnapshot({before:'a\nb\npadding: 2px;',after:'a\nb\npadding: 4px;'})),
-    '第 3 行的 padding 从 2px 调整为 4px。');
-  assert.equal(changeExplanation(compareSnapshot({before:'a\nb\nc\n',after:'a\n'})), '从修改前第 2 行起，移除 2 行。');
-  assert.equal(changeExplanation(compareSnapshot({before:'same',after:'same'})), undefined);
-  assert.equal(changeExplanation(compareSnapshot({after:'missing'})), undefined);
 });
 
 test('project command output only includes committed files, skips directories, stale workspaces, interrupted and retained candidates', () => {

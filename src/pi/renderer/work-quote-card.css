@@ -23,15 +23,7 @@
   line-height: 1.45;
 }
 
-.work-quote__heading {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 4px 12px;
-  flex-wrap: wrap;
-}
-
-.work-quote__heading span, .work-quote small {
+.work-quote small {
   color: var(--pi-secondary);
   font-size: 12px;
 }
@@ -112,10 +104,6 @@
 .work-quote__file span {
   flex: 1 1 8ch;
   min-inline-size: 0;
-}
-
-.work-quote__file small {
-  margin-inline-start: auto;
 }
 
 .work-quote__choices {

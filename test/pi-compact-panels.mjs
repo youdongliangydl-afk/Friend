@@ -92,16 +92,13 @@ try {
   await input().focus();
   await page.keyboard.press('Meta+KeyP');
   await page.screenshot({ path: join(dir, '04b-opening.png'), scale: 'css' });
-  await b('添加标签页').click();
-  await page.getByRole('menuitem', { name: '变更', exact: true }).click();
-  await b('双栏').click();
-  await b('显示文件树').click();
-  await check('05-changes', '.pwd-root');
-  const raw = page.locator('.pwd-card-body details').last();
-  await raw.locator('summary').click();
-  await raw.locator('pre').scrollIntoViewIfNeeded();
+  await page.locator('.pi-chat-area:not(.pi-side-chat) .pi-file-card')
+    .filter({ hasText: '记录.md' }).click();
+  const raw = page.locator('.pi-right-panel .pwb-code').last();
+  await check('05-file-preview', '.pi-right-panel .pwb-code');
+  await raw.scrollIntoViewIfNeeded();
   assert.ok((await raw.innerText()).includes('核对书目'));
-  const box = await raw.locator('pre').boundingBox();
+  const box = await raw.boundingBox();
   assert.ok(box && box.y + box.height <= 521 && box.y >= 0);
   proof.bottomReachable = true;
   await page.screenshot({ path: join(dir, '06-bottom.png'), scale: 'css', animations: 'disabled' });

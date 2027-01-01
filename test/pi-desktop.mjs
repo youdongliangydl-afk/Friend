@@ -440,7 +440,7 @@ try {
     await capture('00-snapshot');
     await button('关闭附件').click();
   });
-  await step('00B 审批中纠偏，只能批准新稿，单击查看交付与变更', async () => {
+  await step('00B 审批中纠偏，只能批准新稿，单击查看交付', async () => {
     const s = await newChat();
     await send(prompts.oldDraft);
     const first = page.locator('[data-request-id]');
@@ -475,8 +475,7 @@ try {
     assert.equal(await versionRow.locator('option:checked').innerText(), '最新交付 · 第 1 版');
     assert.match(await versionRow.locator('time').innerText(), /\d{2}:\d{2}/);
     assert.ok(await versionRow.evaluate((node) => node.scrollWidth <= node.clientWidth + 1));
-    await panel().getByText('查看本轮变更', { exact: true }).click();
-    await panel().locator('.pi-line-diff').filter({ hasText: '小周' }).waitFor();
+    assert.equal(await panel().locator('.pi-line-diff').count(), 0);
     await capture('00B-delivery');
     await button('关闭工作台').click();
   });
@@ -531,7 +530,7 @@ try {
     await capture('05-workbench-delivery');
     await button('关闭工作台').click();
   });
-  await step('03 同名文件第二版本、变更面板和恢复旧版预览', async () => {
+  await step('03 同名文件第二版本、恢复旧版预览', async () => {
     await send(prompts.edit);
     const approval = page.locator('[data-request-id]').filter({ hasText: report });
     await approval.waitFor();
@@ -540,33 +539,16 @@ try {
     await waitAnswer(a.id, '已更新报告为 BETULA_7592。');
     assert.equal(readFileSync(safeFile(a, report), 'utf8'), secondVersion);
     await openWorkbench();
-    await showWorkspaceTab('变更');
-    const versions = panel().locator('.pwb-card').filter({ hasText: report });
-    await versions.first().waitFor();
-    assert.equal(await versions.count(), 2, '两个有证据的同名文件版本');
-    await versions
-      .last()
-      .getByRole('button', { name: /查看此版本/ })
-      .click();
+    const delivered = chat().locator('.pi-file-card').filter({ hasText: report });
+    assert.equal(await delivered.count(), 2, '两个有证据的同名文件版本');
+    await delivered.first().click();
     await panel().locator('.pwb-code').filter({ hasText: 'ALDER_6281' }).waitFor();
     assert.equal(await panel().locator('.pwb-version option:checked').innerText(), '历史交付 · 第 1 版');
     await capture('06-old-file-version');
     await panel().getByRole('button', { name: '源码', exact: true }).click();
     assert.equal(await panel().locator('pre.pwb-code').textContent(), firstVersion);
     await checkCodeFont(panel().locator('pre.pwb-code'), '07-source-font');
-    for (let i = 0; i < 3; i++) {
-      await button('切换到变更').click();
-      await panel().locator('.pwb-card').first().waitFor();
-      if (i === 0) await panel().getByRole('button', { name: '收起全部' }).click();
-      else await panel().getByRole('button', { name: '展开全部' }).waitFor();
-      assert.equal(await panel().locator('.pwb-card .pi-line-diff').count(), 0);
-      if (i === 2) await panel().getByRole('button', { name: '展开全部' }).click();
-      await page
-        .locator('.friend-tabs')
-        .getByRole('button', { name: /切换到.*v1$/ })
-        .click();
-      await panel().locator('pre.pwb-code').filter({ hasText: 'ALDER_6281' }).waitFor();
-    }
+    assert.equal(await panel().locator('.pi-line-diff').count(), 0);
     await button('放大工作台').click();
     await button('还原工作台').waitFor();
     assert.ok((await panel().boundingBox()).width > 700);
@@ -1251,7 +1233,7 @@ try {
     );
     await page.locator('.pi-titlebar').getByRole('button', { name: '终端', exact: true }).click();
     const terminal = page.locator('section[aria-label="会话终端"]');
-    await terminal.getByText('已连接', { exact: true }).waitFor();
+    await terminal.and(page.locator('[data-state=ready]')).waitFor();
     await terminal.locator('.xterm-helper-textarea').focus();
     await page.keyboard.type('pwd > terminal-cwd.txt; printf PI_TERMINAL_OK > terminal-marker.txt');
     await page.keyboard.press('Enter');
@@ -1269,7 +1251,7 @@ try {
     await page.keyboard.press('Meta+j');
     await terminal.waitFor({ state: 'hidden' });
     await page.keyboard.press('Meta+j');
-    await terminal.getByText('已连接', { exact: true }).waitFor();
+    await terminal.and(page.locator('[data-state=ready]')).waitFor();
     await terminal.locator('.xterm-helper-textarea').focus();
     await page.keyboard.type('printf "%s" "$PI_RESTORE" > restored.txt');
     await page.keyboard.press('Enter');
@@ -1281,7 +1263,7 @@ try {
     );
     await capture('26-real-terminal');
     await checkCodeFont(terminal.locator('.xterm-rows'), '26-terminal-font');
-    await terminal.getByRole('button', { name: '关闭终端', exact: true }).click();
+    await terminal.getByRole('button', { name: '隐藏终端', exact: true }).click();
     await terminal.waitFor({ state: 'hidden' });
     assert.ok(await input().isEnabled());
   });

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { join } from 'node:path';
 import { build } from 'esbuild';
 import { chromium } from 'playwright-core';
 import type { WorkGitCommit, WorkGitStatus } from '../src/pi/work-git-contract';
 
 const browserPath = process.env.FRIEND_PI_GIT_BROWSER_PATH;
+const screenshots = process.env.FRIEND_PI_GIT_SCREENSHOTS;
 type Fixture = { status: WorkGitStatus; commits: WorkGitCommit[]; patch: string };
 type Harness = { fixture: Fixture; showRepository: (sessionId: string) => void };
 
@@ -16,7 +18,13 @@ test('W03–07 navigate and restore through the real Git renderer at 280px', {
   const page = await browser.newPage({ viewport: { width: 280, height: 720 } });
   const failures: string[] = [];
   page.on('pageerror', error => failures.push(error.message));
-  await page.setContent('<style>body{margin:0}.pwb-body{height:700px;overflow:auto}</style><main id="app" class="pwb-body"></main>');
+  await page.setContent(`<style>
+    body { margin: 0; }
+    .pwb-body { height: 700px; overflow: auto; padding: 10px; }
+  </style><main id="app" class="pwb-body"></main>`);
+  async function capture(name: string) {
+    if (screenshots) await page.screenshot({ path: join(screenshots, name + '.png'), animations: 'disabled' });
+  }
   const bundle = await build({
     stdin: {
       resolveDir: process.cwd(),
@@ -24,6 +32,7 @@ test('W03–07 navigate and restore through the real Git renderer at 280px', {
       contents: `
         import React from 'react';
         import { createRoot } from 'react-dom/client';
+        import './src/pi/renderer/app.css';
         import { WorkRepository } from './src/pi/renderer/WorkRepository';
         const root = createRoot(document.querySelector('#app'));
         globalThis.showRepository = id => root.render(<WorkRepository key={id} sessionId={id} workspace="/test"/>);
@@ -35,7 +44,9 @@ test('W03–07 navigate and restore through the real Git renderer at 280px', {
             case 'status': return { ...common, status };
             case 'branches': return { ...common, branches: [], remotes: [] };
             case 'diff': return { ...common, diff: { status, staged: f.patch, unstaged: f.patch, untracked: [], branch: null } };
-            case 'history': return { ...common, commits: f.commits, nextCursor: null };
+            case 'history': return request.cursor
+              ? { ...common, commits: f.commits.slice(1), nextCursor: null }
+              : { ...common, commits: f.commits.slice(0, 1), nextCursor: f.commits.length > 1 ? 'next-page' : null };
             case 'commit-diff': {
               const commit = f.commits.find(c => c.hash === request.hash);
               return commit ? { ...common, commit, files: ['说明.md', '第二份.md'], patch: f.patch }
@@ -58,12 +69,14 @@ test('W03–07 navigate and restore through the real Git renderer at 280px', {
   const change = { kind: 'tracked', path: '说明.md', index: 'M', worktree: 'M' } as const;
   const status: WorkGitStatus = {
     root: '/test', branch: 'main', head: 'a'.repeat(40), upstream: null,
-    ahead: null, behind: null, changes: [change], version: 'old', stagedVersion: 'old-index', worktreeIdentity: 'worktree',
+    ahead: null, behind: null, changes: [change, { kind: 'untracked', path: '新文档.md', index: '?', worktree: '?' }],
+    version: 'old', stagedVersion: 'old-index', worktreeIdentity: 'worktree',
   };
   const commits: WorkGitCommit[] = ['最新提交', '以前的提交'].map((subject, i) => ({
     hash: String(i).repeat(40), parents: [], subject, author: '示例', date: '2026-12-31T00:00:00Z', refs: [],
   }));
-  const patch = ['@@ -1,70 +1,70 @@', ...Array.from({ length: 70 }, (_, i) => ' 第 ' + (i + 1) + ' 行')].join('\n');
+  const patch = ['@@ -1,70 +1,70 @@', ...Array.from({ length: 70 }, (_, i) =>
+    i === 3 ? '-原到场时间：09:00\n+新到场时间：09:30' : ' 第 ' + (i + 1) + ' 行')].join('\n');
   async function show(id: string) {
     await page.evaluate(session => (globalThis as unknown as Harness).showRepository(session), id);
   }
@@ -72,10 +85,13 @@ test('W03–07 navigate and restore through the real Git renderer at 280px', {
   }
   async function switchAway() {
     await show('b');
-    await page.getByText('工作树没有未提交改动').waitFor();
+    await page.getByText('没有未提交改动').waitFor();
   }
   await fixture({ status, commits, patch });
   await show('a');
+  await page.getByRole('region', { name: '未暂存' }).getByRole('button', { name: '新文档.md 未跟踪', exact: true }).waitFor();
+  await page.getByRole('region', { name: '已暂存' }).getByRole('button', { name: '说明.md', exact: true }).waitFor();
+  await capture('uncommitted');
   await page.getByRole('region', { name: '未暂存' }).getByRole('button', { name: '说明.md', exact: true }).click();
   const code = page.locator('.pwr-code');
   await code.waitFor();
@@ -95,9 +111,18 @@ test('W03–07 navigate and restore through the real Git renderer at 280px', {
   await page.getByText('「说明.md」已不在未暂存列表').waitFor();
   assert.equal(await page.getByRole('region', { name: '文件差异' }).count(), 0);
   await page.getByRole('button', { name: '提交历史', exact: true }).click();
+  const loadEarlier = page.getByRole('button', { name: '加载更早的提交', exact: true });
+  await loadEarlier.waitFor();
+  await capture('history');
+  assert.equal(await page.getByRole('region', { name: '提交差异' }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: /以前的提交/ }).count(), 0);
+  await loadEarlier.click();
   await page.getByRole('button', { name: /以前的提交/ }).click();
+  assert.equal(await page.locator('.pwr-commit').count(), 2);
+  assert.equal(await loadEarlier.count(), 0);
   await page.getByRole('combobox', { name: '查看提交文件' }).selectOption('第二份.md');
   await code.waitFor();
+  await capture('selected-commit');
   await switchAway();
   await show('a');
   await page.getByRole('button', { name: /以前的提交/, pressed: true }).waitFor();

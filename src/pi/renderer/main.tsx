@@ -209,7 +209,7 @@ import './personal-matters.css';
 import './companion-outgoing.css';
 import './freefall.css';
 import './freefall-review.css';
-import { WorkTools, WorkOutput } from './WorkTools';
+import { WorkTools } from './WorkTools';
 import { WorkPagePreview } from './WorkPagePreview';
 import { WorkIssuePanel } from './WorkIssuePanel';
 import { SkillLibrary } from './SkillLibrary';
@@ -1040,7 +1040,7 @@ function App() {
   const ordinaryDeck = mode === 'work' && selected && ordinaryWorkDisplay(selected) && !inAssistantProject;
   const codeDraft = useCodeDraft(ordinaryDeck ? selected : undefined, workScope?.sessions);
   const activeTab = ordinaryDeck
-    ? workRoute(deck, selected.id, !!scopeWorkView(views[selected.id])?.messages.some(isAppliedFileChange))
+    ? workRoute(deck, selected.id)
     : currentTab(deck, selectedId ?? '');
   // A tab never surfaces a session the current mode does not show.
   const tabVisible = !inAssistantProject && (mode === 'work' ? workIds.has(activeTab.sessionId)
@@ -3144,7 +3144,7 @@ function App() {
       if (workItems.some(item=>item.id===tab.id) || tab.type!=='work') continue;
       const tool=tab.selection?.tab;
       if(!tool) continue;
-      const title=({browser:'网页',files:'文件',changes:'变更',repository:'Git',jobs:'后台任务',render:'页面预览',checks:'检查记录',plan:'计划',table:'表格',delivery:'交付',activity:'活动'})[tool];
+      const title=({browser:'网页',files:'文件',repository:'Git',jobs:'后台任务',render:'页面预览',checks:'检查记录',plan:'计划',table:'表格',delivery:'交付',activity:'活动'})[tool];
       workItems.push({id:tab.id,kind:tool==='browser'?'browser':tool==='jobs'?'terminal':'files',title,
         selected:!studioTerminal && activeTab.id===tab.id,onSelect:()=>visit(tab),onClose:()=>closeWorkspaceTab(tab.id)});
     }
@@ -3154,7 +3154,7 @@ function App() {
       else if (!item.onClose && deck.tabs.some(t=>t.id===item.id)) item.onClose=()=>closeWorkspaceTab(item.id);
     }
   }
-  function showWorkTool(tab: 'files'|'changes'|'render'|'checks'|'repository') {
+  function showWorkTool(tab: 'files'|'render'|'checks'|'repository') {
     if (!workStudio || !view) return;
     if (!studioLanding && !studioTerminal && workbenchOpen && currentTool?.tab === tab && !(tab === 'files' && currentTool.path)) return;
     const page = currentTool?.tab === 'files' && !currentTool.messageId &&
@@ -3622,10 +3622,7 @@ function App() {
         <Conversation
           act={act}
           workReview={workStudio && ordinary && id === selectedId && !side ? {
-            active: workbenchOpen ? currentTool?.tab : undefined,
-            daily: prefs.displayMode === 'daily',
             checks: inspectCheck,
-            preview: (path) => visit(workTab(id, { tab: 'render', previewPath: path })),
           } : undefined}
           onTrace={ordinary && !side ? (messageId) => setTraceSession({ id, messageId }) : undefined}
           onDraft={
@@ -3796,14 +3793,6 @@ function App() {
           onPromote={side && !viewingChild && isSideChat(current.session) && !current.session.archived
             ? () => void promoteSide(current.session) : undefined}
           allowSideFork={false}
-          onOpenChanges={
-            assistantChat
-              ? undefined
-              : (turnId) => {
-                  if (id !== selectedId) void refreshView(id);
-                  visit(workTab(id, { tab: 'changes', turnId }));
-                }
-          }
           onRewind={
             !isBusy(current) && !current.session.archived && current.session.kind === 'chat'
               ? (message) => setRewind({ session: current.session, message })
@@ -4951,7 +4940,7 @@ function App() {
                 )}
                 {voiceOnPanel && workCall && !inspecting && (workCall.call || workCall.consent) &&
                   <WorkSpeech model={workCall} context="panel" onChat={()=>returnToWorkChat(workCall.session.id)} />}
-                {workStudio && studioLanding ? <StudioHome key={view.session.id} id={view.session.id} page={url=>visit(workTab(view.session.id,{tab:'browser',url}))} side={showSideTool} terminal={()=>dockTerminal(false)} files={showWorkFile} changes={()=>showWorkTool('changes')}
+                {workStudio && studioLanding ? <StudioHome key={view.session.id} id={view.session.id} page={url=>visit(workTab(view.session.id,{tab:'browser',url}))} side={showSideTool} terminal={()=>dockTerminal(false)} files={showWorkFile}
                   repository={canOpenWorkRepository(view.session) ? () => showWorkTool('repository') : undefined} pending={openingSide===view.session.id} archived={view.session.archived} recent={deck.tabs.flatMap(t=>t.sessionId===view.session.id && t.selection?.path ? [t.selection.path]:[]).reverse()}/> : !studioTerminal && <>
                 {sideId ? (
                   <>
@@ -5084,7 +5073,6 @@ function App() {
                     />
                     </WorkPlanDecision.Provider>
                   ))}
-              {currentTool?.tab === 'changes' && <WorkOutput view={view} onTrace={showWorkTrace} />}
                 </>}
                 </>}
               </aside>

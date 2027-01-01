@@ -59,7 +59,6 @@ function ReferencePicker({ picker, busy, selectKind, select, choose, cancel, err
   choose: () => void; cancel: () => void; error: string;
 }) {
   return <section className="companion-overlay-picker" aria-label="选择引用">
-    <h2>选择引用</h2>
     <div className="companion-overlay-tabs" aria-label="引用类型">
       {companionWindowModes.map(kind => <button key={kind} type="button" aria-pressed={kind === picker.kind} onClick={() => selectKind(kind)}>
         <FriendIcon name={choiceIcons[kind]} size={16} />{choicesLabel[kind]}
@@ -72,15 +71,14 @@ function ReferencePicker({ picker, busy, selectKind, select, choose, cancel, err
         <span className="companion-overlay-choice-text"><strong>{choice.title}</strong>{choice.detail && <small>{choice.detail}</small>}</span>
         <span className="companion-overlay-choice-selected">{picker.selected === choice.id && <FriendIcon name="check" size={13} />}</span>
       </button>)}
-      {busy && !picker.choices.length ? <p className="companion-overlay-empty">正在查找可引用的{choicesLabel[picker.kind]}…</p> :
-        !picker.choices.length && <p className="companion-overlay-empty">{
-          picker.kind === 'file' ? '选择电脑上的文件作为本次引用。' :
-            picker.kind === 'window' ? '没有可引用的窗口。可以在设置中检查应用感知权限。' : `没有可引用的${choicesLabel[picker.kind]}。`
+      {busy && !picker.choices.length ? <p className="companion-overlay-empty">正在查找{choicesLabel[picker.kind]}…</p> :
+        !picker.choices.length && picker.kind !== 'file' && <p className="companion-overlay-empty">{
+          picker.kind === 'window' ? '无可用窗口，请检查应用感知权限。' : `无可引用的${choicesLabel[picker.kind]}。`
         }</p>}
     </div>
     {error && <p className="companion-overlay-error" role="alert">{error}</p>}
     <footer className="companion-overlay-picker-footer">
-      <small>{picker.kind === 'window' ? '确认后只读取所选窗口内已授权的文字' : '引用只用于本次对话'}</small>
+      {picker.kind === 'window' && <small>读取所选窗口的已授权文字</small>}
       <button type="button" className="companion-overlay-secondary" onClick={cancel}>取消</button>
       <button type="button" className="companion-overlay-primary" onClick={choose} disabled={busy || (picker.kind !== 'file' && !picker.selected)}>
         {picker.kind === 'file' ? '选择文件' : '添加引用'}
@@ -96,6 +94,7 @@ function CallPanel({ state, seconds, controls, marker, manual, review }: {
 }) {
   const time = String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
   const transcribing = state.mode === 'transcribing';
+  const caption = state.subtitle || (transcribing ? '正在转写…' : '');
   return <section className="companion-overlay-call" aria-label="持续语音" data-mode={state.mode}>
     <div className="companion-overlay-call-controls">
       <span className="companion-overlay-meter" ref={marker} aria-hidden="true">
@@ -105,10 +104,9 @@ function CallPanel({ state, seconds, controls, marker, manual, review }: {
       {controls}
     </div>
     {manual ? <div className="companion-overlay-caption">
-      <strong>请核对 · 尚未发送</strong><div>{manual}</div>{review}
-    </div> : <div className="companion-overlay-caption">
-      {transcribing && <strong>正在转写 · 尚未发送</strong>}
-      <VoiceCaption text={state.subtitle || (transcribing ? '正在听写…' : state.label)} transcribing={transcribing} speaking={state.mode === 'speaking'} />
+      <strong>草稿</strong><div>{manual}</div>{review}
+    </div> : caption && <div className="companion-overlay-caption">
+      <VoiceCaption text={caption} transcribing={transcribing} speaking={state.mode === 'speaking'} />
     </div>}
   </section>;
 }
@@ -133,14 +131,11 @@ function OverlayReview({ operation, decide }: { operation:OverlayOperation; deci
   }
   return <section className="companion-operation-review" aria-label={viewing ? '屏幕感知请求' : '前台操作请求'}>
     <div className="companion-operation-scope">
-      <strong>{viewing ? '允许看一次局部画面吗？' : '请核对这次操作'}</strong>
       <div><bdi>{operation.app}</bdi>{operation.title && <> · <bdi>{operation.title}</bdi></>}</div>
       {!viewing && operation.action && <div>{operation.action}
         {direct && operation.input && <>　<bdi>{operation.input}</bdi></>}</div>}
       <DesktopScope activity={operation}/>
-      <small>{expired ? '请求已到期，请重新发起。' :
-        viewing ? (direct ? '只看上述区域，不授予操作权限。拒绝后可口述或粘贴文字。' : '读取范围或模型去向无法核对，请改用文字。') :
-        direct ? '仅允许本次。跨轮操作需在主对话核准。' : '请在主对话核对完整请求和范围。'}</small>
+      {(expired || viewing && !direct) && <small role="status">{expired ? '请求已到期，请重新发起。' : '无法核对读取范围或去向。'}</small>}
     </div>
     <div className="companion-operation-actions">
       <button type="button" disabled={busy} onClick={() => void respond('stopOperation')}>{viewing ? '拒绝' : '取消操作'}</button>
@@ -551,7 +546,6 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
         {ticket ? <div><bdi>{ticket.label}</bdi></div> : <>
           {!operation.perceptionOnly && <div>{operation.action || '执行已确认的电脑操作'}</div>}
           <DesktopScope activity={operation}/>
-          {!operation.perceptionOnly && <small>接手键盘或鼠标即可停止。</small>}
         </>}
         {ticketGrant}
         {active && <div className="companion-operation-actions">
@@ -597,7 +591,7 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
       {!ticket && (operation?.phase === 'stopped' || operation?.phase === 'changed') &&
         <div className="companion-operation-notice" role="status">
           <strong>{operation.phase === 'changed' ? '目标或权限已变化' : operation.perceptionOnly ? '感知已停止' : '操作已停止'}</strong>
-          <span>{operation.reason || (operation.uncertain ? '结果尚未核实，请先检查原窗口。' : '请核对当前状态。')}</span>
+          {(operation.reason || operation.uncertain) && <span>{operation.reason || '结果未知，请核对原窗口。'}</span>}
         </div>}
       {session && !sessionExpired && <div className="companion-operation-session" role="status">
         <details key={session.token}><summary>本次授权 · <bdi>{session.app}</bdi>{deadline && <> · 至 <time>{deadline}</time></>}</summary>
@@ -615,13 +609,12 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
           <button type="button" onClick={() => void voiceAction('manual')}>转为文字草稿</button>
         </div>} />
         <div className="companion-overlay-held-draft">
-          <small>{reference && includeReference ? '首句附引用' : '未附引用'}{(draft || files.length > 0) && ' · 已保留原草稿'}</small>
+          {reference && includeReference && <small>首句附引用</small>}
           {voice.mode === 'speaking' && <button type="button" onClick={() => void voiceAction('interrupt')}>打断播报</button>}
           <button type="button" onClick={() => void voiceAction('close')}>切换为打字</button>
         </div>
       </> : notice ? <VoicePrompt className="companion-overlay-notice" label="开始语音通话" cancel={() => setNotice(false)} start={() => void startCall()} startLabel="开始通话">
-        <strong>与个人助理持续通话</strong>
-        <p>每句话将发送给当前模型并朗读回复。挂断后前台权限失效。</p>
+        <p>语音发送至当前模型。挂断即撤销前台授权。</p>
         {reference && <><OverlayReference key={reference.id} reference={reference} remove={() => action('remove')} />
           <label><input type="checkbox" checked={includeReference}
             onChange={event => setIncludeReference(event.currentTarget.checked)} />首句带上本次引用</label></>}

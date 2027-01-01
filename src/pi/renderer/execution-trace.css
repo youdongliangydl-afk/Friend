@@ -159,17 +159,6 @@
   text-decoration-color: var(--pi-muted);
   text-underline-offset: 2px;
 }
-.pi-execution-trace .pi-trace-file-delta {
-  flex: none;
-  white-space: nowrap;
-  background: transparent;
-  border: 0;
-  padding: 0;
-  font: inherit;
-  text-decoration: underline;
-  text-decoration-color: var(--pi-muted);
-  text-underline-offset: 2px;
-}
 .pi-execution-trace .pi-trace-file:hover {
   color: var(--pi-ink);
 }
@@ -214,7 +203,6 @@
 .pi-execution-trace summary:focus-visible,
 .pi-execution-trace .pi-trace-file:focus-visible,
 .pi-execution-trace .pi-trace-failed-target:focus-visible,
-.pi-execution-trace .pi-trace-file-delta:focus-visible,
 .pi-execution-trace .pi-delegated-main:focus-visible,
 .pi-execution-trace .pi-copy-icon:focus-visible,
 .pi-turns button:focus-visible,
