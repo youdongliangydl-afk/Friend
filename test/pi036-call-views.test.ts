@@ -354,3 +354,29 @@ for(const first of ['overlay','main'] as const){
     });
   }
 }
+
+test('036-V the owner refresh presents the voice decision before the shared composer can draw its fallback',async t=>{
+  t.mock.timers.enable({apis:['setTimeout','setInterval']});
+  const f=fixture(t,true), main=f.view('main'), overlay=f.view('overlay');
+  await main.observe();await overlay.observe();await overlay.start();
+  const owner=main.joined()!.ownerId;
+  f.input({type:'final',id:randomUUID(),text:'永久删除旧版导出里的36份文件。',approvalSafe:true});
+  t.mock.timers.tick(720);
+  await new Promise<void>(resolve=>setImmediate(resolve));
+  const approvals=()=>main.signals.filter(e=>e.type==='approval'&&e.approval);
+  assert.equal(f.sent.length,1);
+  f.calls.service.changed('other-owner');
+  assert.equal(approvals().length,0);
+  // Host.changed(ticket.owner) is delivered before the 100ms history poll.
+  t.mock.timers.tick(30);
+  f.calls.service.changed(owner);
+  assert.equal(approvals().length,1);
+  const event=main.signals.findLast(e=>e.type==='approval');
+  assert.equal(event?.approval?.pendingId,'one-review');
+  assert.equal(overlay.signals.findLast(e=>e.type==='approval')?.approval?.id,event.approval.id);
+  f.calls.service.changed(owner);
+  t.mock.timers.tick(500);
+  assert.equal(approvals().length,1);
+  assert.equal(f.prompts.length,1);
+  assert.deepEqual(f.decisions,[]);
+});

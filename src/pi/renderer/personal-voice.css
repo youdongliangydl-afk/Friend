@@ -22,6 +22,8 @@
 .pv-row{color:var(--v-blue);min-height:34px}
 .pv-row strong{font-size:14px;font-weight:600}
 .pv-row time{font:12px ui-monospace,monospace;color:var(--pi-secondary)}
+/* Give the live digits their own small layer so a tick doesn't rasterize the card. */
+.pv-bar .pv-row > time { will-change: transform; }
 .pv-actions{margin-left:auto;gap:8px;justify-content:end}
 .pv-icon,.pv-actions .pv-icon{border:1px solid transparent;background:var(--v-paper);display:inline-flex;
   color:var(--v-ink);justify-content:center;align-items:center;width:34px;height:34px;padding:0;
