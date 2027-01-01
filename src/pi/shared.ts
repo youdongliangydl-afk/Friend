@@ -881,6 +881,7 @@ export interface Bridge {
   workVoiceEvent(cb: (event: import('./work-voice-contract').WorkVoiceEvent) => void): () => void;
   personalVoice(request: import('./personal-voice-contract').VoiceActionRequest): Promise<import('./personal-voice-contract').VoiceControlsResult>;
   voiceEvent(cb: (event: import('./personal-voice-contract').VoiceSignal)=>void):()=>void;
+  voiceWindowVisibility(cb:(visible:boolean)=>void):()=>void;
   doroVoice(arg: import('./doro-mac-types').VoiceAction): Promise<{ text?: string }>;
   workDictation(arg: import('./doro-mac-types').VoiceAction, workspace: string): Promise<{ text?: string }>;
   spaceRecords(

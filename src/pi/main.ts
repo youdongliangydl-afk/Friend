@@ -770,10 +770,22 @@ function show() {
       const owner = liveOwner();
       return !!owner && calls.owns(owner) && personalCalls.visible('overlay',owner);
     };
+    const mainWindow=win;
+    const syncCallWindow=personalCalls.mainWindowVisibility(
+      ()=>!mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized(),
+      visible=>{
+        if(!mainWindow.isDestroyed()&&!mainWindow.webContents.isDestroyed())
+          mainWindow.webContents.send('pi:personalVoiceWindow',visible);
+      },
+    );
     const releaseVoice=()=>{
       workCalls.close();
-      personalCalls.detach('main');
       if(!overlay?.isDictating)doroVoice.cancel();
+    };
+    const releaseRendererVoice=()=>{
+      if(mainWindow!==win)return;
+      personalCalls.detach('main');
+      releaseVoice();
     };
     const releaseControl = () => { if (!overlayCall()) invalidateDesktop(); };
     win.on('hide', releaseControl);
@@ -782,12 +794,17 @@ function show() {
     win.webContents.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => {
       if (isMainFrame && !isSameDocument) releaseControl();
     });
+    const syncMainVisibility=()=>{if(mainWindow===win)syncCallWindow()};
+    win.on('hide',syncMainVisibility);
+    win.on('minimize',syncMainVisibility);
+    win.on('show',syncMainVisibility);
+    win.on('restore',syncMainVisibility);
     win.on('hide',releaseVoice);
     win.on('hide',refreshPresence);
     win.on('show',refreshPresence);
     win.on('minimize',releaseVoice);
-    win.webContents.on('render-process-gone',releaseVoice);
-    win.webContents.on('did-start-navigation',({isMainFrame,isSameDocument})=>{if(isMainFrame&&!isSameDocument)releaseVoice()});
+    win.webContents.on('render-process-gone',releaseRendererVoice);
+    win.webContents.on('did-start-navigation',({isMainFrame,isSameDocument})=>{if(isMainFrame&&!isSameDocument)releaseRendererVoice()});
     win.on('close', (e) => {
       if (!closing) {
         e.preventDefault();
@@ -795,6 +812,8 @@ function show() {
       }
     });
     win.on('closed', () => {
+      if(mainWindow!==win)return;
+      personalCalls.detach('main');
       win = undefined;
     });
     win.once('ready-to-show', () => {

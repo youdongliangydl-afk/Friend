@@ -30,6 +30,21 @@ export class PersonalCallViews {
     },settleMs);
   }
 
+  // A native minimize can leave document.visibilityState unchanged. Release
+  // immediately, then let the renderer register a fresh observer on restore.
+  mainWindowVisibility(visible:()=>boolean, notify:(visible:boolean)=>void) {
+    let shown=visible();
+    return ()=>{
+      const next=visible();
+      // A view may have registered while its first native show was queued.
+      // Never deduplicate a hide that still has a live registration to drop.
+      if(shown===next&&(next||!this.views.has('main')))return;
+      shown=next;
+      if(!shown)this.detach('main');
+      notify(shown);
+    };
+  }
+
   visible(surface: Surface, owner: string) {
     const view = this.views.get(surface);
     return !!view && view.owner === owner && view.visible();

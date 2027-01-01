@@ -40,6 +40,7 @@ export function usePersonalVoice(opts:Options) {
   const latest=useRef(opts);latest.current=opts;
   const current=useRef<Keys|undefined>(undefined);
   const observer=useRef<string|undefined>(undefined);
+  const register=useRef<(()=>Promise<unknown>|undefined)|undefined>(undefined);
   const invitationCall=useRef(false);
   const joinedReference=useRef<VoiceReference|undefined>(undefined);
   const pendingNav=useRef('');
@@ -77,11 +78,15 @@ export function usePersonalVoice(opts:Options) {
     setSettled(undefined);
     set(undefined);setApproval(undefined);setManual('');fail('');setFocus(false);setNotice(false);setInvitation(undefined);setReader(undefined);retryText('');omitted.current=undefined;
     if(!owner||!window.friendPi.voiceEvent)return;
+    let nativeVisible:boolean|undefined;
     const observe=()=>{
-      if(document.hidden||observer.current)return;
+      if(nativeVisible===false||document.hidden||observer.current)return;
       const ticket=observer.current=crypto.randomUUID();
-      void window.friendPi.personalVoice({op:'observe',ownerId:owner,token:ticket}).catch(()=>{});
+      return window.friendPi.personalVoice({op:'observe',ownerId:owner,token:ticket}).catch(()=>{
+        if(observer.current===ticket)observer.current=undefined;
+      });
     };
+    register.current=observe;
     const release=()=>{
       const ticket=observer.current;observer.current=undefined;
       current.current=undefined;
@@ -92,8 +97,10 @@ export function usePersonalVoice(opts:Options) {
     const event=async(e:VoiceSignal)=>{
       if(e.type==='joined'){
         if(!observer.current||e.observer!==observer.current||e.ownerId!==owner||owner!==latest.current.owner)return;
-        if(current.current?.token!==e.token){
+        const newCall=current.current?.token!==e.token;
+        if(newCall||current.current?.observer!==e.observer)
           current.current={ownerId:owner,token:e.token,observer:e.observer};
+        if(newCall){
           omitted.current=undefined;
           pendingNav.current='';level.current=0;
           setApproval(undefined);setManual('');setFocus(false);
@@ -146,13 +153,21 @@ export function usePersonalVoice(opts:Options) {
     };
     const remove=window.friendPi.voiceEvent(e=>{void event(e).catch(()=>{if(current.current?.token===e.token)fail('当前资料已变化，请重新选择。')})});
     const offline=()=>{void call('offline')},online=()=>{void call('online')};
-    const hide=()=>{release();set(undefined);setApproval(undefined);setFocus(false);setManual('')};
-    const visibility=()=>{if(document.hidden)hide();else observe()};
+    const hide=()=>{release();set(undefined);setApproval(undefined);setFocus(false);setManual('');fail('')};
+    const visibility=()=>{if(nativeVisible===false||document.hidden)hide();else observe()};
+    const removeVisibility=window.friendPi.voiceWindowVisibility?.(visible=>{
+      if(visible===nativeVisible)return;
+      // An initial observe can race the first native show while the window
+      // is still hidden. Never let that rejected ticket block registration.
+      if(visible&&nativeVisible===undefined&&!current.current)observer.current=undefined;
+      nativeVisible=visible;
+      visibility();
+    });
     observe();
     window.addEventListener('offline',offline);window.addEventListener('online',online);
     window.addEventListener('pagehide',hide);window.addEventListener('pageshow',observe);document.addEventListener('visibilitychange',visibility);
     return ()=>{
-      remove();release();window.removeEventListener('offline',offline);window.removeEventListener('online',online);
+      register.current=undefined;removeVisibility?.();remove();release();window.removeEventListener('offline',offline);window.removeEventListener('online',online);
       window.removeEventListener('pagehide',hide);window.removeEventListener('pageshow',observe);document.removeEventListener('visibilitychange',visibility);
     };
   },[opts.owner]);
@@ -186,9 +201,13 @@ export function usePersonalVoice(opts:Options) {
   },[state]);
   async function begin(omitReference=false){
     const ownerId=opts.owner;
-    const ticket=observer.current;
-    if(!ticket||!notice||current.current||!ownerId||latest.current.owner!==ownerId||opts.scopeKey!==latest.current.scopeKey)return;
+    if(!notice||current.current||!ownerId||latest.current.owner!==ownerId||opts.scopeKey!==latest.current.scopeKey)return;
     if(!navigator.onLine){setNotice(false);setInvitation(undefined);fail('网络未连接，请恢复后再开启。');return}
+    // A restore while locked can legitimately fail observation. Only the
+    // user's explicit start can initiate a fresh call after unlocking.
+    const registration=observer.current?undefined:register.current?.();
+    const ticket=observer.current;
+    if(!ticket)return;
     omitted.current=omitReference ? opts.scopeKey : undefined;
     const token=crypto.randomUUID();
     const keys=current.current={ownerId,token,observer:ticket};
@@ -196,6 +215,12 @@ export function usePersonalVoice(opts:Options) {
     fail('');setNotice(false);setInvitation(undefined);setApproval(undefined);setStartAt(Date.now());setFocus(false);
     set({...keys,type:'state',mode:'starting',label:'正在接通'});
     try{
+      if(registration){
+        await registration;
+        if(current.current!==keys)return;
+        if(observer.current!==ticket||latest.current.owner!==ownerId||latest.current.scopeKey!==opts.scopeKey)
+          throw Error('通话暂不可用。');
+      }
       await window.friendPi.personalVoice({...keys,op:'start',...(invitation?{invitation}:{reference:getScope.current()})});
     }catch(e){
       if(keys===current.current){current.current=undefined;invitationCall.current=false;set(undefined);fail(message(e)??'请重新开始。')}
