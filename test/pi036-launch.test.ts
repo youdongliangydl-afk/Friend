@@ -15,61 +15,102 @@ async function artwork(page: Page, time?: number) {
   return page.evaluate(time => {
     const launch = Reflect.get(window, 'launch') as LaunchControls;
     if (time !== undefined) launch.paintLaunch(time);
-    return ['cup-left', 'cup-right', 'brand-word'].map(id => {
+    const [cup, word] = ['cup-left', 'brand-word'].map(id => {
       const element = document.getElementById(id)!;
       const { x, y, width, height, right, bottom } = element.getBoundingClientRect();
       return { x, y, width, height, right, bottom, opacity: Number(getComputedStyle(element).opacity) };
     });
+    const text = document.getElementById('brand-word')!.firstChild!;
+    const letter = document.createRange();
+    letter.setStart(text, 0);
+    letter.setEnd(text, 1);
+    return { cup, word, firstLetterRight: letter.getBoundingClientRect().right };
   }, time);
 }
 
-function cupDistance([left, right]: Awaited<ReturnType<typeof artwork>>) {
-  return right.x + right.width / 2 - (left.x + left.width / 2);
+type Artwork = Awaited<ReturnType<typeof artwork>>;
+
+function pieceSeparation({ cup, word }: Artwork) {
+  return word.x + word.width / 2 - (cup.x + cup.width / 2);
 }
 
-async function rasterCups(page: Page, time: number) {
-  return page.evaluate(async time => {
-    (Reflect.get(window, 'launch') as LaunchControls).paintLaunch(time);
-    const cup = document.querySelector<SVGSVGElement>('#cup-left')!;
-    const left = cup.getBoundingClientRect();
-    const right = document.querySelector('#cup-right')!.getBoundingClientRect();
-    const silhouette = cup.cloneNode(true) as SVGSVGElement;
-    silhouette.removeAttribute('style');
-    silhouette.style.color = getComputedStyle(cup).color;
-    silhouette.style.setProperty('--pi-paper', getComputedStyle(cup).getPropertyValue('--pi-paper'));
-    for (const droplet of silhouette.querySelectorAll('[id^="splash-"]')) droplet.remove();
-    const image = new Image();
-    image.src = 'data:image/svg+xml,' + encodeURIComponent(new XMLSerializer().serializeToString(silhouette));
-    await image.decode();
-
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.ceil(left.width * 2);
-    canvas.height = Math.ceil(left.height * 2);
-    const context = canvas.getContext('2d')!;
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
-    let firstInk = canvas.width, lastInk = 0;
-    for (let y = 0; y < canvas.height; y++) {
-      for (let x = 0; x < canvas.width; x++) {
-        if (data[4 * (y * canvas.width + x) + 3] < 128) continue;
-        firstInk = Math.min(firstInk, x);
-        lastInk = Math.max(lastInk, x + 1);
+async function rasterArtwork(page: Page, time: number, excludeDrops = false) {
+  await artwork(page, time);
+  // Use the actual Chromium-composited SVG and native font. Separate the
+  // layers so any overlap cannot be concealed by the layer painted on top.
+  const mask = `
+    html, body, #launch-paper { background: black !important; }
+    #root { visibility: hidden !important; }
+    #cup-left, #brand-word { color: white !important; --pi-paper: black !important; }
+    ${excludeDrops ? '[id^="splash-"] { visibility: hidden !important; }' : ''}
+  `;
+  const cupImage = await page.screenshot({ style: mask + '#brand-word { visibility: hidden !important; }' });
+  const wordImage = await page.screenshot({ style: mask + '#cup-left { visibility: hidden !important; }' });
+  const silhouettes = await page.evaluate(async ([cupImage, wordImage]) => {
+    const [cup, word] = await Promise.all([cupImage, wordImage].map(async png => {
+      const image = new Image();
+      image.src = 'data:image/png;base64,' + png;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const context = canvas.getContext('2d')!;
+      context.drawImage(image, 0, 0);
+      const { data } = context.getImageData(0, 0, image.width, image.height);
+      let left = image.width, right = 0, top = image.height, bottom = 0;
+      const rows = [];
+      for (let y = 0; y < image.height; y++) {
+        let rowLeft = image.width, rowRight = 0;
+        for (let x = 0; x < image.width; x++) {
+          if (data[(y * image.width + x) * 4] < 128) continue;
+          rowLeft = Math.min(rowLeft, x);
+          rowRight = x + 1;
+        }
+        if (rowRight === 0) {
+          rows.push(null);
+          continue;
+        }
+        rows.push({ left: rowLeft, right: rowRight });
+        left = Math.min(left, rowLeft);
+        right = Math.max(right, rowRight);
+        top = Math.min(top, y);
+        bottom = y + 1;
       }
+      if (!right) throw new Error('Expected visible launch artwork');
+      return { left, right, top, bottom, rows };
+    }));
+    const scale = devicePixelRatio;
+    let closest = { gap: Infinity, x: 0, y: 0 };
+    for (const [y, rim] of cup.rows.entries()) {
+      const glyph = word.rows[y];
+      if (!rim || !glyph) continue;
+      const gap = glyph.left - rim.right;
+      if (gap < closest.gap) closest = { gap, x: (rim.right + glyph.left) / 2, y: y + 0.5 };
     }
-    if (!lastInk || Math.abs(left.width - right.width) > 1 || Math.abs(left.y - right.y) > 1)
-      throw new Error('Expected two vertically aligned, mirrored cup silhouettes');
-    // Mirrored copies share the same outermost row. Compare both rasterized
-    // rims across the seam, excluding the SVG margins and airborne drops.
-    const pixelWidth = left.width / canvas.width;
+    const [cupBounds, wordBounds] = [cup, word].map(({ left, right, top, bottom }) => ({
+      left: left / scale, right: right / scale, top: top / scale, bottom: bottom / scale,
+    }));
     return {
-      gap: right.right - left.x - 2 * lastInk * pixelWidth,
-      left: left.x + firstInk * pixelWidth,
-      right: right.right - firstInk * pixelWidth,
+      cup: cupBounds,
+      word: wordBounds,
+      closest: { gap: closest.gap / scale, x: closest.x / scale, y: closest.y / scale },
     };
-  }, time);
+  }, [cupImage.toString('base64'), wordImage.toString('base64')]);
+  return silhouettes;
 }
 
-test('036 cold-start renderer plays the approved two-cup launch and yields to user input', {
+function checkInside({ cup, word }: Awaited<ReturnType<typeof rasterArtwork>>, width: number, height: number) {
+  for (const part of [cup, word]) {
+    assert.ok(part.left > 0 && part.right < width && part.top > 0 && part.bottom < height,
+      `artwork touches a viewport clip edge: ${JSON.stringify(part)}`);
+  }
+}
+
+function near(actual: number, expected: number, tolerance: number, label: string) {
+  assert.ok(Math.abs(actual - expected) <= tolerance, `${label}: got ${actual}, expected ${expected} ± ${tolerance}px`);
+}
+
+test('036 cold-start renderer plays the single-cup and wordmark launch and yields to user input', {
   skip: !executablePath && 'set FRIEND_STYLE_BROWSER to run the launch renderer in Chromium',
   timeout: 60_000,
 }, async t => {
@@ -110,8 +151,9 @@ test('036 cold-start renderer plays the approved two-cup launch and yields to us
     args: ['--disable-background-networking', '--disable-gpu', '--use-mock-keychain', '--host-resolver-rules=MAP * ~NOTFOUND'] });
   t.after(() => browser.close());
 
-  async function open(width: number, height: number, options: { theme?: 'light' | 'dark'; reducedMotion?: 'reduce'; query?: string; deferStyles?: boolean } = {}) {
-    const page = await browser.newPage({ offline: true, serviceWorkers: 'block', viewport: { width, height }, reducedMotion: options.reducedMotion });
+  async function open(width: number, height: number, options: { theme?: 'light' | 'dark'; reducedMotion?: 'reduce'; query?: string; deferStyles?: boolean; deviceScaleFactor?: number } = {}) {
+    const page = await browser.newPage({ offline: true, serviceWorkers: 'block', viewport: { width, height },
+      deviceScaleFactor: options.deviceScaleFactor, reducedMotion: options.reducedMotion });
     page.setDefaultTimeout(5000);
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -132,60 +174,98 @@ test('036 cold-start renderer plays the approved two-cup launch and yields to us
     return { page, errors, timing, launch: page.locator('#friend-launch') };
   }
 
-  await t.test('preload preceding the external stylesheet still centres the complete Friend wordmark', async sub => {
-    const { page, errors } = await open(1312, 880, { deferStyles: true });
+  await t.test('preload preceding the external stylesheet preserves complete artwork and sizing', async sub => {
+    const { page, errors, timing } = await open(1312, 880, { deferStyles: true });
     sub.after(() => page.close());
-    for (const ms of [undefined, 0, 260, 405]) {
-      const [, , word] = await artwork(page, ms);
-      assert.ok(word.x > 0 && word.right < 1312 && word.y > 0 && word.bottom < 880, JSON.stringify(word));
-      assert.ok(Math.abs((word.x + word.right) / 2 - 656) < 8, JSON.stringify(word));
-      assert.ok(word.width > 650 && word.width < 850);
-    }
+    const precss = await artwork(page);
+    assert.deepEqual(precss, await artwork(page, 0));
+    checkInside(await rasterArtwork(page, 0), 1312, 880);
+    checkInside(await rasterArtwork(page, timing.contact), 1312, 880);
     assert.deepEqual(errors, []);
   });
 
-  for (const { width, height, theme, mode } of [
-    { width: 1312, height: 880, theme: 'light', mode: 'work' },
-    { width: 720, height: 544, theme: 'dark', mode: 'personal' },
+  for (const { width, height, theme, mode, deviceScaleFactor } of [
+    { width: 1312, height: 880, theme: 'light', mode: 'work', deviceScaleFactor: 1 },
+    { width: 1312, height: 880, theme: 'light', mode: 'personal', deviceScaleFactor: 2 },
+    { width: 720, height: 544, theme: 'dark', mode: 'personal', deviceScaleFactor: 1 },
+    { width: 1830, height: 590, theme: 'light', mode: 'work', deviceScaleFactor: 1 },
+    // A 1312×880 unscaled content window at 125% has 1050×704 layout CSS px.
+    { width: 1050, height: 704, theme: 'dark', mode: 'personal', deviceScaleFactor: 1.25 },
   ] as const) {
-    await t.test(`${theme} ${width}×${height}: large first frame, clink, rebound and actual sidebar landing`, async sub => {
-      const { page, errors, timing } = await open(width, height, { theme });
+    await t.test(`${theme} ${width}×${height} at ${deviceScaleFactor}×: edge entry, visible rim and F contact, rebound and live sidebar docking`, async sub => {
+      const { page, errors, timing } = await open(width, height, { theme, deviceScaleFactor });
       sub.after(() => page.close());
-      const first = await artwork(page);
-      const opening = await rasterCups(page, 0);
-      const wordmark = first[2];
-      const visibleWidth = Math.max(opening.right, wordmark.right) - Math.min(opening.left, wordmark.x);
-      assert.ok(visibleWidth >= width / 2, `opening artwork spans only ${visibleWidth}px of a ${width}px viewport`);
-      assert.ok(first.every(part => part.opacity > 0.9 && part.width > 0 && part.height > 0 &&
-        part.x >= 0 && part.right <= width && part.y >= 0 && part.bottom <= height), JSON.stringify(first));
-      assert.match(await page.locator('#brand-word').textContent() ?? '', /Friend/);
+      assert.equal(await page.locator('#friend-launch svg').count(), 1);
+      assert.equal(await page.locator('#cup-right').count(), 0);
+      assert.equal(await page.locator('#brand-word').textContent(), 'Friend');
       assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
+      assert.ok(timing.contact < timing.rebound && timing.rebound <= timing.shrink &&
+        timing.shrink < timing.dock && timing.dock < timing.duration);
 
-      const contact = await artwork(page, timing.contact);
-      const rebound = await artwork(page, timing.rebound);
-      const shrink = await artwork(page, timing.shrink + (timing.dock - timing.shrink) / 2);
-      assert.ok(cupDistance(contact) < cupDistance(first), 'the cups should move toward each other');
-      const { gap: clinkGap } = await rasterCups(page, timing.contact);
-      assert.ok(clinkGap <= 0.5 && clinkGap >= -2, `cup silhouette gap at contact: ${clinkGap}px`);
-      const { gap: reboundGap } = await rasterCups(page, timing.rebound);
-      assert.ok(reboundGap > 2, `cup silhouette gap after rebound: ${reboundGap}px`);
-      assert.ok(rebound.every((part, i) => Math.abs(part.height - first[i].height) < 1),
-        'the cups and wordmark should stay large through the rebound');
-      assert.ok(shrink[2].height < rebound[2].height, 'the wordmark should shrink after the rebound');
+      const first = await artwork(page);
+      const opening = await rasterArtwork(page, 0);
+      checkInside(opening, width, height);
+      near(opening.cup.left, 0, 5, 'visible cup at left edge');
+      near(opening.word.right, width, 5, 'visible d at right edge');
+      near((opening.cup.top + opening.cup.bottom) / 2, height / 2, 2, 'opening cup vertical midpoint');
+      near((opening.word.top + opening.word.bottom) / 2, height / 2, 3, 'opening Friend vertical midpoint');
+      // The approved linear reference is 2/3 of the original RC5 cup and wordmark.
+      near(first.cup.width, Math.min(.435 * width, .57 * height) * 2 / 3, 2, 'RC5 cup at 2/3');
+      near(first.word.width, Math.min(.58 * width, 1.06 * height) * 2 / 3, 2, 'RC5 wordmark at 2/3');
+
+      const approach = await rasterArtwork(page, timing.contact / 2, true);
+      const beforeContact = await rasterArtwork(page, timing.contact - 8);
+      assert.ok(beforeContact.closest.gap >= 0, 'no ink crosses the wordmark on the way to contact');
+      const contact = await rasterArtwork(page, timing.contact, true);
+      const collisionFrame = await artwork(page, timing.contact);
+      checkInside(contact, width, height);
+      assert.ok(approach.cup.left > opening.cup.left && contact.cup.left > approach.cup.left,
+        'cup travels from the left to the centre');
+      assert.ok(approach.word.right < opening.word.right && contact.word.right < approach.word.right,
+        'Friend travels from the right to the centre');
+      assert.ok(approach.closest.gap > 6, 'the visible shapes are separated before impact');
+      assert.equal(contact.closest.gap, 0, 'visible cup rim and F share a scanline at impact');
+      near(contact.closest.x, width / 2, 4, 'impact x-coordinate');
+      near(contact.closest.y, height / 2, 8, 'impact y-coordinate');
+      assert.ok(contact.closest.x < collisionFrame.firstLetterRight, 'the cup hits the first letter');
+      near(collisionFrame.word.width, first.word.width, 2, 'full-size wordmark at impact');
+      const heldContact = await rasterArtwork(page, timing.release);
+      assert.equal(heldContact.closest.gap, 0, 'the complete artwork maintains touch without covering the letter');
+
+      const rebound = await rasterArtwork(page, timing.rebound, true);
+      const recoilFrame = await artwork(page, timing.rebound);
+      assert.ok(rebound.closest.gap > 2, `artwork separates after contact: ${rebound.closest.gap}px`);
+      near(recoilFrame.word.width, first.word.width, 2, 'full-size wordmark through rebound');
+      const reboundCupWidth = await page.locator('#cup-left').evaluate(cup => {
+        const { a, b } = new DOMMatrix(getComputedStyle(cup).transform);
+        return Math.hypot(a, b) * cup.clientWidth;
+      });
+      near(reboundCupWidth, first.cup.width, 2, 'full-size cup through rebound');
 
       await page.evaluate(mode => {
         Reflect.get(window, 'mountRail')(mode);
         (Reflect.get(window, 'launch') as LaunchControls).finishLaunch();
       }, mode);
-      const [left, right, word] = await artwork(page, timing.dock);
+      const middle = timing.shrink + (timing.dock - timing.shrink) / 2;
+      const middleInk = await rasterArtwork(page, middle);
+      checkInside(middleInk, width, height);
+      assert.ok(middleInk.closest.gap >= -1, 'cup and text stay legible as they shrink');
+      const flight = await artwork(page, middle);
+      assert.ok(flight.word.width < recoilFrame.word.width && flight.word.width > 76, 'wordmark shrinks gradually');
+      const justBeforeDock = await artwork(page, timing.dock - 16);
+      const dock = await artwork(page, timing.dock);
+      near(justBeforeDock.cup.x, dock.cup.x, 5, 'cup approaches its dock without a final jump');
+      near(justBeforeDock.word.x, dock.word.x, 5, 'wordmark approaches its dock without a final jump');
       const railIcon = await page.locator('.pi-sidebar .pa-brand svg').boundingBox();
       assert.ok(railIcon);
-      assert.ok(Math.abs(left.x - railIcon.x) < 2 && Math.abs(left.y - railIcon.y) < 2,
-        JSON.stringify({ launchIcon: left, railIcon }));
-      assert.ok(Math.abs(left.width - railIcon.width) < 2 && Math.abs(word.x - railIcon.x - railIcon.width - 7) < 2,
-        JSON.stringify({ launchIcon: left, launchWord: word, railIcon }));
-      assert.ok(right.opacity < 0.1, 'only the docked cup should remain visible');
-      sub.diagnostic(`opening span ${Math.round(visibleWidth)}px/${width}px, silhouette gap ${clinkGap.toFixed(1)}px, rebound gap ${reboundGap.toFixed(1)}px, dock at (${left.x}, ${left.y})`);
+      near(dock.cup.x, railIcon.x, 2, 'dock icon x');
+      near(dock.cup.y, railIcon.y, 2, 'dock icon y');
+      near(dock.cup.width, railIcon.width, 2, 'unchanged sidebar icon size');
+      near(dock.word.x, railIcon.x + railIcon.width + 7, 2, 'dock wordmark x');
+      near(dock.word.y + dock.word.height / 2, railIcon.y + railIcon.height / 2, 2, 'dock wordmark y');
+      sub.diagnostic(`opening cup ${first.cup.width.toFixed(1)}px, wordmark ${first.word.width.toFixed(1)}px; ` +
+        `ink gap ${contact.closest.gap.toFixed(1)}px at (${contact.closest.x.toFixed(1)}, ${contact.closest.y.toFixed(1)}), ` +
+        `rebound gap ${rebound.closest.gap.toFixed(1)}px; dock at (${dock.cup.x}, ${dock.cup.y})`);
       assert.deepEqual(errors, []);
     });
   }
@@ -204,7 +284,7 @@ test('036 cold-start renderer plays the approved two-cup launch and yields to us
     });
     await page.clock.runFor(timing.contact + 20);
     assert.equal(await launch.isVisible(), true);
-    assert.ok(cupDistance(await artwork(page)) < cupDistance(first));
+    assert.ok(pieceSeparation(await artwork(page)) < pieceSeparation(first));
     await page.clock.runFor(timing.duration);
     assert.equal(await launch.isVisible(), false);
     await page.evaluate(() => {
@@ -214,6 +294,23 @@ test('036 cold-start renderer plays the approved two-cup launch and yields to us
       finishLaunch();
     });
     assert.equal(await launch.isVisible(), false);
+    assert.deepEqual(errors, []);
+  });
+
+  await t.test('a collapsed sidebar lets the artwork fade at the centre without flying to an empty corner', async sub => {
+    const { page, errors, timing } = await open(720, 544);
+    sub.after(() => page.close());
+    await page.evaluate(() => (Reflect.get(window, 'launch') as LaunchControls).finishLaunch());
+    const start = await artwork(page, timing.shrink);
+    const fading = await artwork(page, (timing.shrink + timing.dock) / 2);
+    const end = await artwork(page, timing.dock);
+    assert.equal(start.cup.opacity, 1);
+    assert.ok(fading.cup.opacity > 0 && fading.cup.opacity < 1);
+    assert.equal(fading.word.opacity, fading.cup.opacity);
+    assert.equal(end.cup.opacity, 0);
+    assert.equal(end.word.opacity, 0);
+    near((end.cup.x + end.word.right) / 2, 360, 1, 'collapsed sidebar exit x');
+    near(end.cup.y + end.cup.height / 2, 272, 1, 'collapsed sidebar exit y');
     assert.deepEqual(errors, []);
   });
 
