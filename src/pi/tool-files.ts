@@ -1,6 +1,7 @@
 import { toolDescriptions } from './tool-descriptions';
 import { createHash } from 'node:crypto';
 import { decodeUtf8Text, validateCsv } from './document-format';
+import { readPageSize } from './read-continuation';
 import { extractPdfText } from './pdf-text';
 import {
   PDF_VERIFICATION_MAX_FOOTERS,
@@ -164,7 +165,8 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
         }
         const offset = input.offset ?? from;
         if (offset < from || offset > limit) throw new ToolFailure('读取位置超出文件或指定行范围。');
-        const maxChars = input.maxChars ?? 40_000;
+        const maxChars = readPageSize(input, source, offset, snapshot.path, _id,
+          snapshot.documentText ? undefined : options.continueRead);
         const content = source.slice(offset, Math.min(limit, offset + maxChars));
         const end = offset + content.length;
         if (identity) options.captureBatchRead?.(_id, identity, snapshot, offset, end);

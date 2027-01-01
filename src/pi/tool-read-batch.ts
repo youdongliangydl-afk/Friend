@@ -55,6 +55,8 @@ function resultOf(items: BatchItem[]) {
   return { items, succeeded, failed: items.length - succeeded };
 }
 
+const EMPTY_RESULT_JSON_CHARS = JSON.stringify(resultOf([])).length;
+
 // Keep extrema attached to their source files, including ties. Report integer
 // totals only while all operands and every intermediate sum are exact.
 function numericColumns(items: BatchItem[]) {
@@ -134,20 +136,36 @@ export function addReadBatch(add: ToolFactory, files: WorkspaceFiles): void {
       const items: BatchItem[] = prepared.map((entry) =>
         entry.ok ? { path: entry.failPath, ok: false, error: RESERVE_ERROR } : entry.item,
       );
+      // A single candidate is measured alone, so its placeholder contributes nothing.
+      const reservedChars = items.length === 1 ? [0] : items.map((item) => JSON.stringify(item).length);
+      // Each item is a JSON object. Its standalone length also applies inside
+      // the array, where the only extra characters are the separators.
+      let itemChars = reservedChars.reduce((sum, length) => sum + length, items.length - 1);
+      let succeeded = 0;
       let totalChars = 0;
       for (const [index, entry] of prepared.entries()) {
         if (!entry.ok) continue;
         const { path: filePath, content, hash, size } = entry.snapshot;
+        let item: BatchItem;
+        let length: number;
         if (totalChars + content.length > MAX_TOTAL_CHARS) {
-          items[index] = { path: entry.failPath, ok: false, error: TOTAL_LIMIT_ERROR };
-          continue;
+          item = { path: entry.failPath, ok: false, error: TOTAL_LIMIT_ERROR };
+          length = JSON.stringify(item).length;
+        } else {
+          item = { path: filePath, content, sha256: hash, size, ok: true };
+          length = JSON.stringify(item).length;
+          // The empty result already includes one digit for each count.
+          const countGrowth = String(succeeded + 1).length + String(items.length - succeeded - 1).length - 2;
+          if (EMPTY_RESULT_JSON_CHARS + itemChars - reservedChars[index] + length + countGrowth > MAX_JSON_CHARS) {
+            item = { path: entry.failPath, ok: false, error: JSON_LIMIT_ERROR };
+            length = JSON.stringify(item).length;
+          } else {
+            succeeded++;
+            totalChars += content.length;
+          }
         }
-        items[index] = { path: filePath, content, sha256: hash, size, ok: true };
-        if (JSON.stringify(resultOf(items)).length > MAX_JSON_CHARS) {
-          items[index] = { path: entry.failPath, ok: false, error: JSON_LIMIT_ERROR };
-          continue;
-        }
-        totalChars += content.length;
+        items[index] = item;
+        itemChars += length - reservedChars[index];
       }
 
       let message = JSON.stringify(resultOf(items));
