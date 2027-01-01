@@ -22,7 +22,7 @@ export type VoiceSignal = {ownerId:string;token:string} & (
   | {type:'level';level:number}
   | {type:'navigate';ticket:string;target:VoiceNavigation}
   | {type:'manual';text?:string}
-  | {type:'approval';approval?:{id:string;label:string;target:string;detail?:string;confirmLabel?:string}}
+  | {type:'approval';approval?:{id:string;label:string;target:string;detail?:string;confirmLabel?:string;pendingId?:string;targets?:readonly string[]}}
   | {type:'accepted';requestId:string}
 );
 export type VoiceControlsResult = {draft?:string};

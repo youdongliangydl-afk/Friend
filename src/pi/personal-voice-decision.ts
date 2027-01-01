@@ -22,7 +22,7 @@ export function decisionWords(text:string) {
 }
 
 export function sameDecision(a:VoiceApproval,b:VoiceApproval|undefined) {
-  return !!b && a.actionId===b.actionId && a.requestId===b.requestId && a.version===b.version &&
+  return !!b && a.actionId===b.actionId && a.pendingId===b.pendingId && a.requestId===b.requestId && a.version===b.version &&
     a.expiresAt===b.expiresAt && a.target===b.target && a.count===b.count && a.consequence===b.consequence &&
     a.unit===b.unit && a.targets?.length===b.targets?.length &&
     (!a.targets||a.targets.every((target,i)=>target===b.targets?.[i]));

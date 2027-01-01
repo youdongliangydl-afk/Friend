@@ -44,3 +44,18 @@
 @container (max-width:420px) {
   .voice-approval { grid-template-columns:minmax(0,1fr); }
 }
+.voice-approval-targets {
+  grid-column: 1 / -1;
+  font-size: 12px;
+  margin-top: 3px;
+}
+.voice-approval-targets summary { cursor: pointer; color: var(--pi-secondary); width: fit-content; }
+.voice-approval-targets ul {
+  max-height: min(130px, 20vh);
+  margin: 4px 0 0;
+  padding: 0 0 0 1.4em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.voice-approval > div:first-child { min-width: 0; }

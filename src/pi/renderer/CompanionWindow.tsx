@@ -16,7 +16,8 @@ import { voicePrefix } from '../personal-voice-contract';
 import { VoiceCaption } from './VoiceCaption';
 import { canViewOnce, DesktopScope, grantSummary, permissionDeadline, usePermissionExpired } from './DesktopScope';
 import { TicketPermission, TicketResult, TicketReview } from './FreefallTicket';
-import { VoiceApprovalCard, VoicePrompt, type CallApproval } from './VoicePrompt';
+import { VoicePrompt } from './VoicePrompt';
+import { VoiceApprovalCard, type CallApproval } from './VoiceApprovalCard';
 import './companion-window.css';
 
 const icons = {
@@ -100,7 +101,7 @@ function CallPanel({ state, seconds, controls, marker, manual, review, approval 
       <span className="companion-overlay-meter" ref={marker} aria-hidden="true">
         {waveHeights.map((height, index) => <i key={index} style={{ height }} />)}
       </span>
-      <strong>{approval ? '等你确认' : state.mode === 'listening' ? '通话中' : state.label}</strong><time>{time}</time>
+      <strong>{approval && state.mode !== 'transcribing' && state.label !== '请再说一次' ? '等你确认' : state.mode === 'listening' ? '通话中' : state.label}</strong><time>{time}</time>
       {controls}
     </div>
     {!approval && manual ? <div className="companion-overlay-caption">
@@ -635,7 +636,7 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
           {voice.mode === 'speaking' && <button type="button" onClick={() => void voiceAction('interrupt')}>打断播报</button>}
           <button type="button" onClick={() => void voiceAction('close')}>切换为打字</button>
         </div>
-      </> : notice ? <VoicePrompt className="companion-overlay-notice" label="开始语音通话" cancel={() => setNotice(false)} start={() => void startCall()} startLabel="开始通话">
+      </> : notice ? <VoicePrompt showCancelHint={false} className="companion-overlay-notice" label="开始语音通话" cancel={() => setNotice(false)} start={() => void startCall()} startLabel="开始通话">
         <strong>语音通话</strong>
         {reference && <><OverlayReference key={reference.id} reference={reference} remove={() => action('remove')} />
           <label><input type="checkbox" checked={includeReference}

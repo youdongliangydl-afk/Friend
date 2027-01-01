@@ -1,4 +1,4 @@
-import { usePersonalVoice,VoiceBar } from './PersonalVoice';
+import { personalComposerView, usePersonalVoice,VoiceBar } from './PersonalVoice';
 import type { OverlayDraft, CompanionWindowReference } from '../companion-window-contract';
 import { OverlayReference } from './OverlayReference';
 import { attachmentProject, mergeDraftPaths } from './mention-options';
@@ -3885,7 +3885,7 @@ function App() {
               ((ordinary && !current.session.managed) || assistantChat)
             }
             side={side}
-            view={current}
+            view={mainPersonal && voiceOwner ? personalComposerView(current,personalCall) : current}
             personalMain={mainPersonal}
             onPersonalGoal={canAddPersonal ? () => openCompanionChat() : undefined}
             onPersonalMaterials={canPickMaterials ? () => { setOnceTargets(undefined); setMaterialsFor(id); } : undefined}

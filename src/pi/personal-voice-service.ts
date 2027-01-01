@@ -156,7 +156,8 @@ export class PersonalVoiceService {
     const id=randomUUID();
     s.device.stopSpeaking();
     s.decision={snapshot:next,id,playback:spoken?'pending':'silent'};
-    this.emit(s,{type:'approval',approval:{id,...fields}});
+    this.emit(s,{type:'approval',approval:{id,...fields,pendingId:next.pendingId,
+      ...(next.targets && next.targets.length>1 && {targets:next.targets})}});
     this.state(s,'waiting','等你确认');
     s.heard=spoken;
     s.readback=undefined;

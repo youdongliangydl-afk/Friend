@@ -11,7 +11,7 @@ const styles = registerHooks({
     return next(url, context);
   },
 });
-const { VoiceBar } = await import('../src/pi/renderer/PersonalVoice').finally(() => styles.deregister());
+const { VoiceBar, personalComposerView } = await import('../src/pi/renderer/PersonalVoice').finally(() => styles.deregister());
 
 function call(overrides: Partial<CallModel> = {}): CallModel {
   return {
@@ -55,4 +55,27 @@ test('the host approval shows the current action and bound target without reveal
   const hidden = renderToStaticMarkup(createElement(VoiceBar,{call:call({approval, privateStep:true})}));
   assert.match(hidden,/通话已暂停/);
   assert.doesNotMatch(hidden,/上个月|永久删除/);
+});
+
+test('a live Personal call folds only its current Work confirmation, keeping the full scope and all other decisions',()=>{
+  const pending=[
+    {id:'payment',kind:'approval',critical:true,title:'相同',detail:'30'},
+    {id:'files',kind:'approval',critical:true,title:'相同',detail:'36'},
+    {id:'question',kind:'question',title:'时间',detail:'明天'},
+  ];
+  const view={session:{id:'personal',kind:'assistant'},pending} as import('../src/pi/shared').View;
+  const targets=Array.from({length:36},(_,i)=>'旧版导出/'+(i+1)+'.csv');
+  const approval={id:'ui-token',pendingId:'files',label:'永久删除 36 份文件？',target:'旧版导出',targets};
+  const current=call({approval});
+  const shown=personalComposerView(view,current);
+  assert.deepEqual(shown.pending.map(p=>p.id),['payment','question']);
+  assert.equal(view.pending.length,3);
+  for(const model of [undefined,call(),call({approval,active:false}),call({approval,privateStep:true}),
+    call({approval,notice:true}),call({approval:{...approval,pendingId:undefined}}),
+    call({approval:{...approval,pendingId:'stale'}}),call({approval:{...approval,pendingId:'question'}}),
+    call({approval,state:{...current.state!,ownerId:'another'}}),call({approval,state:{...current.state!,mode:'muted'}})])
+    assert.equal(personalComposerView(view,model),view);
+  const html=renderToStaticMarkup(createElement(VoiceBar,{call:current}));
+  assert.match(html,/查看明细/);assert.equal(html.match(/<li>/gu)?.length,36);
+  assert.doesNotMatch(html,/delete_files|ui-token|MCP|等待批准/);
 });

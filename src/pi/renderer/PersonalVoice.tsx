@@ -1,8 +1,10 @@
+import type { View } from '../shared';
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { VoiceActionRequest,VoiceSignal,VoiceReference,VoiceControlsResult,VoiceInvitationTarget } from '../personal-voice-contract';
 import type { DeliveryReaderHandle } from './DeliveryReader';
 import type { ReaderEntry } from './delivery-reader';
-import { VoiceApprovalCard, VoicePrompt, returnToDraft, type CallApproval } from './VoicePrompt';
+import { VoicePrompt, returnToDraft } from './VoicePrompt';
+import { VoiceApprovalCard, type CallApproval } from './VoiceApprovalCard';
 import { VoiceCaption } from './VoiceCaption';
 import './personal-voice.css';
 import './voice-reading.css';
@@ -282,7 +284,7 @@ function PersonalPrompt({call,prompt}:{call:CallModel;prompt?:Prompt}) {
   const [omit, withoutReference] = useState(false);
   const reference = call.invitation ? undefined : prompt?.reference;
   const title = call.invitation ? '口述补充' : '语音通话';
-  return <VoicePrompt className="pv-notice" label={title}
+  return <VoicePrompt showCancelHint={false} className="pv-notice" label={title}
     disabled={prompt?.disabled || (!omit && reference?.invalid)}
     cancel={()=>{call.dismiss();returnToDraft(prompt?.input.current ?? null)}}
     start={()=>void call.begin(omit)} startLabel="开始通话">
@@ -293,6 +295,18 @@ function PersonalPrompt({call,prompt}:{call:CallModel;prompt?:Prompt}) {
       <button type="button" onClick={()=>withoutReference(!omit)}>{omit?'恢复引用':'不带引用'}</button>
     </div>}
   </VoicePrompt>;
+}
+
+// Present the same host decision once. Neither the original session view nor
+// approval authority changes. A different request, question or call stays put.
+export function personalComposerView(view:View,call?:CallModel):View {
+  const state=call?.state;
+  const id=call?.approval?.pendingId;
+  if(!id||!call.active||call.notice||call.privateStep||!state||state.ownerId!==view.session.id||
+      view.session.kind!=='assistant'||!['waiting','listening','speaking','transcribing'].includes(state.mode))
+    return view;
+  const pending=view.pending.filter(request=>!(request.kind==='approval'&&request.critical&&request.id===id));
+  return pending.length===view.pending.length?view:{...view,pending};
 }
 
 export function VoiceBar({call,floating=false,prompt}:{call:CallModel;floating?:boolean;prompt?:Prompt}){
@@ -333,7 +347,7 @@ function VoiceContent({call,floating}:{call:CallModel;floating:boolean}){
     <div className="pv-row">
       {muted||busy?<Glyph icon="muted"/>:<Meter call={call} big={false}/>}
       {state.mode==='waiting' && !big && !floating && <span hidden className="pv-request-wave"><Glyph icon="wave"/></span>}
-      <strong>{call.approval&&!busy&&!muted?'等你确认':state.mode==='waiting'&&state.label==='已提交'?'处理中':state.label}</strong><time>{timeLabel(call.seconds)}</time>
+      <strong>{call.approval&&!busy&&!muted&&state.mode!=='transcribing'&&state.label!=='请再说一次'?'等你确认':state.mode==='waiting'&&state.label==='已提交'?'处理中':state.label}</strong><time>{timeLabel(call.seconds)}</time>
       {!big && controls}
     </div>
     {!big&&!floating&&<div data-freefall-status=""/>}
