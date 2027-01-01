@@ -78,6 +78,7 @@ import { resolveAgentProfile } from './agent-profiles';
 import { wakeConflict } from './shortcut-conflicts';
 import { validateShortcutBindings } from './shortcuts';
 import { createAppPresence } from './app-presence';
+import { trackLaunchWindow } from './launch-window';
 import { createPiBrowser } from './browser';
 import { createBrowserSettings, validateBrowserClearOptions } from './browser-settings';
 import { buildSessionMarkdown, sessionExportFilename } from './session-export';
@@ -744,10 +745,7 @@ function show() {
       },
     });
     if (coldLaunch) {
-      const first = win;
-      first.once('show', () => {
-        if (!first.webContents.isDestroyed()) first.webContents.send('pi:playLaunch');
-      });
+      trackLaunchWindow(win);
       coldLaunch = false;
     }
     markStartup('created');

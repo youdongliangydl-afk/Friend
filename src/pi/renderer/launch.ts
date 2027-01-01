@@ -1,6 +1,8 @@
 // The clock starts on the first native show, never while the window is hidden.
 export const launchTiming = { contact: 286, release: 350, rebound: 446, shrink: 480, dock: 896, duration: 960 };
 const { contact, release, rebound, shrink, dock, duration } = launchTiming;
+// Do not spend an entire motion phase on a single delayed display frame.
+const maxFrameStep = 40;
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 const unit = (a: number, b: number, ms: number) => Math.min(1, Math.max(0, (ms - a) / (b - a)));
 function ease(start: number, end: number, time: number) {
@@ -23,15 +25,19 @@ function artwork(stage: HTMLElement, reduced: boolean) {
   const cup = stage.querySelector<SVGSVGElement>('#cup-left')!;
   const word = stage.querySelector<HTMLElement>('#brand-word')!;
   const paper = stage.querySelector<HTMLElement>('#launch-paper')!;
-  const small = stage.querySelector('#splash-small')!;
-  const tall = stage.querySelector('#splash-tall')!;
+  const small = stage.querySelector<SVGPathElement>('#splash-small')!;
+  const tall = stage.querySelector<SVGPathElement>('#splash-tall')!;
   const ink = wordMetrics(word);
   // In the 1024-unit original the handle starts at x=118.1. Leaning the cup
   // 26.2 degrees places the foam's outer edge at (935.3, 512), on the axis.
   const handle = (512 - 118.1) / 1024;
   const rim = (935.3 - 512) / 1024;
-  let flyToRail: boolean | undefined;
-  return (ms: number) => {
+  function landing() {
+    if (stage.matches(':popover-open')) return null;
+    const target = document.querySelector<SVGSVGElement>('.pi-sidebar .pa-brand svg')?.getBoundingClientRect();
+    return target && target.width > 0 && target.left >= 0 ? target : null;
+  }
+  function pose(ms: number, rail: DOMRect | null) {
     const w = innerWidth, h = innerHeight;
     const edge = 2;
     // Two thirds of each original linear dimension. Leave room for the
@@ -47,15 +53,7 @@ function artwork(stage: HTMLElement, reduced: boolean) {
     const recoil = ease(release, rebound, ms);
     const tilt = ease(84, contact, ms) - recoil;
     const hit = 26.2 * tilt - 2.8 * (recoil - ease(rebound, 532, ms));
-    // Lift the two small drops clear of the letter as the rim makes contact.
-    small.setAttribute('transform', `translate(${112 * tilt} ${-9 * tilt})`);
-    tall.setAttribute('transform', `translate(${110 * tilt} ${-32 * tilt})`);
-
     const progress = ease(shrink, dock, ms);
-    const target = ms >= shrink && !stage.matches(':popover-open')
-      ? document.querySelector<SVGSVGElement>('.pi-sidebar .pa-brand svg')?.getBoundingClientRect() : null;
-    if (ms >= shrink && flyToRail === undefined) flyToRail = !!target && target.width > 0 && target.left >= 0;
-    const rail = flyToRail && target && target.width > 0 && target.left >= 0 ? target : null;
     const centre = w / 2;
     const baseY = h / 2;
     const endY = rail ? rail.top + rail.height / 2 : baseY;
@@ -73,28 +71,56 @@ function artwork(stage: HTMLElement, reduced: boolean) {
     // upright logo the body is 4.76 SVG units below its rotation centre.
     const y = mix(baseY - size * (4.76 / 1024) * (1 - tilt), endY, progress);
     const ty = mix(baseY + .3 * scale, endY, progress);
-    if (reduced) {
-      // A centred still mark, without two disconnected pieces at the edges.
-      const start = (w - size * .77 - ink.width * scale) / 2;
-      cup.style.transform = `translate(${start + size * handle - 16.5}px,${baseY - 16.5}px) scale(${size / 33})`;
-      word.style.transform = `translate(${start + size * .77}px,${ty - 16.5}px) scale(${scale})`;
-      return;
-    }
-    cup.style.transform = `translate(${x - 16.5}px,${y - 16.5}px) rotate(${hit}deg) scale(${side / 33})`;
-    word.style.transform = `translate(${tx}px,${ty - 16.5}px) scale(${textScale})`;
+    const start = (w - size * .77 - ink.width * scale) / 2;
     const fade = stage.dataset.ready && !rail ? 1 - ease(635, 857, ms) : 1;
-    cup.style.opacity = word.style.opacity = String(fade);
-    paper.style.opacity = String(rail ? 1 - ease(871, duration, ms) : fade);
+    return [
+      { transform: reduced
+        ? `translate(${start + size * handle - 16.5}px,${baseY - 16.5}px) scale(${size / 33})`
+        : `translate(${x - 16.5}px,${y - 16.5}px) rotate(${hit}deg) scale(${side / 33})`, opacity: fade },
+      { transform: reduced
+        ? `translate(${start + size * .77}px,${ty - 16.5}px) scale(${scale})`
+        : `translate(${tx}px,${ty - 16.5}px) scale(${textScale})`, opacity: fade },
+      // Lift both drops clear of the letter as the rim makes contact.
+      { transform: `translate(${112 * tilt}px,${-9 * tilt}px)` },
+      { transform: `translate(${110 * tilt}px,${-32 * tilt}px)` },
+      { opacity: rail ? 1 - ease(871, duration, ms) : fade },
+    ];
+  }
+
+  const parts = [cup, word, small, tall, paper];
+  function paint(ms: number) {
+    const rail = ms >= shrink ? landing() : null;
+    const styles = pose(ms, rail);
+    parts.forEach((part, i) => Object.assign(part.style, styles[i]));
     stage.style.color = ms >= dock && rail ? 'var(--pi-ink)' : '';
-  };
+  }
+
+  // Submit the complete path in one paint. Chromium can keep presenting the
+  // transforms and opacity even while React or a synchronous task occupies JS.
+  function animate(existing: Animation[]) {
+    const rail = landing();
+    const times = new Set<number>(Object.values(launchTiming));
+    for (let ms = 0; ms < duration; ms += 12) times.add(ms);
+    const samples = [...times].sort((a, b) => a - b).map(ms => ({ offset: ms / duration, styles: pose(ms, rail) }));
+    return parts.map((part, i) => {
+      const keys = samples.map(({ offset, styles }) => ({ offset, ...styles[i] }));
+      const player = existing[i];
+      if (!player) return part.animate(keys, { duration, fill: 'both' });
+      // Keep the compositor's start time. After a long task JS may still
+      // observe an earlier frame than the one already on the display.
+      (player.effect as KeyframeEffect).setKeyframes(keys);
+      return player;
+    });
+  }
+  return { paint, animate };
 }
 
 let draw: ((ms: number) => void) | undefined;
-let play: (() => void) | undefined;
+let play: ((visible: boolean) => void) | undefined;
 export function paintLaunch(ms: number) { draw?.(ms); }
-export function playLaunch() { play?.(); }
+export function playLaunch(visible = true) { play?.(visible); }
 
-export function prepareLaunch(theme: string) {
+export function prepareLaunch(theme: string, onFinish?: () => void) {
   const stage = document.getElementById('friend-launch');
   if (!stage?.hidden || location.search || window !== window.top) return;
   if (theme === 'dark' || theme === 'light') document.documentElement.dataset.theme = theme;
@@ -102,18 +128,34 @@ export function prepareLaunch(theme: string) {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const controller = new AbortController();
   const { signal } = controller;
-  let frame = 0, elapsed = 0;
-  function end() {
+  let frame: number | undefined, previous: number | undefined;
+  let shown = false, elapsed = 0, frames = 0, maxGap = 0, pauses = 0;
+  const scene = artwork(stage, reduced.matches);
+  let players: Animation[] = [];
+  const cancel = () => {
+    for (const player of players) player.cancel();
+    players = [];
+  };
+  function refresh() {
+    if (signal.aborted) return;
+    if (players.length) scene.animate(players);
+    else scene.paint(elapsed);
+  }
+  function end(reason: 'complete' | 'input' | 'error' | 'reduced-motion', input?: string) {
     if (signal.aborted) return;
     controller.abort();
-    cancelAnimationFrame(frame);
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    cancel();
     draw = play = undefined;
     stage!.remove();
-    performance.mark('friend-launch-finish');
+    performance.mark('friend-launch-finish', {
+      detail: { reason, input, elapsedMs: elapsed, frames, maxGapMs: maxGap, pauses },
+    });
+    onFinish?.();
   }
   // Never cancel the input itself. Both pointer targets and focus belong to React.
   for (const name of ['pointerdown', 'keydown', 'wheel', 'beforeinput', 'paste'])
-    window.addEventListener(name, end, { capture: true, passive: true, signal });
+    window.addEventListener(name, () => end('input', name), { capture: true, passive: true, signal });
   // First-run Personal opens its welcome form in the browser's top layer.
   // Keep this same inert artwork above that form without moving its focus.
   document.addEventListener('beforetoggle', event => {
@@ -123,29 +165,60 @@ export function prepareLaunch(theme: string) {
       if (signal.aborted || !intro.matches(':modal') || stage.matches(':popover-open')) return;
       stage.popover = 'manual';
       stage.showPopover();
+      refresh();
     });
   }, { capture: true, signal });
-  stage.addEventListener('launch-error', end, { signal });
+  stage.addEventListener('launch-error', () => end('error'), { signal });
   stage.addEventListener('launch-ready', () => {
-    if (reduced.matches || elapsed >= duration) end();
+    if (reduced.matches) end('reduced-motion');
+    else if (elapsed >= duration) end('complete');
+    else if (players.length) refresh();
   }, { signal });
-  reduced.addEventListener('change', end, { signal });
-  draw = artwork(stage, reduced.matches);
+  reduced.addEventListener('change', () => end('reduced-motion'), { signal });
+  draw = scene.paint;
   draw(0);
-  window.addEventListener('resize', () => draw?.(elapsed), { signal });
+  window.addEventListener('resize', refresh, { signal });
   if (reduced.matches) return;
-  play = () => {
-    play = undefined;
-    frame = requestAnimationFrame(start => {
-      performance.mark('friend-launch-start');
-      const tick = (now: number) => {
-        elapsed = Math.min(duration, now - start);
-        draw?.(elapsed);
-        if (elapsed < duration) frame = requestAnimationFrame(tick);
-        else if (stage.dataset.ready) end();
-      };
-      tick(start);
-    });
+  function tick(now: number) {
+    frame = undefined;
+    if (!shown || document.hidden || signal.aborted) {
+      previous = undefined;
+      return;
+    }
+    if (frames === 0) performance.mark('friend-launch-start');
+    frames++;
+    const gap = previous === undefined ? 0 : Math.max(0, now - previous);
+    previous = now;
+    maxGap = Math.max(maxGap, gap);
+    const next = players.length
+      ? players[0].playState === 'finished' ? duration : Number(players[0].currentTime ?? elapsed)
+      : elapsed + Math.min(gap, maxFrameStep);
+    if (!elapsed && next > 0) performance.mark('friend-launch-motion');
+    elapsed = Math.min(duration, next);
+    if (!players.length || elapsed >= dock) scene.paint(elapsed);
+    if (elapsed < duration) frame = requestAnimationFrame(tick);
+    else if (stage!.dataset.ready) end('complete');
+  }
+  // The main window disables background throttling for voice. Check both
+  // native and document visibility before consuming display time.
+  function syncVisibility() {
+    if (!shown || document.hidden) {
+      if (frame !== undefined) {
+        cancelAnimationFrame(frame);
+        pauses++;
+      }
+      frame = previous = undefined;
+      for (const player of players) if (player.playState === 'running') player.pause();
+    } else if (frame === undefined && elapsed < duration) {
+      if (!players.length && typeof stage!.animate === 'function') players = scene.animate([]);
+      else for (const player of players) if (player.playState === 'paused') player.play();
+      frame = requestAnimationFrame(tick);
+    }
+  }
+  document.addEventListener('visibilitychange', syncVisibility, { signal });
+  play = visible => {
+    shown = visible;
+    syncVisibility();
   };
 }
 

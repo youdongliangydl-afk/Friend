@@ -6,16 +6,20 @@ import { widgetURL, widgetLimit, widgetProbe } from './widget';
 const launchTheme = process.argv.find(arg => arg.startsWith('--friend-launch='))?.split('=')[1];
 if (launchTheme && window === window.top && !location.search) {
   let shown = false;
-  ipcRenderer.once('pi:playLaunch', () => {
-    shown = true;
-    playLaunch();
-  });
+  const visibility = (_event: unknown, visible = true) => {
+    shown = visible;
+    playLaunch(visible);
+  };
+  const detach = () => {
+    ipcRenderer.removeListener('pi:playLaunch', visibility);
+    ipcRenderer.send('pi:launchFinished');
+  };
+  ipcRenderer.on('pi:playLaunch', visibility);
   document.addEventListener('readystatechange', () => {
     const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
-    if (!nav || nav.type === 'navigate') {
-      prepareLaunch(launchTheme);
-      if (shown) playLaunch();
-    }
+    if (nav && nav.type !== 'navigate') return detach();
+    prepareLaunch(launchTheme, detach);
+    if (shown) playLaunch();
   }, { once: true });
 }
 const invoke = (name: string, ...args: unknown[]) => ipcRenderer.invoke('pi:' + name, ...args);
