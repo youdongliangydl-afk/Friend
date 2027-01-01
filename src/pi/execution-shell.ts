@@ -33,9 +33,11 @@ function copyFrame(frame: Frame): Frame {
   return { cwd: frame.cwd, variables: new Map(frame.variables) };
 }
 
-function identity(path: string): string {
+function identity(path: string, role: 'source' | 'cwd' = 'source'): string {
   try {
     const stat = lstatSync(path, { bigint: true });
+    if (role === 'cwd' && stat.isDirectory())
+      return [stat.dev, stat.ino, stat.birthtimeNs, stat.mode, stat.uid, stat.gid].join(':');
     return [stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
   } catch {
     return 'missing';
@@ -880,7 +882,7 @@ export function inspectShell(command: string, cwd: string, options?: {
   const directory = physicalDirectory(cwd);
   const root = options?.workspace ? physicalDirectory(options.workspace) : directory;
   const state: Inspection = {
-    root, effects: [], sources: new Map([[directory, identity(directory)]]),
+    root, effects: [], sources: new Map(),
     content: new Map(), cache: new Map(), written: new Map(), replacements: new Map(),
     globMatches: new Map(), entriesRemaining: 2048, active: new Set(), budget: 2 * maxSourceBytes,
   };
@@ -892,6 +894,10 @@ export function inspectShell(command: string, cwd: string, options?: {
   walk(command, { cwd: directory, variables }, state);
   if (state.replacements.size >= broadOverwriteTargetCount) overwrite(state, Array.from(state.replacements.values()).sort());
   const effects = Array.from(new Map(state.effects.map(effect => [JSON.stringify(effect), effect])).values());
+  // A sibling job writing a file changes the directory timestamps, not the
+  // working directory. Keep full versions for scripts, targets and effects.
+  if (!state.sources.has(directory))
+    state.sources.set(directory, identity(directory, state.sources.size || effects.length ? 'source' : 'cwd'));
   const temp = options?.portableTemp && tmpdir ? resolve(tmpdir) : undefined;
   const withinProject = (path: string) => {
     if (temp && (path === temp || path.startsWith(temp + '/'))) return '$TMPDIR/' + relative(temp, path);
