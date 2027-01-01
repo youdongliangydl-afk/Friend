@@ -20,7 +20,11 @@ test('036 Personal views observe the same live call and separate hiding from han
       const view=window.overlayView={open:true,generation:1,owner:'owner',draft:'',messages:[],shortcut:'Alt+Space'};
       const ipc={
         voiceEvent(fn){window.signal=fn;return ()=>{window.signal=undefined}},
-        async personalVoice(request){requests.push(request);return {}},
+        async personalVoice(request){
+          requests.push(request);
+          if(request.op==='approval'&&window.respond)return window.respond();
+          return {};
+        },
       };
       if(window.overlay){
         window.friendCompanionWindow={...ipc,
@@ -38,7 +42,15 @@ test('036 Personal views observe the same live call and separate hiding from han
         mountCompanionWindow();
       }else{
         window.friendPi=ipc;
+        window.mainRenders=0;
+        window.meterPaints=0;
+        const clear=CanvasRenderingContext2D.prototype.clearRect;
+        CanvasRenderingContext2D.prototype.clearRect=function(...args){
+          if(this.canvas.classList.contains('pv-wave'))window.meterPaints++;
+          return clear.apply(this,args);
+        };
         function Main(){
+          window.mainRenders++;
           const [scopeKey,setScopeKey]=useState('');
           window.setScopeKey=setScopeKey;
           window.scopeKeyForTest=scopeKey;
@@ -136,11 +148,79 @@ test('036 Personal views observe the same live call and separate hiding from han
       await signal(page,approval);
       await page.getByText(approval.approval.label).waitFor();
     }
+    const nextTick=async()=>{
+      const label=await readTime(main);
+      await main.waitForFunction(t=>document.querySelector('time')?.textContent!==t,label);
+    };
+    await nextTick();
+    await nextTick();
+    const activity=()=>main.evaluate('[mainRenders,meterPaints]') as Promise<number[]>;
+    const idle=await activity();
+    await nextTick();
+    assert.deepEqual(await activity(),idle,'a silent approval tick should update only its clock');
+    await signal(main,{...identity,type:'level',level:.6});
+    await main.waitForFunction('meterPaints>'+idle[1]);
+    assert.equal((await activity())[0],idle[0]);
     await overlay.getByRole('button',{name:'取消',exact:true}).click();
     assert(await overlay.evaluate("requests.some(r=>r.op==='approval'&&r.token==='shared-call'&&r.approvalId==='delete-36'&&r.decision==='deny')"));
     for(const page of [main,overlay]){
       await signal(page,{...identity,type:'approval'});
       await page.getByText(approval.approval.label).waitFor({state:'hidden'});
+    }
+    // A click can lose to the same spoken decision before the final transcript,
+    // or return after the decision card has gone. Neither owns the call caption.
+    for(const page of [main,overlay]){
+      await page.bringToFront();
+      const caption=page.locator(page===main?'.pv-caption':'.companion-overlay-caption');
+      const accept=page.getByRole('button',{name:'永久删除',exact:true});
+      const finish={...identity,type:'approval',settledId:'host-36'};
+      const result={...interim,mode:'speaking',label:'助理在说',subtitle:'已永久删除 36 份旧版导出。'};
+      const show=async(id:string)=>{
+        await signal(page,{...approval,approval:{...approval.approval,id,pendingId:'host-36'}});
+        await signal(page,{...interim,subtitle:'允许。'});
+        await accept.waitFor();
+      };
+      await show('settling');
+      await page.evaluate("window.respond=()=>Promise.reject(Error('操作已变化'))");
+      await accept.click();
+      await page.waitForFunction("requests.some(r=>r.approvalId==='settling')");
+      await signal(page,finish);
+      await signal(page,result);
+      await accept.waitFor({state:'hidden'});
+      await caption.waitFor();
+      assert.match(await caption.innerText(),/已永久删除/);
+      assert.equal(await page.getByText('操作已变化',{exact:true}).count(),0);
+
+      await show('busy');
+      await page.evaluate("window.respond=()=>({approvalBusy:true})");
+      await accept.click();
+      assert.equal(await accept.isEnabled(),true);
+      assert.match(await caption.innerText(),/允许/);
+      assert.equal(await page.getByText('操作已变化',{exact:true}).count(),0);
+
+      await page.evaluate("window.respond=()=>new Promise((_,reject)=>window.rejectOld=reject)");
+      await accept.click();
+      await page.waitForFunction("typeof window.rejectOld==='function'");
+      await signal(page,finish);
+      await signal(page,result);
+      await accept.waitFor({state:'hidden'});
+      await page.evaluate("window.rejectOld(Error('操作已变化'))");
+      await page.evaluate(()=>new Promise<void>(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r()))));
+      assert.match(await caption.innerText(),/已永久删除/);
+      assert.equal(await page.getByText('操作已变化',{exact:true}).count(),0);
+
+      await show('current');
+      await signal(page,waiting);
+      await page.evaluate("window.respond=()=>Promise.reject(Error('当前操作不可用'))");
+      await accept.click();
+      await page.getByText('当前操作不可用',{exact:true}).waitFor();
+      assert.equal(await accept.isEnabled(),true);
+      await show('revision');
+      await page.getByText('当前操作不可用',{exact:true}).waitFor({state:'hidden'});
+      await signal(page,{...identity,type:'approval'});
+      await signal(page,{...interim,mode:'listening',label:'我在听',subtitle:'操作已变化'});
+      await caption.filter({hasText:'操作已变化'}).waitFor();
+      await signal(page,{...interim,mode:'listening',label:'我在听',subtitle:undefined});
     }
     await main.getByRole('button',{name:'结束通话'}).click();
     assert(await main.evaluate("requests.some(r=>r.op==='finish'&&r.token==='shared-call')"));

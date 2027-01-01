@@ -1,13 +1,25 @@
 import { useId, useRef, useState } from 'react';
-import type { VoiceActionRequest, VoiceSignal } from '../personal-voice-contract';
+import type { VoiceActionRequest, VoiceControlsResult, VoiceSignal } from '../personal-voice-contract';
 import './voice-prompt.css';
 
 export type CallApproval = NonNullable<Extract<VoiceSignal, {type:'approval'}>['approval']>;
 type ApprovalDecision = Extract<VoiceActionRequest, {op:'approval'}>['decision'];
 
+// A rejected IPC reply belongs to the card that submitted it. A later call,
+// a revised scope and a completed decision all have their own presentation.
+export function useCallApproval() {
+  const [view, setView] = useState<{approval?:CallApproval; error?:string}>({});
+  function setApproval(approval?:CallApproval) { setView({approval}); }
+  function approvalError(error?:string) {
+    setView(current => current.approval && current.approval === view.approval
+      ? {...current, error} : current);
+  }
+  return {...view, setApproval, approvalError};
+}
+
 export function VoiceApprovalCard({ approval, decide }: {
   approval: CallApproval;
-  decide: (approvalId:string, decision:ApprovalDecision) => Promise<void>;
+  decide: (approvalId:string, decision:ApprovalDecision) => Promise<VoiceControlsResult | void>;
 }) {
   const title = useId();
   const scope = useId();
@@ -17,8 +29,11 @@ export function VoiceApprovalCard({ approval, decide }: {
     if (sending.current) return;
     sending.current = true;
     setPending(true);
-    try { await decide(approval.id, decision); }
-    catch { sending.current = false; setPending(false); }
+    try {
+      if (!(await decide(approval.id, decision))?.approvalBusy) return;
+    } catch { /* The owning view reports errors while this card is current. */ }
+    sending.current = false;
+    setPending(false);
   }
   return <section className="voice-approval" aria-labelledby={title} aria-describedby={scope}>
     <div role="status">

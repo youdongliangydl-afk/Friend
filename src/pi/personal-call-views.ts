@@ -1,5 +1,5 @@
 import type { VoiceActionRequest, VoiceControlsResult, VoiceSignal } from './personal-voice-contract';
-import { PersonalVoiceService } from './personal-voice-service';
+import { PersonalVoiceService, VoiceAnswerPending } from './personal-voice-service';
 
 type Surface = 'main' | 'overlay';
 type Host = ConstructorParameters<typeof PersonalVoiceService>[0];
@@ -108,6 +108,10 @@ export class PersonalCallViews {
       }
     }
     if (a.op === 'start') endpoint.starting?.();
-    return this.service.command(a);
+    try { return await this.service.command(a); }
+    catch (error) {
+      if (error instanceof VoiceAnswerPending) return {approvalBusy:true};
+      throw error;
+    }
   }
 }

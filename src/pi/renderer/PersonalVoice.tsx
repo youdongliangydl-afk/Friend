@@ -1,11 +1,11 @@
-import { watchCallClock } from './voice-clock';
+import { VoiceClock } from './VoiceClock';
 import type { View } from '../shared';
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { VoiceActionRequest,VoiceSignal,VoiceReference,VoiceControlsResult,VoiceInvitationTarget } from '../personal-voice-contract';
 import type { DeliveryReaderHandle } from './DeliveryReader';
 import type { ReaderEntry } from './delivery-reader';
 import { VoicePrompt, returnToDraft } from './VoicePrompt';
-import { VoiceApprovalCard, type CallApproval } from './VoiceApprovalCard';
+import { VoiceApprovalCard, useCallApproval } from './VoiceApprovalCard';
 import { VoiceCaption } from './VoiceCaption';
 import './personal-voice.css';
 import './voice-reading.css';
@@ -35,7 +35,6 @@ function Glyph({icon}:{icon:keyof typeof paths}){
 function message(error:unknown){
   return error instanceof Error ? error.message.split('Error: ').at(-1)?.slice(0,130) : '通话暂时不可用。';
 }
-function timeLabel(seconds:number){return String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0')}
 
 export function usePersonalVoice(opts:Options) {
   const latest=useRef(opts);latest.current=opts;
@@ -47,7 +46,7 @@ export function usePersonalVoice(opts:Options) {
   const [lookup,checking]=useState<{ticket:string;title:string}>();
   const [reader,setReader]=useState<ReaderEntry>();
   const [state,set]=useState<UIState>();
-  const [approval,setApproval]=useState<CallApproval>();
+  const {approval,setApproval,error:decisionError,approvalError}=useCallApproval();
   const [settled,setSettled]=useState<{ownerId:string;id:string}>();
   const [manual,setManual]=useState('');
   const [error,fail]=useState('');
@@ -60,7 +59,6 @@ export function usePersonalVoice(opts:Options) {
   const reference=()=>invitationCall.current||(omitted.current&&omitted.current===latest.current.scopeKey) ? {} : joinedReference.current ?? latest.current.scope();
   const level=useRef(0);
   const [startAt,setStartAt]=useState(0);
-  const [seconds,elapsed]=useState(0);
   const [retry,retryText]=useState('');
   const scope=(base=reference())=>{
     if(invitationCall.current||!reader || (base.fileRef && base.taskId===reader.taskId &&
@@ -103,7 +101,7 @@ export function usePersonalVoice(opts:Options) {
         joinedReference.current=e.reference;
         invitationCall.current=e.invitation;
         setNotice(false);setInvitation(undefined);fail('');
-        setStartAt(e.startedAt);elapsed(Math.max(0,Math.floor((Date.now()-e.startedAt)/1000)));
+        setStartAt(e.startedAt);
         return;
       }
       const keys=current.current;
@@ -178,10 +176,6 @@ export function usePersonalVoice(opts:Options) {
     }
   },[opts.scopeKey,reader]);
   useEffect(()=>{
-    if(!active||!startAt)return;
-    return watchCallClock(startAt,elapsed);
-  },[active,startAt]);
-  useEffect(()=>{
     if(!focus)return;
     const exit=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();setFocus(false)}};
     window.addEventListener('keydown',exit,true);return ()=>window.removeEventListener('keydown',exit,true);
@@ -199,7 +193,7 @@ export function usePersonalVoice(opts:Options) {
     const token=crypto.randomUUID();
     const keys=current.current={ownerId,token,observer:ticket};
     invitationCall.current=!!invitation;
-    fail('');setNotice(false);setInvitation(undefined);setApproval(undefined);setStartAt(Date.now());elapsed(0);setFocus(false);
+    fail('');setNotice(false);setInvitation(undefined);setApproval(undefined);setStartAt(Date.now());setFocus(false);
     set({...keys,type:'state',mode:'starting',label:'正在接通'});
     try{
       await window.friendPi.personalVoice({...keys,op:'start',...(invitation?{invitation}:{reference:getScope.current()})});
@@ -225,13 +219,13 @@ export function usePersonalVoice(opts:Options) {
       void window.friendPi.personalVoice({...keys,op:'navigated',ticket:lookup.ticket,result:'cancelled'}).catch(()=>{});
     },
   } : undefined;
-  return {state,active,manual,focus,error,notice,invitation,retry,level,seconds,call,draft,privateStep:opts.privateStep,approval,...(settled&&{settled}),
-    async decideApproval(approvalId:string, decision:'allow'|'deny') {
+  return {state,active,manual,focus,error:decisionError||error,notice,invitation,retry,level,startAt,call,draft,privateStep:opts.privateStep,approval,...(settled&&{settled}),
+    async decideApproval(approvalId:string, decision:'allow'|'deny'):Promise<VoiceControlsResult|void> {
       const keys=current.current;
-      if (!keys || approval?.id !== approvalId || !document.hasFocus()) return;
-      fail('');
-      try { await window.friendPi.personalVoice({...keys,op:'approval',approvalId,decision}); }
-      catch (e) { if(keys===current.current)fail(message(e)??'请重试'); throw e; }
+      if (!keys || approval?.id !== approvalId || !document.hasFocus()) return {approvalBusy:true};
+      approvalError();
+      try { return await window.friendPi.personalVoice({...keys,op:'approval',approvalId,decision}); }
+      catch (e) { if(keys===current.current)approvalError(message(e)??'请重试'); throw e; }
     },
     ...(opening && {opening}),
     revealChat() { latest.current.reader.current?.close(); setFocus(false); },
@@ -253,6 +247,7 @@ export type CallModel=ReturnType<typeof usePersonalVoice>;
 function Meter({call,big}:{call:CallModel;big:boolean}){
   const canvas=useRef<HTMLCanvasElement>(null);
   const speaking=call.state?.mode==='speaking';
+  const waiting=!big&&!!call.approval&&call.state?.mode==='waiting';
   useEffect(()=>{
     const c=canvas.current;if(!c)return;
     const ctx=c.getContext('2d');if(!ctx)return;
@@ -270,7 +265,8 @@ function Meter({call,big}:{call:CallModel;big:boolean}){
       return gradient;
     };
     let color=colors();
-    const repaint=()=>{color=colors()};
+    let painted=-1;
+    const repaint=()=>{color=colors();painted=-1};
     window.addEventListener('friend:palette',repaint);
     let frame=0,prev=0,volume=0;
     function paint(t:number){
@@ -281,6 +277,10 @@ function Meter({call,big}:{call:CallModel;big:boolean}){
       const phase=reduce?0:t/180;
       const amp=speaking?.74+.2*Math.sin(phase):Math.min(1,.09+Math.sqrt(call.level.current)*1.2);
       volume+=.34*(amp-volume);
+      // Keep the live meter responsive without continuously repainting
+      // sub-pixel fluctuations while the user considers a decision.
+      if(waiting&&volume<.14&&Math.abs(painted-volume)<.012) return;
+      painted=volume;
       ctx.clearRect(0,0,w,h);ctx.strokeStyle=color;ctx.lineCap='round';
       for(let j=0;j<(big?13:16);j++){
         ctx.beginPath();
@@ -300,7 +300,7 @@ function Meter({call,big}:{call:CallModel;big:boolean}){
       }
     }
     frame=requestAnimationFrame(paint);return ()=>{cancelAnimationFrame(frame);window.removeEventListener('friend:palette',repaint)};
-  },[big,speaking,call.level]);
+  },[big,speaking,waiting,call.level]);
   return <canvas className={big?'pv-large':'pv-wave'} width={big?1000:160} height={big?300:64} ref={canvas} aria-hidden/>;
 }
 
@@ -387,7 +387,7 @@ function VoiceContent({call,floating}:{call:CallModel;floating:boolean}){
     <div className="pv-row">
       {muted||busy?<Glyph icon="muted"/>:<Meter call={call} big={false}/>}
       {state.mode==='waiting' && !big && !floating && <span hidden className="pv-request-wave"><Glyph icon="wave"/></span>}
-      <strong>{call.approval&&!busy&&!muted&&state.mode!=='transcribing'&&state.label!=='请再说一次'?'等你确认':state.mode==='waiting'&&state.label==='已提交'?'处理中':state.label}</strong><time>{timeLabel(call.seconds)}</time>
+      <strong>{call.approval&&!busy&&!muted&&state.mode!=='transcribing'&&state.label!=='请再说一次'?'等你确认':state.mode==='waiting'&&state.label==='已提交'?'处理中':state.label}</strong><VoiceClock startedAt={call.startAt}/>
       {!big && controls}
     </div>
     {!big&&!floating&&<div data-freefall-status=""/>}

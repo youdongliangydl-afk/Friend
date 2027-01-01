@@ -4,12 +4,15 @@ import test, { type TestContext } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
 import { PersonalCallViews } from '../src/pi/personal-call-views';
 import type { ContinuousAudioEvent } from '../src/pi/continuous-audio';
+import type { VoiceApproval } from '../src/pi/execution-approval';
 import type { VoiceSignal } from '../src/pi/personal-voice-contract';
 
 type Surface='main'|'overlay';
 type Control='mute'|'resume'|'finish'|'close';
 
-function fixture(t:TestContext) {
+function fixture(t:TestContext, approval=false) {
+  let pending:VoiceApproval|undefined;
+  const decisions:boolean[]=[],prompts:string[]=[],applied:number[]=[];
   let owner:string=randomUUID();
   let locked=false,work=false;
   let audio!:(event:ContinuousAudioEvent)=>void;
@@ -20,13 +23,28 @@ function fixture(t:TestContext) {
     blocked:()=>work,
     ended:()=>count.ended++,
     messages:()=>[],
-    send:turn=>sent.push(turn.text),
+    send:turn=>{
+      sent.push(turn.text);
+      if(approval)pending={pendingId:'one-review',actionId:'one-action',requestId:turn.requestId,
+        version:'v36',expiresAt:Date.now()+5000,target:'旧版导出',consequence:'永久删除',count:36,unit:'份文件'};
+    },
+    actionTurn:approval?async()=>undefined:undefined,
+    approval:approval?{
+      pending:scope=>pending&&scope.requestIds.has(pending.requestId)?pending:undefined,
+      decide(_scope,item,allow){
+        if(item!==pending)return 'expired';
+        pending=undefined;
+        decisions.push(allow);applied.push(item.count!);
+        return allow?'accepted':'rejected';
+      },
+      revoke(){pending=undefined;},
+    }:undefined,
     device:emit=>{
       audio=emit;count.created++;
       return {async start(){},async finish(){},async resume(){count.resumed++;},
-        mute(){count.muted++;},close(){count.closed++;},stopSpeaking(){},speak(){}};
+        mute(){count.muted++;},close(){count.closed++;},stopSpeaking(){},speak(text,review){if(review)prompts.push(text);}};
     },
-  },4);
+  },approval?undefined:4);
   t.after(()=>calls.service.close());
   function view(surface:Surface,user=owner) {
     const observer=randomUUID(), signals:VoiceSignal[]=[];
@@ -36,6 +54,7 @@ function fixture(t:TestContext) {
     return {observer,signals,endpoint,joined,
       observe:()=>calls.command(surface,{ownerId:user,token:observer,op:'observe'},endpoint),
       start:()=>calls.command(surface,{ownerId:user,token:randomUUID(),observer,op:'start'},endpoint),
+      decide:(approvalId:string,decision:'allow'|'deny'='allow')=>calls.command(surface,{ownerId:user,token:joined()!.token,observer,op:'approval',approvalId,decision},endpoint),
       control:(op:Control,token?:string)=>calls.command(surface,{ownerId:user,token:token??joined()!.token,observer,op},endpoint),
       detach:()=>calls.command(surface,{ownerId:user,token:observer,op:'detach'},endpoint),
       focus:(value:boolean)=>{focused=value;},
@@ -43,7 +62,9 @@ function fixture(t:TestContext) {
       state:()=>signals.findLast(event=>event.type==='state'),
     };
   }
-  return {calls,count,sent,view,input:(event:ContinuousAudioEvent)=>audio(event),
+  return {calls,count,sent,view,decisions,prompts,applied,revise:(replace=false)=>{
+      pending={...pending!,version:'v12',count:12,...(replace&&{pendingId:'second-review',actionId:'second-action'})};
+    },input:(event:ContinuousAudioEvent)=>audio(event),
     work:(value:boolean)=>{work=value;},
     lock(){locked=true;calls.service.close();},
     switchAccount(){calls.service.close();owner=randomUUID();locked=false;},
@@ -202,3 +223,134 @@ test('036-V a spoken navigation is delivered to one visible view',async t=>{
   assert.equal(overlay.signals.filter(e=>e.type==='navigate').length,1);
   assert.equal(f.count.created,1);
 });
+
+
+async function pendingDecision(t:TestContext,first:Surface){
+  t.mock.timers.enable({apis:['setTimeout','setInterval']});
+  const f=fixture(t,true), origin=f.view(first), other=f.view(first==='main'?'overlay':'main');
+  await origin.observe();await origin.start();await other.observe();
+  const advance=async(ms:number)=>{
+    t.mock.timers.tick(ms);
+    await new Promise<void>(r=>setImmediate(r));
+  };
+  const final=(text:string)=>f.input({type:'final',id:randomUUID(),text,approvalSafe:true});
+  const played=()=>{
+    f.input({type:'speaking',active:true});
+    f.input({type:'speaking',active:false,completed:true});
+  };
+  final('永久删除旧版导出里的36份文件。');
+  await advance(720);
+  await advance(110);
+  const latest=(view:typeof origin)=>view.signals.findLast(e=>e.type==='approval')?.approval;
+  const original=latest(origin);
+  assert.ok(original);
+  assert.match(original.label,/36/);
+  assert.equal(original.id,latest(other)?.id);
+  played();
+  f.input({type:'speech'});
+  return {f,origin,other,advance,final,played,latest,original};
+}
+
+for(const first of ['overlay','main'] as const){
+  for(const tail of ['允许','不同意','只删上个月的','旧按钮','静音段','再次开口'] as const){
+    test('036-V '+first+' a new decision waits for its own answer · '+tail,async t=>{
+      const {f,origin,other,advance,final,played,latest,original}=await pendingDecision(t,first);
+      const words=tail==='允许'?'允许':tail==='只删上个月的'?tail:'不同意';
+      if(tail==='再次开口')final('允许。');
+      else f.input({type:'partial',text:words});
+      f.revise(true);
+      if(tail==='旧按钮')await assert.rejects(other.decide(original.id),/操作已变化/);
+      if(tail==='静音段'||tail==='再次开口'){
+        if(tail==='再次开口')f.input({type:'speech'});
+        f.input({type:'silence'});
+      }else{
+        await advance(320);
+        assert.equal(latest(origin)?.pendingId,'second-review');
+        assert.equal(f.prompts.length,1,'must wait for the decoder to finish before playing 12');
+        f.input({type:'partial',text:words});
+        f.input({type:'final',text:words+'。',id:randomUUID(),approvalSafe:tail!=='不同意'});
+      }
+      await advance(1000);
+      assert.equal(f.prompts.length,2);
+      assert.match(f.prompts[1],/12/);
+      assert.equal(latest(origin)?.pendingId,'second-review');
+      assert.equal(latest(origin)?.id,latest(other)?.id);
+      assert.equal(f.sent.length,1);
+      assert.deepEqual(f.decisions,[]);
+      played();
+      const approve=tail==='允许'||tail==='旧按钮';
+      f.input({type:'speech'});
+      final(approve?'允许。':tail==='只删上个月的'?'只删上个月的。':'不同意。');
+      await advance(720);
+      assert.deepEqual(f.decisions,[approve]);
+      assert.deepEqual(f.applied,[12]);
+      assert.equal(f.sent.length,tail==='只删上个月的'?2:1);
+      for(const view of [origin,other])assert.equal(view.signals.filter(e=>e.type==='approval'&&e.settledId==='second-review').length,1);
+    });
+  }
+  for(const trigger of ['旧按钮','轮询','定稿结算','另一笔'] as const){
+    test('036-V '+first+' stale spoken refusal cannot revoke a replacement · '+trigger,async t=>{
+      const {f,origin,other,advance,final,latest,original:old}=await pendingDecision(t,first);
+      final('不同意。');
+      await advance(trigger==='轮询'?10:719);
+      f.revise(trigger==='另一笔');
+      if(trigger==='旧按钮'||trigger==='另一笔')await assert.rejects(other.decide(old.id),/操作已变化/);
+      await advance(1000);
+      const fresh=latest(origin);
+      assert.ok(fresh);
+      assert.match(fresh.label,/12/);
+      assert.notEqual(fresh.id,old.id);
+      assert.equal(fresh.pendingId,trigger==='另一笔'?'second-review':old.pendingId);
+      assert.equal(fresh.id,latest(other)?.id);
+      await assert.rejects(other.decide(old.id,'deny'),/操作已变化/);
+      assert.equal(latest(other)?.id,fresh.id);
+      assert.deepEqual(f.decisions,[]);
+      await origin.decide(fresh.id,'deny');
+      assert.deepEqual(f.decisions,[false]);
+      assert.equal(f.sent.length,1);
+    });
+  }
+  for(const outcome of ['允许','不允许','改口','点击取消','已执行再取消','版本变更','变更后取消'] as const){
+    test('036-V '+first+' speech and a competing click · '+outcome,async t=>{
+      const {f,origin,other,advance,final,original}=await pendingDecision(t,first);
+      const changed=outcome==='版本变更'||outcome==='变更后取消';
+      const cancel=outcome==='点击取消'||outcome==='变更后取消';
+      const spoken=outcome==='不允许'?'不允许':outcome==='改口'?'只删上个月的':'允许';
+      f.input({type:'partial',text:spoken});
+      if(!cancel)assert.deepEqual(await other.decide(original.id),{approvalBusy:true});
+      assert.equal(other.state()?.mode,'transcribing');
+      assert.deepEqual(f.decisions,[]);
+      final(spoken+'。');
+      await advance(719);
+      assert.deepEqual(f.decisions,[]);
+      if(changed){
+        f.revise();
+        await assert.rejects(other.decide(original.id,cancel?'deny':'allow'),/操作已变化/);
+        assert.equal(other.state()?.subtitle,'操作已变化');
+        assert.equal(origin.state()?.subtitle,'操作已变化');
+      }else if(cancel){
+        assert.deepEqual(await other.decide(original.id,'deny'),{});
+        assert.equal(other.state()?.subtitle,'已取消');
+        assert.equal(origin.state()?.subtitle,'已取消');
+        assert.deepEqual(f.decisions,[false]);
+      }else if(outcome!=='已执行再取消'){
+        assert.deepEqual(await other.decide(original.id),{approvalBusy:true});
+      }
+      await advance(1);
+      const expected=changed?[]:[outcome==='允许'||outcome==='已执行再取消'];
+      assert.deepEqual(f.decisions,expected);
+      await assert.rejects(other.decide(original.id,'deny'),/操作已变化/);
+      await assert.rejects(other.decide(original.id),/操作已变化/);
+      await advance(900);
+      assert.deepEqual(f.decisions,expected);
+      if(cancel&&!changed)assert.equal(other.state()?.subtitle,'已取消');
+      if(outcome==='已执行再取消')assert.equal(other.state()?.label,'执行中');
+      assert.equal(f.sent.length,outcome==='改口'?2:1);
+      assert.equal(f.count.created,1);
+      for(const v of [origin,other]){
+        const done=v.signals.filter(e=>e.type==='approval'&&e.settledId==='one-review');
+        assert.equal(done.length,changed?0:1);
+      }
+    });
+  }
+}

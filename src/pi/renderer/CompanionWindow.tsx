@@ -1,4 +1,4 @@
-import { watchCallClock } from './voice-clock';
+import { VoiceClock } from './VoiceClock';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
@@ -18,7 +18,7 @@ import { VoiceCaption } from './VoiceCaption';
 import { canViewOnce, DesktopScope, grantSummary, permissionDeadline, usePermissionExpired } from './DesktopScope';
 import { TicketPermission, TicketResult, TicketReview } from './FreefallTicket';
 import { VoicePrompt } from './VoicePrompt';
-import { VoiceApprovalCard, type CallApproval } from './VoiceApprovalCard';
+import { VoiceApprovalCard, useCallApproval } from './VoiceApprovalCard';
 import './companion-window.css';
 
 const icons = {
@@ -91,11 +91,10 @@ function ReferencePicker({ picker, busy, selectKind, select, choose, cancel, err
 }
 
 const waveHeights = [6, 9, 15, 11, 20, 25, 18, 11, 23, 30, 14, 11, 23, 26, 13, 9, 15, 5];
-function CallPanel({ state, seconds, controls, marker, manual, review, approval }: {
-  state: VoiceState; seconds: number; controls: ReactNode; marker: RefObject<HTMLSpanElement | null>;
+function CallPanel({ state, startAt, controls, marker, manual, review, approval }: {
+  state: VoiceState; startAt: number; controls: ReactNode; marker: RefObject<HTMLSpanElement | null>;
   manual: string; review: ReactNode; approval?: ReactNode;
 }) {
-  const time = String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
   const transcribing = state.mode === 'transcribing';
   const caption = state.subtitle || (transcribing ? '正在转写…' : '');
   return <section className="companion-overlay-call" aria-label="持续语音" data-mode={state.mode}>
@@ -103,7 +102,7 @@ function CallPanel({ state, seconds, controls, marker, manual, review, approval 
       <span className="companion-overlay-meter" ref={marker} aria-hidden="true">
         {waveHeights.map((height, index) => <i key={index} style={{ height }} />)}
       </span>
-      <strong>{approval && state.mode !== 'transcribing' && state.label !== '请再说一次' ? '等你确认' : state.mode === 'listening' ? '通话中' : state.label}</strong><time>{time}</time>
+      <strong>{approval && state.mode !== 'transcribing' && state.label !== '请再说一次' ? '等你确认' : state.mode === 'listening' ? '通话中' : state.label}</strong><VoiceClock startedAt={startAt}/>
       {controls}
     </div>
     {!approval && manual ? <div className="companion-overlay-caption">
@@ -169,12 +168,11 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
   const call = useRef<CallIdentity | undefined>(undefined);
   const observer = useRef<Observer | undefined>(undefined);
   const [voice, setVoice] = useState<VoiceState>();
-  const [approval, setApproval] = useState<CallApproval>();
+  const {approval, setApproval, error:decisionError, approvalError} = useCallApproval();
   const [notice, setNotice] = useState(false);
   const [includeReference, setIncludeReference] = useState(false);
   const [manual, setManual] = useState('');
   const [startAt, setStartAt] = useState(0);
-  const [seconds, setSeconds] = useState(0);
   const meter = useRef<HTMLSpanElement>(null);
   const panel = useRef<HTMLElement>(null);
   const [mode, setMode] = useState<'add'|'dictate'>();
@@ -276,7 +274,6 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
         setNotice(false);
         setError('');
         setStartAt(event.startedAt);
-        setSeconds(Math.max(0, Math.floor((Date.now() - event.startedAt) / 1000)));
         return;
       }
       const identity = call.current;
@@ -357,10 +354,6 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
     node.style.height = '0px';
     node.style.height = Math.min(node.scrollHeight, 158) + 'px';
   }, [draft, picker, mode, active, compact, notice, view.open]);
-  useEffect(() => {
-    if (!active || !startAt) return;
-    return watchCallClock(startAt, setSeconds);
-  }, [active, startAt]);
   useLayoutEffect(() => {
     if (!view.open || active || notice || picker || mode || compact) return;
     input.current?.focus({ preventScroll: true });
@@ -474,7 +467,6 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
     setNotice(false);
     setError('');
     setStartAt(Date.now());
-    setSeconds(0);
     setApproval(undefined);
     setVoice({ ...identity, type: 'state', mode: 'starting', label: '正在接通' });
     try { await bridge.personalVoice({ ...identity, op: 'start', ...(referenceId && { referenceId }) }); }
@@ -505,10 +497,10 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
   async function decideApproval(approvalId:string, decision:'allow'|'deny') {
     const identity = call.current;
     if (!identity || approval?.id !== approvalId || identity.generation !== latest.current.generation ||
-        !document.hasFocus() || privatePause || quiet) return;
-    setError('');
-    try { await bridge.personalVoice({ ...identity, op:'approval', approvalId, decision }); }
-    catch (error) { if (call.current === identity) setError(displayError(error)); throw error; }
+        !document.hasFocus() || privatePause || quiet) return {approvalBusy:true as const};
+    approvalError();
+    try { return await bridge.personalVoice({ ...identity, op:'approval', approvalId, decision }); }
+    catch (error) { if (call.current === identity) approvalError(displayError(error)); throw error; }
   }
 
   function receiveTranscript(text: string) {
@@ -637,13 +629,13 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
         {active && !quiet && <>{openMain}{close}</>}
       </div>
       {approvalCard}
-      {error && <p className="companion-overlay-error" role="alert">{error}</p>}
+      {(decisionError || error) && <p className="companion-overlay-error" role="alert">{decisionError || error}</p>}
     </> : picker ? <ReferencePicker picker={picker} busy={picking} error={error} selectKind={kind => void openPicker(kind)}
       select={id => setPicker(current => current && { ...current, selected: id })} choose={() => {
         if (picker.kind === 'file') void choose({ op: 'pickFile' });
         else if (picker.selected) void choose({ op: 'choose', id: picker.selected });
       }} cancel={() => cancelPicker()} /> : <div className="companion-overlay-body">
-      {error && <p className="companion-overlay-error" role="alert">{error}</p>}
+      {(decisionError || error) && <p className="companion-overlay-error" role="alert">{decisionError || error}</p>}
       {operation?.phase === 'confirm' && (ticket?.stage === 'review' ?
         <TicketReview key={'ticket-review-' + operation.token} operation={operation} allow={rememberTicket => decideTicket({
           op:'allowOperation',token:operation.token,...(rememberTicket && {rememberTicket}),
@@ -665,7 +657,7 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
       </div>}
       {ticketGrant}
       {active && voice ? <>
-        <CallPanel state={voice} seconds={seconds} marker={meter} manual={manual} approval={approvalCard} controls={<>
+        <CallPanel state={voice} startAt={startAt} marker={meter} manual={manual} approval={approvalCard} controls={<>
           {voice.mode === 'reconnect' || voice.mode === 'muted' ? <button type="button" aria-label="恢复通话" onClick={() => void voiceAction('resume')}><Icon name="muted" />恢复</button> :
             <button type="button" aria-label="静音" disabled={voice.mode === 'starting' || voice.mode === 'offline'} onClick={() => void voiceAction('mute')}><Icon name="mic" />静音</button>}
           <button type="button" className="companion-overlay-hang" onClick={() => void voiceAction('finish')}><Icon name="end" />挂断</button>
