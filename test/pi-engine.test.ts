@@ -3398,3 +3398,69 @@ test('wire edit singleton retains per-item approval without granting a multi-edi
   assert.equal(w.events.filter(e=>e.type==='request').length,1);
   assert.equal(new Set(requests.map(r=>JSON.stringify(r.body.tools))).size,1);
 });
+
+test('standard Work compact batch reaches the model but raw files survive replay and review', async (t) => {
+  const { actions, requests, workspace, dataDir, start } = await fixture(t);
+  const repeated = 'version=7\n'.repeat(170);
+  const contents = [repeated, repeated, repeated.replace('7', '8')];
+  const paths = ['a.txt', 'b.txt', 'c.txt'];
+  paths.forEach((file, i) => writeFileSync(join(workspace, file), contents[i]));
+  const opt = { agentMode: builtinMode('standard'), sessionCreated: Date.now() };
+  const w = start(opt);
+  const ready = await w.wait('ready');
+  actions.push({ name: 'read_batch', args: { paths } }, 'a and b are identical. c differs.', '{"status":"complete"}', '{"status":"unknown"}');
+  w.prompt('Compare a.txt b.txt and c.txt using read_batch');
+  assert.equal((await w.wait('settled')).error, undefined);
+  const tools = requests[1].body.messages.filter(m => (m as {role?:string})?.role === 'tool') as {content: string}[];
+  assert.equal(tools.length, 1);
+  const sent = JSON.parse(tools[0].content).items;
+  assert.equal(sent[0].content, repeated);
+  assert.equal(sent[1].contentSameAsPath, 'a.txt');
+  assert.equal(sent[1].content, undefined);
+  assert.equal(sent[2].content, contents[2]);
+  assert.ok(requests.length > 2, 'delivery review still requested');
+  assert.ok(!JSON.stringify(requests.slice(2)).includes('contentSameAsPath'));
+  const history = readHistory(ready.file, dataDir, workspace, ready.piSessionId);
+  const full = history.find(m => m.tool === 'read_batch')!;
+  assert.deepEqual(JSON.parse(full.text).items.map((x: { content: string }) => x.content), contents);
+  w.send({type: 'close'});
+  await once(w.child, 'exit');
+  const resumed = start({ ...opt, file: ready.file, piSessionId: ready.piSessionId });
+  const restored = await resumed.wait('ready');
+  assert.equal(restored.messages.find(m => m.tool === 'read_batch')?.text, full.text);
+  assert.equal(resumed.events.filter(e => e.type === 'request').length, 0);
+});
+
+for (const mode of ['standard', 'ptc']) {
+  test(`Work ${mode} retains each command approval and stored output when model receives a reference`, async t => {
+    const { actions, requests, workspace, dataDir, start } = await fixture(t);
+    const w = start({agentMode: builtinMode(mode)});
+    const ready = await w.wait('ready');
+    const output = 'north=129\n'.repeat(150);
+    const files = ['first.txt','second.txt','third.txt'];
+    for (const file of files) {
+      writeFileSync(join(workspace, file), output);
+      actions.push({name:'run_shell', args:{command:'cat ' + file}});
+    }
+    actions.push('Two succeeded. Third declined.');
+    w.prompt('Compare the three reports and ask before each command');
+    for (const [i, file] of files.entries()) {
+      const {request} = await w.wait('request');
+      assert.equal(request.tool, 'run_shell');
+      assert.equal(request.detail, 'cat ' + file);
+      assert.equal(request.risk, 'execute');
+      w.send({type:'answer', id:request.id, value:i < 2, confirmedBy:'user'});
+    }
+    assert.equal((await w.wait('settled')).error, undefined);
+    assert.equal(requests.length, 4);
+    const toolRows = requests[3].body.messages.filter(m => (m as {role?:string})?.role === 'tool') as {content:string;tool_call_id:string}[];
+    assert.equal(toolRows.length, 3);
+    assert.equal(JSON.parse(toolRows[0].content).output, output);
+    assert.equal(JSON.parse(toolRows[1].content).outputSameAsToolCallId, toolRows[0].tool_call_id);
+    assert.match(toolRows[2].content, /拒绝/);
+    const saved = readHistory(ready.file, dataDir, workspace, ready.piSessionId).filter(m => m.tool === 'run_shell');
+    assert.deepEqual(saved.map(m => m.outcome), ['ok', 'ok', 'rejected']);
+    for (const row of saved.slice(0,2)) assert.equal(JSON.parse(row.text).output, output);
+    assert.deepEqual(files.map(file => readFileSync(join(workspace,file),'utf8')), [output,output,output]);
+  });
+}

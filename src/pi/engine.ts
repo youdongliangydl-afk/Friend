@@ -1,3 +1,4 @@
+import { compactWorkOutputs } from './repeated-output';
 import { EditSeries } from './edit-series';
 import { requestDescriptions } from './tool-descriptions';
 import { NestedBatchReads } from './delivery-batch-source';
@@ -97,6 +98,7 @@ export class PiEngine {
   private session!: AgentSession;
   private readonly tools: ToolDefinition[];
   private readonly editSeries?: EditSeries;
+  private readonly localOutputTools: boolean;
   private readonly describe: ReturnType<typeof requestDescriptions>;
   private readonly advisor?: AdvisorRuntime;
   private readonly usage?: ProviderUsage;
@@ -410,6 +412,7 @@ export class PiEngine {
       },
     });
     if (this.disabledTools.size) this.tools = this.tools.filter((tool) => !this.disabledTools.has(tool.name));
+    this.localOutputTools = !init.remote?.some(t => t.name === 'run_shell' || t.name === 'read_batch');
     this.describe = requestDescriptions(this.tools, init.remote);
     this.planNames = new Set(this.tools.map((tool) => tool.name).filter(permittedInPlan));
     if (this.advisor?.tool) {
@@ -841,7 +844,7 @@ export class PiEngine {
     }
     const baseline = this.editSeries?.source(visible);
     return {
-      messages: visible,
+      messages: supported && this.localOutputTools ? compactWorkOutputs(visible, model) : visible,
       beforeStream: (context, options, onReply) => {
         if (supported && onReply && getCurrentTools(context.messages).some(t=>t.name==='edit' &&
             'properties' in t.parameters && t.parameters.properties && typeof t.parameters.properties==='object' &&
