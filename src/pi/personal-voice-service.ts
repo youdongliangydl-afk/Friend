@@ -41,11 +41,14 @@ type Host={
   verify?:(owner:string,ref:VoiceReference)=>boolean;
   verifyInvitation?:(owner:string,target:VoiceInvitationTarget)=>boolean;
 };
+type VoiceStateSignal=Extract<VoiceSignal,{type:'state'}>;
+type VoiceApprovalSignal=Extract<VoiceSignal,{type:'approval'}>;
 type Live={
   decision?:{snapshot:VoiceApproval; id:string; playback:'pending'|'speaking'|'ready'|'silent'};
   polling?:ReturnType<typeof setInterval>;
   answer?:{id:string;ready:boolean;clean:boolean;veto?:boolean};
   token:string;callId:string;ownerId:string;device?:VoiceDevice;generation:number;
+  startedAt:number;lastState?:VoiceStateSignal;lastApproval?:VoiceApprovalSignal;
   mode:VoiceMode;reference:VoiceReference;utteranceRef?:VoiceReference;seen:Set<string>;
   heard?:string;speechStarted?:boolean;lastFinal?:string;lastAt?:number;
   buffer?:string;timer?:ReturnType<typeof setTimeout>;endTimer?:ReturnType<typeof setTimeout>;
@@ -86,6 +89,48 @@ export class PersonalVoiceService {
   private historyPoll?:ReturnType<typeof setTimeout>;
   constructor(private readonly host:Host,private readonly settleMs=720){}
   get active(){return !!this.live}
+  owns(owner:string):boolean {
+    const s=this.live;
+    return !!s&&s.ownerId===owner&&s.mode!=='ended'&&s.mode!=='error';
+  }
+  /** Send a display snapshot to one observer, without touching the device or routing a command. */
+  replay(owner:string,observer:string,emit:(event:VoiceSignal)=>void):boolean {
+    const s=this.live;
+    if(!s||!this.owns(owner)||!this.current(s)||!s.lastState)return false;
+    const credentials={ownerId:s.ownerId,token:s.token};
+    const state={...s.lastState};
+    const manual=s.manual;
+    const decision=s.decision;
+    const approval=s.lastApproval?.approval;
+    const snapshot=decision?.snapshot;
+    const pending=approval&&snapshot&&snapshot.expiresAt>Date.now()&&
+      sameDecision(snapshot,this.host.approval?.pending(this.scope(s)))
+      ? {...approval,...(approval.targets&&{targets:[...approval.targets]})}
+      : undefined;
+    emit({...credentials,type:'joined',observer,startedAt:s.startedAt,reference:ref(s.reference),invitation:!!s.invitation});
+    if(!this.current(s))return true;
+    emit(state);
+    if(!this.current(s))return true;
+    if(pending&&s.decision===decision)emit({...credentials,type:'approval',approval:pending});
+    if(manual&&this.current(s)&&s.manual===manual)emit({...credentials,type:'manual',text:manual});
+    return true;
+  }
+  /** Stop collecting audio when the final visible observer leaves. */
+  unobserved():void {
+    const s=this.live;
+    if(!s||s.muted)return;
+    if(!s.device||s.mode==='starting'||s.mode==='ending'){this.close();return}
+    try{this.mute(s)}catch{this.close()}
+  }
+  private mute(s:Live) {
+    if(!s.device||s.muted||s.mode==='starting')return;
+    s.muted=true;
+    this.retire(s,true);
+    s.reviewRevision++;clearTimeout(s.timer);s.awaiting=s.buffer=s.heard=s.navigation=undefined;
+    s.readback=undefined;s.receipts.clear();this.cancelAction(s);
+    s.utteranceRef=undefined;s.speechStarted=false;s.reportRequests.clear();
+    s.afterOpen=undefined;s.device.mute();this.state(s,'muted','已静音');
+  }
   currentCall(owner:string,requestId:string) {
     const s=this.live;
     if(s?.ownerId===owner&&s.sourceRequests.has(requestId)&&!s.muted&&s.mode!=='ending'&&this.current(s))return s.callId;
@@ -189,7 +234,11 @@ export class PersonalVoiceService {
   }
   private current(s:Live){return this.live===s&&this.host.allowed(s.ownerId)}
   private emit(s:Live,event:VoiceSignal extends infer T ? T extends VoiceSignal ? Omit<T,'ownerId'|'token'> : never : never) {
-    if(this.live===s)this.host.emit({...event,ownerId:s.ownerId,token:s.token} as VoiceSignal);
+    if(this.live!==s)return;
+    const signal={...event,ownerId:s.ownerId,token:s.token} as VoiceSignal;
+    if(signal.type==='state')s.lastState=signal;
+    if(signal.type==='approval')s.lastApproval=signal.approval?signal:undefined;
+    this.host.emit(signal);
   }
   private state(s:Live,mode:VoiceMode,label:string,subtitle?:string,issue?:'permission'|'assets'|'device'|'connection') {
     s.mode=mode;this.emit(s,{type:'state',mode,label,subtitle,issue});
@@ -258,15 +307,19 @@ export class PersonalVoiceService {
   private async connect(s:Live){
     const generation=++s.generation;
     this.state(s,'starting','正在准备本机语音');
+    if(this.live!==s||s.generation!==generation)return;
+    if(!this.current(s)){this.close();return}
     try{
       const device=this.host.device(e=>{
         if(this.live!==s||s.generation!==generation)return;
         if(!this.current(s)){this.close();return}
         this.audio(s,e);
       });
+      if(this.live!==s||s.generation!==generation){device.close();return}
       s.device=device;
       await device.start();
-      if(!this.current(s)||generation!==s.generation){device.close();return}
+      if(this.live!==s||s.generation!==generation)return;
+      if(!this.current(s)){this.close();return}
       if(s.mode==='starting')this.state(s,'listening',idle);
     }catch(e){if(s.generation===generation)this.fail(s,e)}
   }
@@ -275,14 +328,14 @@ export class PersonalVoiceService {
       throw Error('语音通话标识无效。');
     let s=this.live;
     if(a.op==='start'){
-      if(s||!this.host.allowed(a.ownerId)||!this.host.startAllowed())throw Error('请先返回个人助理，结束已有语音输入。');
+      if(s||!this.host.allowed(a.ownerId)||!this.host.startAllowed())throw Error('通话暂不可用。');
       const reference=ref(a.reference);
       const target=invitationTarget(a.invitation);
       if(target&&(Object.keys(reference).length||!this.host.actionTurn||!this.host.verifyInvitation?.(a.ownerId,target)))
         throw Error('邀约已变化，请重新选择。');
       if(this.host.verify&&!this.host.verify(a.ownerId,reference))throw Error('引用已变化，请重新选择。');
       const history=new Set(this.host.messages(a.ownerId).filter(actionableMessage).map(m=>m.id));
-      s={ownerId:a.ownerId,token:a.token,callId:randomUUID(),generation:0,mode:'starting',reference,history,seen:new Set(),
+      s={ownerId:a.ownerId,token:a.token,callId:randomUUID(),startedAt:Date.now(),generation:0,mode:'starting',reference,history,seen:new Set(),
         reportRequests:new Set(),desktopRequests:new Set(),sourceRequests:new Set(),receipts:new Map(),spokenReceipts:new Set(),
         reviewRevision:0,muted:false,respondAfter:0,...(target&&{invitation:{target,answered:false}})};
       this.live=s;await this.connect(s);return {};
@@ -321,6 +374,7 @@ export class PersonalVoiceService {
         if(!s.muted)this.state(s,'listening','已停播');
         break;
       case 'offline':
+        if(s.mode==='offline')break;
         this.release(s);s.muted=true;
         this.state(s,'offline','连接中断','麦克风已关闭','connection');
         this.endDesktop(s);
@@ -334,20 +388,16 @@ export class PersonalVoiceService {
             '请先核对上一条消息。');
         }
         break;
-      case 'mute': if(s.device&&!s.muted&&s.mode!=='starting'){
-        this.retire(s,true);
-        s.muted=true;s.reviewRevision++;clearTimeout(s.timer);s.awaiting=s.buffer=s.heard=s.navigation=undefined;
-        s.readback=undefined;s.receipts.clear();this.cancelAction(s);
-        s.utteranceRef=undefined;s.speechStarted=false;s.reportRequests.clear();
-        s.afterOpen=undefined;s.device.mute();this.state(s,'muted','已静音');
-      }break;
+      case 'mute': this.mute(s); break;
       case 'resume': if(s.muted&&s.mode!=='offline'&&this.host.startAllowed()){
         s.muted=false;
         if(!s.device)await this.connect(s);
         else{
-          const generation=s.generation;
+          const generation=s.generation, device=s.device;
           this.state(s,'starting','正在恢复通话');
-          try{await s.device.resume();if(this.current(s)&&s.generation===generation&&s.mode==='starting')this.state(s,'listening',idle)}
+          if(this.live!==s||s.generation!==generation)break;
+          if(!this.current(s)){this.close();break}
+          try{await device.resume();if(this.current(s)&&s.generation===generation&&s.mode==='starting')this.state(s,'listening',idle)}
           catch(e){if(s.generation===generation)this.fail(s,e)}
         }
       }break;

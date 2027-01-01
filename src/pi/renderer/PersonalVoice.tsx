@@ -10,7 +10,7 @@ import './personal-voice.css';
 import './voice-reading.css';
 
 type UIState=Extract<VoiceSignal,{type:'state'}>;
-type CallControl=Exclude<VoiceActionRequest['op'],'start'|'context'|'navigated'|'approval'>;
+type CallControl=Exclude<VoiceActionRequest['op'],'start'|'context'|'navigated'|'approval'|'observe'|'detach'>;
 type Options={
   owner?:string;
   privateStep?:boolean;
@@ -20,7 +20,7 @@ type Options={
   toDraft:(text:string)=>boolean;
   settings:()=>void;
 };
-type Keys={ownerId:string;token:string};
+type Keys={ownerId:string;token:string;observer:string};
 const mic='M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0ZM5 11v1a7 7 0 0 0 14 0v-1M12 19v3m-4 0h8';
 const paths={
   mic,muted:mic+'M2 2l20 20',hang:'M2 16v-2q0-5 10-5t10 5v2l-5 1-2-4q-3-1-6 0l-2 4z',
@@ -39,7 +39,9 @@ function timeLabel(seconds:number){return String(Math.floor(seconds/60)).padStar
 export function usePersonalVoice(opts:Options) {
   const latest=useRef(opts);latest.current=opts;
   const current=useRef<Keys|undefined>(undefined);
+  const observer=useRef<string|undefined>(undefined);
   const invitationCall=useRef(false);
+  const joinedReference=useRef<VoiceReference|undefined>(undefined);
   const pendingNav=useRef('');
   const [lookup,checking]=useState<{ticket:string;title:string}>();
   const [reader,setReader]=useState<ReaderEntry>();
@@ -53,13 +55,12 @@ export function usePersonalVoice(opts:Options) {
   // Omitting the displayed reference applies only to this call. The separate
   // file reply and the original message draft remain editable when it ends.
   const omitted=useRef<string | undefined>(undefined);
-  const reference=()=>invitationCall.current||(omitted.current&&omitted.current===latest.current.scopeKey) ? {} : latest.current.scope();
+  const reference=()=>invitationCall.current||(omitted.current&&omitted.current===latest.current.scopeKey) ? {} : joinedReference.current ?? latest.current.scope();
   const level=useRef(0);
   const [startAt,setStartAt]=useState(0);
   const [seconds,elapsed]=useState(0);
   const [retry,retryText]=useState('');
-  const scope=()=>{
-    const base=reference();
+  const scope=(base=reference())=>{
     if(invitationCall.current||!reader || (base.fileRef && base.taskId===reader.taskId &&
         base.fileRef.path===reader.file?.path && base.fileRef.version===reader.file.version))return base;
     return {taskId:reader.taskId};
@@ -75,13 +76,33 @@ export function usePersonalVoice(opts:Options) {
     const owner=opts.owner;
     set(undefined);setApproval(undefined);setManual('');fail('');setFocus(false);setNotice(false);setInvitation(undefined);setReader(undefined);retryText('');omitted.current=undefined;
     if(!owner||!window.friendPi.voiceEvent)return;
+    const observe=()=>{
+      if(document.hidden||observer.current)return;
+      const ticket=observer.current=crypto.randomUUID();
+      void window.friendPi.personalVoice({op:'observe',ownerId:owner,token:ticket}).catch(()=>{});
+    };
     const release=()=>{
-      const keys=current.current;current.current=undefined;
-      invitationCall.current=false;
-      pendingNav.current='';
-      if(keys)void window.friendPi.personalVoice({...keys,op:'close'}).catch(()=>{});
+      const ticket=observer.current;observer.current=undefined;
+      current.current=undefined;
+      invitationCall.current=false;joinedReference.current=undefined;
+      pendingNav.current='';level.current=0;
+      if(ticket)void window.friendPi.personalVoice({op:'detach',ownerId:owner,token:ticket}).catch(()=>{});
     };
     const event=async(e:VoiceSignal)=>{
+      if(e.type==='joined'){
+        if(!observer.current||e.observer!==observer.current||e.ownerId!==owner||owner!==latest.current.owner)return;
+        if(current.current?.token!==e.token){
+          current.current={ownerId:owner,token:e.token,observer:e.observer};
+          omitted.current=undefined;
+          pendingNav.current='';level.current=0;
+          setApproval(undefined);setManual('');setFocus(false);
+        }
+        joinedReference.current=e.reference;
+        invitationCall.current=e.invitation;
+        setNotice(false);setInvitation(undefined);fail('');
+        setStartAt(e.startedAt);elapsed(Math.max(0,Math.floor((Date.now()-e.startedAt)/1000)));
+        return;
+      }
       const keys=current.current;
       if(!keys||e.token!==keys.token||e.ownerId!==owner||owner!==latest.current.owner)return;
       switch(e.type){
@@ -90,7 +111,7 @@ export function usePersonalVoice(opts:Options) {
           set(e);
           if(e.mode==='transcribing')pendingNav.current='';
           if(e.mode==='muted'||e.mode==='offline'||e.mode==='reconnect'||e.mode==='ending'){pendingNav.current='';level.current=0;setApproval(undefined)}
-          if(e.mode==='ended'||e.mode==='error'){current.current=undefined;invitationCall.current=false;pendingNav.current='';setApproval(undefined);setManual('');setFocus(false);level.current=0}
+          if(e.mode==='ended'||e.mode==='error'){current.current=undefined;invitationCall.current=false;joinedReference.current=undefined;pendingNav.current='';setApproval(undefined);setManual('');setFocus(false);level.current=0}
           break;
         case 'approval':
           setApproval(e.approval);
@@ -123,12 +144,14 @@ export function usePersonalVoice(opts:Options) {
     };
     const remove=window.friendPi.voiceEvent(e=>{void event(e).catch(()=>{if(current.current?.token===e.token)fail('当前资料已变化，请重新选择。')})});
     const offline=()=>{void call('offline')},online=()=>{void call('online')};
-    const visibility=()=>{if(document.hidden&&current.current){release();set(undefined);setApproval(undefined);setFocus(false);setManual('')}};
+    const hide=()=>{release();set(undefined);setApproval(undefined);setFocus(false);setManual('')};
+    const visibility=()=>{if(document.hidden)hide();else observe()};
+    observe();
     window.addEventListener('offline',offline);window.addEventListener('online',online);
-    window.addEventListener('pagehide',release);document.addEventListener('visibilitychange',visibility);
+    window.addEventListener('pagehide',hide);window.addEventListener('pageshow',observe);document.addEventListener('visibilitychange',visibility);
     return ()=>{
       remove();release();window.removeEventListener('offline',offline);window.removeEventListener('online',online);
-      window.removeEventListener('pagehide',release);document.removeEventListener('visibilitychange',visibility);
+      window.removeEventListener('pagehide',hide);window.removeEventListener('pageshow',observe);document.removeEventListener('visibilitychange',visibility);
     };
   },[opts.owner]);
   const active=!!state&&state.ownerId===opts.owner&&state.mode!=='ended'&&state.mode!=='error';
@@ -137,9 +160,18 @@ export function usePersonalVoice(opts:Options) {
   useLayoutEffect(()=>{pendingNav.current='';omitted.current=undefined},[opts.scopeKey]);
   useLayoutEffect(()=>{
     const keys=current.current;
-    if(!keys)return;
-    try{void window.friendPi.personalVoice({...keys,op:'context',reference:getScope.current()}).catch(()=>{if(current.current===keys)void call('close')})}
-    catch{void call('close')}
+    if(!keys||document.hidden||!document.hasFocus()||invitationCall.current)return;
+    try{
+      const next=scope(latest.current.scope());
+      if(!next.matterId&&!next.taskId&&!next.fileRef)return;
+      let currentScope=true;
+      void window.friendPi.personalVoice({...keys,op:'context',reference:next}).then(()=>{
+        if(currentScope&&current.current===keys)joinedReference.current=next;
+      }).catch(()=>{});
+      return ()=>{currentScope=false};
+    }catch{
+      // The selected conversation changed while the reference was resolving.
+    }
   },[opts.scopeKey,reader]);
   useEffect(()=>{
     if(!active||!startAt)return;
@@ -157,11 +189,12 @@ export function usePersonalVoice(opts:Options) {
   },[state]);
   async function begin(omitReference=false){
     const ownerId=opts.owner;
-    if(!notice||current.current||!ownerId||latest.current.owner!==ownerId||opts.scopeKey!==latest.current.scopeKey)return;
+    const ticket=observer.current;
+    if(!ticket||!notice||current.current||!ownerId||latest.current.owner!==ownerId||opts.scopeKey!==latest.current.scopeKey)return;
     if(!navigator.onLine){setNotice(false);setInvitation(undefined);fail('网络未连接，请恢复后再开启。');return}
     omitted.current=omitReference ? opts.scopeKey : undefined;
     const token=crypto.randomUUID();
-    const keys=current.current={ownerId,token};
+    const keys=current.current={ownerId,token,observer:ticket};
     invitationCall.current=!!invitation;
     fail('');setNotice(false);setInvitation(undefined);setApproval(undefined);setStartAt(Date.now());elapsed(0);setFocus(false);
     set({...keys,type:'state',mode:'starting',label:'正在接通'});

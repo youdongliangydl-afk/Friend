@@ -143,7 +143,7 @@ if(executablePath)test('voice prompts, review, read-only checks and narrow capti
     await page.keyboard.press('Escape');
     await frame();
     assert.equal(await state('document.activeElement.value'),'草稿保留');
-    assert.equal(await state('requests.length'),0);
+    assert.equal(await state("requests.filter(x=>x.op!=='observe').length"),0);
     await click('语音通话');
     await click('不带引用');
     await click('开始通话');

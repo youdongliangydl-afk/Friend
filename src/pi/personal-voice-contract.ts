@@ -9,16 +9,19 @@ export type VoiceNavigation = {kind:'page';page:number} | {kind:'source'|'report
 export type VoiceActionRequest = {
   ownerId:string;
   token:string;
+  observer?:string;
 } & (
   | {op:'approval';approvalId:string;decision:'allow'|'deny'}
   | {op:'start';reference?:VoiceReference;invitation?:VoiceInvitationTarget}
   | {op:'context';reference?:VoiceReference}
+  | {op:'observe'|'detach'}
   | {op:'mute'|'resume'|'interrupt'|'finish'|'close'|'offline'|'online'|'discard'|'manual'}
   | {op:'navigated';ticket:string;result:'opened'|'ambiguous'|'missing'|'invalid'|'cancelled'}
 );
 export type VoiceMode = 'starting'|'listening'|'transcribing'|'waiting'|'speaking'|'muted'|'offline'|'reconnect'|'ending'|'ended'|'error';
 export type VoiceSignal = {ownerId:string;token:string} & (
   | {type:'state';mode:VoiceMode;label:string;subtitle?:string;issue?:'permission'|'assets'|'device'|'connection'}
+  | {type:'joined';observer:string;startedAt:number;reference:VoiceReference;invitation:boolean}
   | {type:'level';level:number}
   | {type:'navigate';ticket:string;target:VoiceNavigation}
   | {type:'manual';text?:string}

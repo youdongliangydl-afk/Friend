@@ -9,9 +9,8 @@ import {
   companionDraftLimit, companionShortcut, normalizeCompanionShortcut, type CompanionWindowChoice, type CompanionWindowCommand,
   type CompanionWindowReply, type CompanionWindowReference, type CompanionWindowView, type CompanionWindowVoiceCommand,
 } from './companion-window-contract';
-import type { ContinuousAudioEvent } from './continuous-audio';
+import type { PersonalCallViews } from './personal-call-views';
 import type { VoiceActionRequest, VoiceReference, VoiceSignal } from './personal-voice-contract';
-import { PersonalVoiceService, type VoiceActionTurn, type VoiceApprovalHost, type VoiceDevice, type VoiceOutgoing } from './personal-voice-service';
 import type { Message } from './shared';
 import { overlayBounds, type OverlayDraft, type OverlayOperation } from './companion-window-contract';
 import type { FreefallSession, FreefallTicketPermission, VoiceAction } from './doro-mac-types';
@@ -42,15 +41,8 @@ export type CompanionWindowOptions = {
   send: (turn: CompanionWindowSend, current?: () => boolean) => void | Promise<void>;
   capture: (input: SenseCheck & { manual?: boolean; target?: SenseWindow; textOnly: true }) => Promise<ContextSnippet | undefined>;
   listWindows: (input: SenseCheck) => Promise<SenseWindow[]>;
-  voiceDevice: (emit: (event: ContinuousAudioEvent) => void) => VoiceDevice;
-  voiceMessages?: (owner: string) => readonly Message[];
+  calls: PersonalCallViews;
   voiceVerify?: (owner: string, reference: VoiceReference) => boolean;
-  voiceTakeOver?: (owner: string, text: string) => boolean;
-  voiceAllowSensitive?: (owner: string) => boolean;
-  endVoiceDesktop?: (owner: string, requests: ReadonlySet<string>, callId: string) => void;
-  voiceActionTurn?: VoiceActionTurn;
-  voiceOutgoing?: VoiceOutgoing;
-  voiceApproval?: VoiceApprovalHost;
   voiceBlocked: () => boolean;
   openMain: (draft?: OverlayDraft) => void;
   operation?: (owner: string) => OverlayOperation | undefined;
@@ -144,7 +136,7 @@ function operationView(state: OverlayOperation): OverlayOperation {
 }
 
 export class CompanionWindow {
-  private readonly voice: PersonalVoiceService;
+  private get voice() { return this.options.calls.service; }
   private readonly trusted: string;
   private win?: BrowserWindow;
   private loaded?: Promise<void>;
@@ -156,7 +148,7 @@ export class CompanionWindow {
   private choices = new Map<string, Choice>();
   private choiceGeneration = 0;
   private choiceAbort?: AbortController;
-  private voiceReference?: string;
+  private voiceReference?: {owner:string; ref:Reference};
   private shownOperation?: string;
   private answeredOperation?: string;
   private dictation?: VoiceAction;
@@ -171,36 +163,26 @@ export class CompanionWindow {
     const url = pathToFileURL(options.entry);
     url.searchParams.set('companion', 'overlay');
     this.trusted = url.href;
-    this.voice = new PersonalVoiceService({
-      allowed: owner => this.visibleOwner() === owner,
-      startAllowed: () => !!this.win?.isFocused() && !options.voiceBlocked(),
-      device: options.voiceDevice,
-      messages: options.voiceMessages ?? options.messages,
-      takeOver: options.voiceTakeOver,
-      allowSensitive: options.voiceAllowSensitive,
-      endVoiceDesktop: options.endVoiceDesktop,
-      actionTurn: options.voiceActionTurn,
-      outgoing: options.voiceOutgoing,
-      approval: options.voiceApproval,
-      send: turn => {
-        const scope = this.scope;
-        if (!scope || scope.owner !== turn.ownerId || this.visibleOwner() !== turn.ownerId) throw expired();
-        const reference = this.voiceReference;
-        this.submit(scope, turn.text, reference, turn.requestId, true, turn.closing);
-        this.voiceReference = undefined;
-      },
-      emit: event => {
-        if (event.type === 'state' && (event.mode === 'ended' || event.mode === 'error')) this.voiceReference = undefined;
-        this.emit('pi:companionWindowVoiceEvent', event);
-      },
-    });
   }
 
-  get isVoiceActive() { return this.voice.active || !!this.dictation; }
-  desktopStopped(owner:string,request?:string){ this.voice.desktopStopped(owner,request); }
-  currentCall(owner: string, requestId: string) { return this.voice.currentCall(owner, requestId); }
-  announce(owner: string, callId: string, receiptId: string, text: string) {
-    return this.voice.announce(owner, callId, receiptId, text);
+  get isDictating() { return !!this.dictation; }
+  get isVoiceActive() { return this.voice.active || this.isDictating; }
+
+  clearVoiceReference() { this.voiceReference = undefined; }
+
+  /** A selected chip belongs to the next turn, not to a particular window.
+   * Revalidate it at send time even when the window was collapsed meanwhile. */
+  consumeVoiceContext(owner:string) {
+    const pending=this.voiceReference;
+    if (!pending) return;
+    this.voiceReference=undefined;
+    if (pending.owner!==owner || this.owner!==owner) throw expired();
+    const {context}=this.resolve(owner,pending.ref,true);
+    if (this.reference===pending.ref) this.reference=undefined;
+    if (this.draft?.reference===pending.ref) this.draft.reference=undefined;
+    this.invalidateChoices();
+    this.emit('pi:companionWindowChanged');
+    return context;
   }
 
   draftFiles(owner: string): readonly string[] {
@@ -319,7 +301,7 @@ export class CompanionWindow {
     try {
       // Snapshot before constructing or showing a window that could change the active application.
       const prefs = this.options.preferences();
-      if (!passive && !this.restricted(owner) && !this.reference && prefs.sensing && !prefs.suspended && (prefs.suspendedUntil ?? 0) <= Date.now() && prefs.autoContext) {
+      if (!passive && !this.voice.active && !this.restricted(owner) && !this.reference && prefs.sensing && !prefs.suspended && (prefs.suspendedUntil ?? 0) <= Date.now() && prefs.autoContext) {
         let snippet: ContextSnippet | undefined;
         const check = this.senseCheck(scope, false, undefined, true);
         try {
@@ -355,19 +337,14 @@ export class CompanionWindow {
     else await this.open();
   }
 
-  stopAudio() {
-    this.cancelDictation();
-    this.voice.close();
-  }
-
   private deactivate() {
     this.shownOperation = undefined;
-    this.stopAudio();
+    this.cancelDictation();
+    this.options.calls.detach('overlay');
     this.scope?.abort.abort();
     this.scope = undefined;
     this.reference = undefined;
     this.invalidateChoices();
-    this.voiceReference = undefined;
   }
 
   close() {
@@ -380,9 +357,9 @@ export class CompanionWindow {
     this.shownOperation = undefined;
     this.transfer = undefined;
     this.transferred = undefined;
-    if (owner !== this.scope?.owner) return false;
+    this.voiceReference=undefined;
+    if (owner !== this.scope?.owner) return this.voice.privateStep(owner);
     this.cancelDictation();
-    this.voiceReference = undefined;
     // Discard opaque picker IDs and any pending lookup, even when the
     // user has not attached a window yet.
     this.privacyRevision++;
@@ -420,7 +397,6 @@ export class CompanionWindow {
       this.emit('pi:companionWindowChanged');
     }
     if (!id || id === scope.owner) {
-      this.voice.changed(id);
       this.emit('pi:companionWindowChanged');
     }
   }
@@ -483,7 +459,7 @@ export class CompanionWindow {
 
   private replaceReference(reference?: Reference) {
     this.invalidateChoices();
-    if (this.voiceReference) this.voice.close('引用已变化，已停止收音');
+    if (this.voiceReference && this.voiceReference.ref === this.reference) this.voice.close('引用已变化，已停止收音');
     if (!reference && this.draft?.files.length) {
       const paths = this.draft.files.map(f => f.path);
       reference = { kind: 'file', paths, view: {
@@ -508,7 +484,7 @@ export class CompanionWindow {
     return phase === 'private' || phase === 'checking';
   }
 
-  private cancelDictation() {
+  cancelDictation() {
     const action = this.dictation;
     this.dictation = undefined;
     if (action) void this.options.dictate?.({...action, action:'cancel'}, () => false).catch(() => {});
@@ -759,7 +735,11 @@ export class CompanionWindow {
       case 'draft': throw expired();
       case 'close': this.close(); break;
       case 'openMain': {
-        if (!win.isFocused() || this.isVoiceActive) throw expired();
+        if (!win.isFocused() || this.isDictating) throw expired();
+        if (this.voice.owns(scope.owner)) {
+          this.options.openMain();
+          break;
+        }
         const ref = this.reference?.kind !== 'file' ? this.reference : undefined;
         const text = this.draft!.text, attachments = this.draft!.files.map(f => f.path);
         if (text || attachments.length || ref) {
@@ -822,16 +802,24 @@ export class CompanionWindow {
     if (!raw || !scope || raw.generation !== scope.generation || raw.ownerId !== scope.owner) throw expired();
     if (typeof raw.token !== 'string' || !/^[0-9a-f-]{32,50}$/i.test(raw.token)) throw Error('语音通话标识无效。');
     this.check(scope, true);
-    const keys = { ownerId: scope.owner, token: raw.token };
+    const keys = { ownerId: scope.owner, token: raw.token, observer: raw.observer };
     let input: VoiceActionRequest;
+    let selection: Reference | undefined;
     switch (raw.op) {
-      case 'start':
-        if (!win.isFocused() || this.options.voiceBlocked() || this.isVoiceActive || this.restricted(scope.owner)) throw Error('请先结束已有语音输入。');
-        if (raw.referenceId !== undefined && (!this.reference || raw.referenceId !== this.reference.view.id || this.reference.kind === 'file'))
-          throw expired();
-        this.voiceReference = raw.referenceId;
-        input = { ...keys, op: 'start' };
+      case 'observe': case 'detach':
+        input = {...keys, op:raw.op};
         break;
+      case 'start': {
+        if (this.isDictating || this.options.voiceBlocked() || this.restricted(scope.owner)) throw Error('请先结束已有语音输入。');
+        input = { ...keys, op: 'start' };
+        if (!this.voice.active && raw.referenceId !== undefined) {
+          const ref=this.reference;
+          if (!ref || raw.referenceId !== ref.view.id || ref.kind === 'file') throw expired();
+          input.reference = this.resolve(scope.owner,ref,true).reference;
+          selection=ref;
+        }
+        break;
+      }
       case 'navigated':
         input = { ...keys, op: 'navigated', ticket: raw.ticket, result: 'missing' };
         break;
@@ -851,7 +839,17 @@ export class CompanionWindow {
         input = { ...keys, op: raw.op }; break;
       default: throw Error('无效的悬浮窗语音操作。');
     }
-    try { return await this.voice.command(input); }
+    try { return await this.options.calls.command('overlay',input,{
+      visible: () => this.scope===scope && this.visibleOwner()===scope.owner,
+      focused: () => !win.isDestroyed() && win.isFocused(),
+      starting: () => {
+        if (!selection) return;
+        if (selection!==this.reference) throw expired();
+        this.resolve(scope.owner,selection,true);
+        this.voiceReference={owner:scope.owner,ref:selection};
+      },
+      emit: signal => this.emit('pi:companionWindowVoiceEvent',signal),
+    }); }
     catch (error) {
       if (input.op === 'start' && !this.voice.active) this.voiceReference = undefined;
       throw error;

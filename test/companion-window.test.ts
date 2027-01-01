@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
+import { PersonalCallViews } from '../src/pi/personal-call-views';
 import { createAppPresence } from '../src/pi/app-presence';
 import { sources, type CompanionPrefs } from '../src/pi/companion-contract';
 import { CompanionWindow, type CompanionWindowOptions, type CompanionWindowSend } from '../src/pi/companion-window';
@@ -18,7 +19,10 @@ const entry = '/synthetic/Friend Desktop/index.html';
 const target = { bundle: 'test.notes', pid: 341, token: 'sensitive-token', name: '示例应用', title: '示例窗口' };
 const firstOwner = 'personal-owner';
 
-function fixture(overrides: Partial<CompanionWindowOptions> = {}) {
+type VoiceOptions = ConstructorParameters<typeof PersonalCallViews>[0];
+function fixture(overrides: Partial<CompanionWindowOptions> & {
+  voiceApproval?:VoiceOptions['approval']; endVoiceDesktop?:VoiceOptions['endVoiceDesktop'];
+} = {}) {
   const prefs: CompanionPrefs = {
     welcome: 'complete', name: '', role: '', focus: [], exclude: [], proactive: true, modelId: '',
     important: true, urgent: true, sensing: true, suspended: false, autoContext: true,
@@ -36,9 +40,9 @@ function fixture(overrides: Partial<CompanionWindowOptions> = {}) {
   ];
   let win: FakeWindow | undefined;
   let audio: ((event: ContinuousAudioEvent) => void) | undefined;
-  let closes = 0;
+  let closes = 0, mutes=0;
   const controls = {
-    closes: () => closes,
+    closes: () => closes, mutes:()=>mutes,
     audio: (event: ContinuousAudioEvent) => audio?.(event),
     focus: (focused:boolean) => { win!.focused = focused; },
   };
@@ -90,6 +94,21 @@ function fixture(overrides: Partial<CompanionWindowOptions> = {}) {
       getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1280, height: 900 } }),
     },
   } as unknown as ConstructorParameters<typeof CompanionWindow>[1];
+  const calls:PersonalCallViews = new PersonalCallViews({
+    allowed:owner=>state.available && state.owner===owner, blocked:()=>state.voiceBlocked,
+    messages:()=>messages,
+    send:turn=>{
+      const context=popup.consumeVoiceContext(turn.ownerId);
+      submissions.push({...turn,voice:true,context});
+      messages.push({ id: turn.requestId, role: 'user', at: Date.now(), text: turn.text });
+    },
+    ended:()=>popup.clearVoiceReference(),
+    approval:overrides.voiceApproval, endVoiceDesktop:overrides.endVoiceDesktop,
+    device: emit => {
+      audio = emit;
+      return { async start() {}, close() { closes++; }, async finish() {}, mute() {mutes++}, async resume() {}, stopSpeaking() {}, speak() {} };
+    },
+  });
   const popup = new CompanionWindow({
     entry, preload: '/synthetic/preload.cjs',
     available: () => state.available,
@@ -105,10 +124,7 @@ function fixture(overrides: Partial<CompanionWindowOptions> = {}) {
       return { bundle: target.bundle, name: target.name, title: target.title, text: '合成的选中文字', image: 'never projected', at: Date.now() };
     },
     listWindows: async input => { input.check(); events.push('list'); return [target]; },
-    voiceDevice: emit => {
-      audio = emit;
-      return { async start() {}, close() { closes++; }, async finish() {}, mute() {}, async resume() {}, stopSpeaking() {}, speak() {} };
-    },
+    calls,
     voiceBlocked: () => state.voiceBlocked,
     openMain: () => { state.openedMain++; },
     references: (_owner, kind) => kind === 'work' && state.workReadable ? [{ key: 'private-task', title: '已授权的会话', reference: { taskId: 'private-task' } }] : [],
@@ -117,8 +133,13 @@ function fixture(overrides: Partial<CompanionWindowOptions> = {}) {
   }, runtime);
   const sender = () => ({ sender: win!.webContents, senderFrame: win!.webContents.mainFrame }) as unknown as Parameters<CompanionWindow['command']>[0];
   const request = (command: unknown) => popup.command(sender(), command);
-  const view = async () => (await request({ op: 'view' })).view;
-  return { popup, prefs, state, sender, request, view, events, messages, submissions, signals, shortcuts, controls };
+  const observer=randomUUID();
+  const view = async () => {
+    const v=(await request({ op: 'view' })).view;
+    if(v.open&&v.owner)await popup.voiceCommand(sender(),{ownerId:v.owner,generation:v.generation,token:observer,op:'observe'});
+    return v;
+  };
+  return { popup, prefs, state, sender, request, view, events, messages, submissions, signals, shortcuts, controls, observer, calls };
 }
 
 test('global accelerator rebind keeps the previous registration when occupied and cleans up on quit', async () => {
@@ -244,13 +265,13 @@ test('a grant change while taking the pre-focus snapshot discards the pending co
   popup.dispose();
 });
 
-test('closing stops the native voice session synchronously and preserves the unsent draft', async () => {
-  const { popup, request, view, sender, controls, state, submissions, signals } = fixture();
+test('collapsing the last view mutes the call synchronously and preserves the unsent draft', async () => {
+  const { popup, request, view, sender, controls, state, submissions, signals, observer } = fixture();
   await popup.open();
   const { generation, reference } = await view();
   const text = '未发送的输入';
   await request({ op: 'draft', generation, text });
-  const identity = { ownerId: firstOwner, generation, token: randomUUID() };
+  const identity = {observer, ownerId: firstOwner, generation, token: randomUUID() };
   state.voiceBlocked = true;
   await assert.rejects(popup.voiceCommand(sender(), { ...identity, op: 'start' }), /结束已有语音/u);
   state.voiceBlocked = false;
@@ -268,12 +289,16 @@ test('closing stops the native voice session synchronously and preserves the uns
   controls.audio({ type: 'partial', text: '我正在说' });
   await request({ op: 'close', generation });
   controls.audio({ type: 'final', id: 'three', text: '挂断后的音频' });
-  assert.equal(controls.closes(), 1);
-  assert.equal(popup.isVoiceActive, false);
+  assert.equal(controls.mutes(), 1);
+  assert.equal(controls.closes(),0);
+  assert.equal(popup.isVoiceActive, true);
   assert.equal(submissions.length, 2);
-  assert.match(JSON.stringify(signals), /麦克风已关/u);
   await popup.open();
-  assert.equal((await view()).draft, text);
+  const reopened=await view();
+  assert.equal(reopened.draft,text);
+  assert.ok(signals.some(e=>e.type==='state'&&e.mode==='muted'));
+  await popup.voiceCommand(sender(),{...identity,generation:reopened.generation,op:'close'});
+  assert.equal(controls.closes(),1);
   state.owner = 'replacement-owner';
   popup.changed();
   assert.equal((await view()).open, false);
@@ -285,7 +310,7 @@ test('closing stops the native voice session synchronously and preserves the uns
 test('approval from the overlay resolves the single existing action only for the current focused call', async () => {
   let pending:VoiceApproval|undefined;
   const decided:{requestId:string; allow:boolean}[]=[];
-  const { popup, view, sender, controls, signals, submissions } = fixture({
+  const { popup, view, sender, controls, signals, submissions, observer } = fixture({
     voiceApproval:{
       pending:scope=>pending && scope.owner===firstOwner && scope.requestIds.has(pending.requestId) ? pending : undefined,
       decide:(scope,snapshot,allow)=>{
@@ -302,7 +327,7 @@ test('approval from the overlay resolves the single existing action only for the
   try {
     await popup.open();
     const { generation }=await view();
-    const identity={ownerId:firstOwner,generation,token:randomUUID()};
+    const identity={observer,ownerId:firstOwner,generation,token:randomUUID()};
     await popup.voiceCommand(sender(),{...identity,op:'start'});
     controls.audio({type:'final',id:'handoff',text:'整理这周的周报'});
     await delay(760);
@@ -328,13 +353,13 @@ test('approval from the overlay resolves the single existing action only for the
 });
 
 test('voice without reference consent keeps window context in the text draft until dismissed', async () => {
-  const { popup, request, view, sender, controls, submissions } = fixture();
+  const { popup, request, view, sender, controls, submissions, observer } = fixture();
   await popup.open();
   const { generation, reference } = await view();
   assert.ok(reference?.automatic);
   const text = '请等我核对后再整理';
   await request({ op: 'draft', generation, text });
-  const identity = { ownerId: firstOwner, generation, token: randomUUID() };
+  const identity = {observer, ownerId: firstOwner, generation, token: randomUUID() };
   await popup.voiceCommand(sender(), { ...identity, op: 'start' });
   controls.audio({ type: 'final', id: 'one', text: '帮我想想评审会的开场白' });
   await delay(780);
@@ -354,12 +379,12 @@ test('voice without reference consent keeps window context in the text draft unt
 });
 
 test('removing a pending voice reference invalidates late transcription without submitting the draft', async () => {
-  const { popup, request, view, sender, controls, submissions } = fixture();
+  const { popup, request, view, sender, controls, submissions, observer } = fixture();
   await popup.open();
   const { generation, reference } = await view();
   await request({ op: 'draft', generation, text: '未完成的文字' });
   await popup.voiceCommand(sender(), {
-    ownerId: firstOwner, generation, token: randomUUID(), op: 'start', referenceId: reference?.id,
+    observer, ownerId: firstOwner, generation, token: randomUUID(), op: 'start', referenceId: reference?.id,
   });
   controls.audio({ type: 'partial', text: '帮我总结' });
   await request({ op: 'remove', generation });
@@ -468,7 +493,7 @@ test('a dismissed handoff preserves the draft, invalidates its token, and never 
 test('dictation ignores late recognition after private interruption and never dispatches a turn',async()=>{
   let finish!: (value:{text:string})=>void;
   const events:string[]=[];
-  const {popup,view,sender,submissions}=fixture({
+  const {popup,view,sender,submissions, observer }=fixture({
     dictate:async a=>{
       events.push(a.action);
       if(a.action==='start')return new Promise(resolve=>{finish=resolve;});
@@ -476,7 +501,7 @@ test('dictation ignores late recognition after private interruption and never di
     },
   });
   await popup.open();
-  const keys={ownerId:firstOwner,token:randomUUID(),generation:(await view()).generation};
+  const keys={observer,ownerId:firstOwner,token:randomUUID(),generation:(await view()).generation};
   const run=popup.dictate(sender(),{...keys,action:'start'});
   assert(popup.isVoiceActive);
   await assert.rejects(popup.voiceCommand(sender(),{...keys,op:'start'}),/已有语音/u);
@@ -493,11 +518,11 @@ test('dictation ignores late recognition after private interruption and never di
 
 test('private call rejects resume until the native controller clears it and ignores stale audio',async()=>{
   let op: OverlayOperation | undefined;
-  const {popup,request,view,sender,controls,submissions}=fixture({operation:()=>op});
+  const {popup,request,view,sender,controls,submissions, observer }=fixture({operation:()=>op});
   await popup.open();
   const {generation,reference}=await view();
   await request({op:'draft',generation,text:'原文字'});
-  const keys={ownerId:firstOwner,token:randomUUID(),generation};
+  const keys={observer,ownerId:firstOwner,token:randomUUID(),generation};
   await popup.voiceCommand(sender(),{...keys,op:'start',referenceId:reference?.id});
   op={phase:'private',token:'private',app:'原应用',title:'不可见的窗口'};
   assert.equal(popup.privateStep(firstOwner),true);
@@ -611,7 +636,7 @@ test('review does not hang up. The idle grant can be revoked while the overlay r
     endVoiceDesktop:(_owner,requests)=>ended.push([...requests])});
   await f.popup.open();
   const {generation}=await f.view();
-  const keys={ownerId:firstOwner,token:randomUUID(),generation};
+  const keys={observer:f.observer,ownerId:firstOwner,token:randomUUID(),generation};
   await f.popup.voiceCommand(f.sender(),{...keys,op:'start'});
   f.controls.audio({type:'final',id:'one',text:'在计算器点击数字 6'});
   await delay(760);
@@ -796,4 +821,40 @@ test('menu bar actions pause sensing and computer operations independently', () 
   click('退出 Friend');
   presence.dispose();
   assert.deepEqual(actions, ['sensing:true', 'operations:true', 'show', 'overlay', 'sensing:false', 'operations:false', 'quit', 'destroy']);
+});
+
+test('036-V one personal conversation keeps the reference and draft when both windows are visible',async t=>{
+  const f=fixture();
+  t.after(()=>{f.calls.service.close();f.popup.dispose()});
+  await f.popup.open();
+  const {generation,reference}=await f.view();
+  assert.ok(reference);
+  await f.request({op:'draft',generation,text:'留作草稿'});
+  const token=randomUUID();
+  await f.popup.voiceCommand(f.sender(),{ownerId:firstOwner,generation,token,observer:f.observer,op:'start',referenceId:reference.id});
+  f.controls.audio({type:'partial',text:'根据眼前'});
+  await f.request({op:'openMain',generation});
+  assert.equal(f.state.openedMain,1);
+  assert.ok((await f.view()).open);
+  assert.equal(f.submissions.length,0);
+  const observer=randomUUID(), events:VoiceSignal[]=[];
+  const main={visible:()=>true,focused:()=>true,emit:(event:VoiceSignal)=>events.push(event)};
+  await f.calls.command('main',{op:'observe',ownerId:firstOwner,token:observer},main);
+  assert.equal(events.find(e=>e.type==='joined')?.token,token);
+  assert.ok(events.some(e=>e.type==='state'&&e.subtitle==='根据眼前'));
+  f.popup.close();
+  assert.equal(f.controls.closes(),0);
+  assert.equal(f.controls.mutes(),0);
+  f.controls.audio({type:'final',id:'same-utterance',text:'根据眼前的内容写个开场白'});
+  await delay(780);
+  assert.equal(f.submissions.length,1);
+  assert.match(f.submissions[0].context?.text??'',/合成的选中文字/u);
+  await f.popup.open();
+  const next=await f.view();
+  assert.equal(next.draft,'留作草稿');
+  assert.equal(f.events.filter(e=>e==='capture automatic').length,1);
+  assert.equal(f.signals.findLast(e=>e.type==='joined')?.token,token);
+  await f.calls.command('main',{op:'close',ownerId:firstOwner,token,observer},main);
+  assert.ok(f.signals.some(e=>e.type==='state'&&e.mode==='ended'));
+  assert.equal(f.controls.closes(),1);
 });

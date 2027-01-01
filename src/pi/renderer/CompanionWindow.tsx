@@ -51,7 +51,8 @@ function displayError(error: unknown) {
 type WindowRequest = Exclude<CompanionWindowCommand, { op: 'view' }>;
 type Request = WindowRequest extends infer T ? T extends WindowRequest ? Omit<T, 'generation'> : never : never;
 type VoiceState = Extract<VoiceSignal, { type: 'state' }>;
-type CallIdentity = { ownerId: string; token: string; generation: number };
+type Observer = { ownerId: string; token: string; generation: number };
+type CallIdentity = Observer & { observer:string };
 type Picker = { kind: CompanionWindowMode; choices: CompanionWindowChoice[]; selected?: string };
 const emptyView: CompanionWindowView = { open: false, generation: -1, shortcut: companionShortcut, draft: '', messages: [] };
 
@@ -165,6 +166,7 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
   const following = useRef(true);
   const viewToken = useRef(0);
   const call = useRef<CallIdentity | undefined>(undefined);
+  const observer = useRef<Observer | undefined>(undefined);
   const [voice, setVoice] = useState<VoiceState>();
   const [approval, setApproval] = useState<CallApproval>();
   const [notice, setNotice] = useState(false);
@@ -243,10 +245,39 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
     const refresh = () => {
       const token = ++viewToken.current;
       void bridge.command({ op: 'view' }).then(({ view }) => {
-        if (mounted && token === viewToken.current) apply(view);
+        if (mounted && token === viewToken.current) { apply(view); observe(); }
       }).catch(error => { if (mounted) setError(displayError(error)); });
     };
+    const observe = () => {
+      const {open, owner, generation} = latest.current;
+      const wanted = mounted && open && owner && !document.hidden;
+      if (observer.current && (!wanted || observer.current.ownerId !== owner || observer.current.generation !== generation)) {
+        const ticket = observer.current;
+        observer.current = undefined;
+        call.current = undefined;
+        if (mounted) { setVoice(undefined); setApproval(undefined); setManual(''); }
+        void bridge.personalVoice({...ticket, op:'detach'}).catch(() => {});
+      }
+      if (!wanted || observer.current) return;
+      const ticket = observer.current = {ownerId: owner, generation, token: crypto.randomUUID()};
+      void bridge.personalVoice({...ticket, op:'observe'}).catch(() => {});
+    };
     const signal = (event: VoiceSignal) => {
+      if (event.type === 'joined') {
+        const ticket = observer.current;
+        if (!ticket || ticket.ownerId !== event.ownerId || ticket.token !== event.observer ||
+            ticket.generation !== latest.current.generation || !latest.current.open) return;
+        if (call.current?.token !== event.token) {
+          call.current = {ownerId:event.ownerId, token:event.token, generation:ticket.generation, observer:ticket.token};
+          setManual('');
+          setApproval(undefined);
+        }
+        setNotice(false);
+        setError('');
+        setStartAt(event.startedAt);
+        setSeconds(Math.max(0, Math.floor((Date.now() - event.startedAt) / 1000)));
+        return;
+      }
       const identity = call.current;
       if (!identity || event.ownerId !== identity.ownerId || event.token !== identity.token) return;
       switch (event.type) {
@@ -276,13 +307,18 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
     const online = () => { const identity = call.current; if (identity) void bridge.personalVoice({ ...identity, op: 'online' }).catch(() => {}); };
     window.addEventListener('offline', offline);
     window.addEventListener('online', online);
+    document.addEventListener('visibilitychange', observe);
+    window.addEventListener('pageshow', observe);
     refresh();
     return () => {
       mounted = false;
+      observe();
       removeChange();
       removeVoice();
       window.removeEventListener('offline', offline);
       window.removeEventListener('online', online);
+      document.removeEventListener('visibilitychange', observe);
+      window.removeEventListener('pageshow', observe);
     };
   }, [bridge]);
 
@@ -412,7 +448,7 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
   function action(op: 'close' | 'openMain' | 'remove') {
     setError('');
     const { generation, reference } = latest.current;
-    const pending = op === 'openMain' ? draftWrite.current : Promise.resolve();
+    const pending = op === 'openMain' && !call.current ? draftWrite.current : Promise.resolve();
     void pending.then(() => {
       if (generation !== latest.current.generation) throw Error('悬浮窗已变化。');
       return request({ op });
@@ -426,9 +462,10 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
 
   async function startCall() {
     const { owner, generation, reference } = latest.current;
-    if (call.current || !owner) return;
+    const ticket = observer.current;
+    if (call.current || !owner || !ticket || ticket.ownerId !== owner || ticket.generation !== generation) return;
     if (!navigator.onLine) { setError('网络未连接，恢复后可开始通话。'); return; }
-    const identity = call.current = { ownerId: owner, token: crypto.randomUUID(), generation };
+    const identity = call.current = { ownerId: owner, token: crypto.randomUUID(), generation, observer:ticket.token };
     const referenceId = includeReference && reference?.kind !== 'file' ? reference?.id : undefined;
     setNotice(false);
     setError('');
@@ -457,7 +494,6 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
       const result = await bridge.personalVoice({ ...identity, op });
       if (op === 'manual' && result.draft && call.current === identity) {
         receiveTranscript(result.draft);
-        await bridge.personalVoice({...identity, op:'close'});
       }
       if (op === 'resume' && !quiet) setPrivatePause(false);
     } catch (error) { if (call.current === identity) setError(displayError(error)); }
@@ -540,7 +576,6 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
       else if (picker) cancelPicker();
       else if (mode) setMode(undefined);
       else if (notice) setNotice(false);
-      else if (active && !quiet) void voiceAction('close');
       else action('close');
     }
     window.addEventListener('keydown', escape);
@@ -557,6 +592,8 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
   };
   const close = <button type="button" className="companion-overlay-close" onClick={() => action('close')}
     title={'收起悬浮窗 · ' + shortcutLabel(view.shortcut)} aria-label="收起悬浮窗"><Icon name="close" size={17}/></button>;
+  const openMain = <button type="button" onClick={() => action('openMain')}
+    title="打开主窗口" aria-label="打开主窗口"><Icon name="main" size={17}/></button>;
   const ticketGrant = ticketPermission && <TicketPermission key={'ticket-permission-' + ticketPermission.token} grant={ticketPermission}
     revoke={() => decideTicket({op:'revokeTicketPermission',token:ticketPermission.token})}/>;
   const approvalCard = active && approval && !privatePause && !quiet &&
@@ -583,7 +620,7 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
         {quiet || (privatePause && !operating) ? <>
           <FriendIcon name="shield" size={18}/><strong>{quiet ? '已暂停 · 私密场景' : '通话已暂停'}</strong>
           {!quiet && <button type="button" className="companion-overlay-primary" onClick={() => void voiceAction('resume')}>恢复通话</button>}
-          <button type="button" onClick={() => quiet ? void decide('stopOperation') : action('close')}>结束本次会话</button>
+          <button type="button" onClick={() => quiet ? void decide('stopOperation') : void voiceAction('close')}>结束本次会话</button>
         </> : operating && <>
           <button type="button" className="companion-operation" aria-expanded={details}
             onClick={() => setDetails(!details)}><i/><strong>{operation.app} · {operation.phase === 'stopping' ? '正在停止' :
@@ -594,6 +631,7 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
             <svg width="15" height="15" aria-hidden="true"><rect x="3" y="3" width="9" height="9" fill="currentColor" rx="2"/></svg>{
               operation.perceptionOnly ? '停止感知' : '我来接手'}</button>
         </>}
+        {active && !quiet && <>{openMain}{close}</>}
       </div>
       {approvalCard}
       {error && <p className="companion-overlay-error" role="alert">{error}</p>}
@@ -634,7 +672,8 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
         </div>} />
         <div className="companion-overlay-held-draft">
           {voice.mode === 'speaking' && <button type="button" onClick={() => void voiceAction('interrupt')}>打断播报</button>}
-          <button type="button" onClick={() => void voiceAction('close')}>切换为打字</button>
+          <button type="button" onClick={() => void voiceAction('close')}>挂断并打字</button>
+          {openMain}{close}
         </div>
       </> : notice ? <VoicePrompt showCancelHint={false} className="companion-overlay-notice" label="开始语音通话" cancel={() => setNotice(false)} start={() => void startCall()} startLabel="开始通话">
         <strong>语音通话</strong>
