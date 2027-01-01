@@ -8,6 +8,15 @@
   color: #192c46;
   overflow: clip;
 }
+#friend-launch:popover-open {
+  margin: 0;
+  border: none;
+  padding: 0;
+  width: auto;
+  height: auto;
+  background: transparent;
+}
+#friend-launch::backdrop { background: transparent; pointer-events: none }
 :root[data-theme='dark'] #friend-launch { color: #e4efff }
 #friend-launch > * {
   position: absolute;
@@ -18,10 +27,5 @@
 }
 #launch-paper { inset: 0; background: var(--pi-paper, white) }
 #friend-launch svg { width: 33px; height: 33px; transform-origin: center }
-#friend-launch #brand-word {
-  font: 670 27px/33px -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif;
-  letter-spacing: -1.05px;
-  transform-origin: left center;
-}
 #friend-launch:not([hidden]) + #root .pi-sidebar .pa-brand,
 #friend-launch:not([hidden]) + #root > .pi-loading > div:not(:has(button)) { opacity: 0 }

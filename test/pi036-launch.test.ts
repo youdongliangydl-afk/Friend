@@ -110,7 +110,7 @@ test('036 cold-start renderer plays the approved two-cup launch and yields to us
     args: ['--disable-background-networking', '--disable-gpu', '--use-mock-keychain', '--host-resolver-rules=MAP * ~NOTFOUND'] });
   t.after(() => browser.close());
 
-  async function open(width: number, height: number, options: { theme?: 'light' | 'dark'; reducedMotion?: 'reduce'; query?: string } = {}) {
+  async function open(width: number, height: number, options: { theme?: 'light' | 'dark'; reducedMotion?: 'reduce'; query?: string; deferStyles?: boolean } = {}) {
     const page = await browser.newPage({ offline: true, serviceWorkers: 'block', viewport: { width, height }, reducedMotion: options.reducedMotion });
     page.setDefaultTimeout(5000);
     const errors: string[] = [];
@@ -121,13 +121,28 @@ test('036 cold-start renderer plays the approved two-cup launch and yields to us
       return response ? route.fulfill(response) : route.abort();
     });
     await page.goto(origin + (options.query ?? ''));
-    const timing = await page.evaluate(theme => {
+    const timing = await page.evaluate(({theme, deferStyles}) => {
+      const css = document.querySelector<HTMLLinkElement>('link[rel="stylesheet"]')!;
+      if (deferStyles) css.media = 'not all';
       const launch = Reflect.get(window, 'launch') as LaunchControls;
       launch.prepareLaunch(theme);
+      if (deferStyles) css.media = 'all';
       return launch.launchTiming;
-    }, options.theme ?? 'light');
+    }, { theme: options.theme ?? 'light', deferStyles: options.deferStyles });
     return { page, errors, timing, launch: page.locator('#friend-launch') };
   }
+
+  await t.test('preload preceding the external stylesheet still centres the complete Friend wordmark', async sub => {
+    const { page, errors } = await open(1312, 880, { deferStyles: true });
+    sub.after(() => page.close());
+    for (const ms of [undefined, 0, 260, 405]) {
+      const [, , word] = await artwork(page, ms);
+      assert.ok(word.x > 0 && word.right < 1312 && word.y > 0 && word.bottom < 880, JSON.stringify(word));
+      assert.ok(Math.abs((word.x + word.right) / 2 - 656) < 8, JSON.stringify(word));
+      assert.ok(word.width > 650 && word.width < 850);
+    }
+    assert.deepEqual(errors, []);
+  });
 
   for (const { width, height, theme, mode } of [
     { width: 1312, height: 880, theme: 'light', mode: 'work' },
@@ -214,6 +229,28 @@ test('036 cold-start renderer plays the approved two-cup launch and yields to us
       return Boolean(document.querySelector('#friend-launch')?.getClientRects().length);
     });
     assert.equal(visibleAfterReady, false);
+    assert.deepEqual(errors, []);
+  });
+
+  await t.test('the welcome modal keeps focus underneath the same first frame and receives the first key', async sub => {
+    const { page, errors, launch } = await open(720, 544);
+    sub.after(() => page.close());
+    await page.evaluate(() => {
+      const intro = document.createElement('dialog');
+      intro.className = 'companion-intro';
+      intro.style.cssText = 'height:100vh;width:100vw;margin:0;border:0;padding:0;max-width:none;max-height:none';
+      intro.innerHTML = '<input aria-label="称呼">';
+      document.querySelector('#root')!.append(intro);
+      (Reflect.get(window, 'launch') as LaunchControls).finishLaunch();
+      intro.showModal();
+    });
+    const box = await page.locator('#friend-launch:popover-open').boundingBox();
+    assert.deepEqual(box, { x: 0, y: 0, width: 720, height: 544 });
+    assert.equal(await page.evaluate(() => document.activeElement?.tagName), 'INPUT');
+    await page.keyboard.type('Q');
+    assert.equal(await page.getByRole('textbox').inputValue(), 'Q');
+    assert.equal(await launch.count(), 0);
+    assert.equal(await page.locator('dialog:modal').count(), 1);
     assert.deepEqual(errors, []);
   });
 

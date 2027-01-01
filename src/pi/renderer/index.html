@@ -6,6 +6,16 @@
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'none'; base-uri 'none'; object-src 'none'; frame-src friend-widget://local/card; font-src 'self' data:" />
     <title>Friend</title>
     <link rel="icon" type="image/svg+xml" href="./friend.svg" />
+    <!-- Preload measures this label before the renderer stylesheet may be available. -->
+    <style>
+      #friend-launch #brand-word {
+        position: absolute;
+        white-space: nowrap;
+        font: 670 27px/33px -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif;
+        letter-spacing: -1.05px;
+        transform-origin: left center;
+      }
+    </style>
     <link rel="stylesheet" href="./renderer.css" />
   </head>
   <body>

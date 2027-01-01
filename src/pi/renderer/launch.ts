@@ -14,12 +14,13 @@ function artwork(stage: HTMLElement) {
   const paper = stage.querySelector<HTMLElement>('#launch-paper')!;
   const small = stage.querySelector('#splash-small')!;
   const tall = stage.querySelector('#splash-tall')!;
-  const wordWidth = word.getBoundingClientRect().width || 76;
   const cup = (element: SVGSVGElement, x: number, y: number, size: number, direction: number) => {
     element.style.transform = `translate(${x - 16.5}px,${y - 16.5}px) scale(${direction * size / 33},${size / 33})`;
   };
   return (ms: number) => {
     const w = innerWidth, h = innerHeight;
+    // offsetWidth is unscaled, even after the preceding frame's transform.
+    const wordWidth = word.offsetWidth || 73;
     const size = Math.min(.435 * w, .57 * h);
     const scale = Math.min(.58 * w, 1.06 * h) / wordWidth;
     const gap = Math.max(.057 * h, .665 * h - size * .72 - scale * 21);
@@ -37,7 +38,7 @@ function artwork(stage: HTMLElement) {
     tall.setAttribute('transform', `translate(${8 * splash} ${-26 * splash})`);
     const lift = Math.sin(hit * Math.PI) * size * .047 - (hit - bounce) * size * .013;
     const progress = ease(shrink, dock, ms);
-    const target = ms > shrink
+    const target = ms > shrink && !stage.matches(':popover-open')
       ? document.querySelector<SVGSVGElement>('.pi-sidebar .pa-brand svg')?.getBoundingClientRect() : null;
     const hasDock = !!target && target.width > 0 && target.left >= 0;
     // Keep the whole composition centred as the layout changes from two
@@ -92,6 +93,17 @@ export function prepareLaunch(theme: string) {
   // Never cancel the input itself. Both pointer targets and focus belong to React.
   for (const name of ['pointerdown', 'keydown', 'wheel', 'beforeinput', 'paste'])
     window.addEventListener(name, end, { capture: true, passive: true, signal });
+  // First-run Personal opens its welcome form in the browser's top layer.
+  // Keep this same inert artwork above that form without moving its focus.
+  document.addEventListener('beforetoggle', event => {
+    const intro = event.target;
+    if (!(intro instanceof HTMLDialogElement) || !intro.classList.contains('companion-intro')) return;
+    queueMicrotask(() => {
+      if (signal.aborted || !intro.matches(':modal') || stage.matches(':popover-open')) return;
+      stage.popover = 'manual';
+      stage.showPopover();
+    });
+  }, { capture: true, signal });
   stage.addEventListener('launch-error', end, { signal });
   stage.addEventListener('launch-ready', () => {
     if (reduced.matches || elapsed >= duration) end();
