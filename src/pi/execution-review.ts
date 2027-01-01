@@ -18,6 +18,9 @@ interface Review {
   token: string;
   source?: string;
   count?: number;
+  unit?: '份文件'|'项';
+  targets: readonly string[];
+  voiceUnsafe: boolean;
   expiresAt: number;
   snapshot?: VoiceApproval;
   identity: string;
@@ -36,13 +39,17 @@ function describe(effects:ActionEffect[],req: Pending) {
   const objects = [...new Set(effects.map(e => e.target).filter(Boolean))];
   const actions = [...new Set(effects.map(consequence))];
   const count = objects.length;
-  let target = objects.slice(0,3).join('、') || req.target || req.title;
-  if (count > 1 && actions.length === 1 && actions[0] === '永久删除') {
+  const unit = effects.length && effects.every(e=>e.unit==='份文件') ? '份文件' as const : '项' as const;
+  let target = objects.join('、') || req.target || req.title;
+  if (unit === '份文件' && count > 1 && actions.length === 1 && actions[0] === '永久删除') {
     const folder = dirname(objects[0]);
     if (folder !== '.' && objects.every(name => dirname(name) === folder)) target = folder;
   }
-  const label = (actions.join('、') || '高风险操作') + (count > 1 ? ' ' + count + ' 项' : '');
-  return {count, target, label};
+  const label = (actions.join('、') || '高风险操作') + (count > 1 ? ' ' + count + ' ' + unit : '');
+  const voiceUnsafe = !count || effects.some(e=>e.voiceUnsafe || !e.target.trim()) ||
+    target.length > 240 || objects.some(name=>/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(name)) ||
+    actions.length !== 1 || (effects.some(e => e.money) && effects.length !== 1);
+  return {count,target,label,unit,voiceUnsafe,targets:Object.freeze(objects)};
 }
 
 /** The renderer only gets a projection. UI and voice resolve the original Pending synchronously. */
@@ -54,26 +61,29 @@ export class ExecutionReviews {
 
   private version(origin: ReviewOrigin, req: Pending) {
     return effectDigest([origin.authority, origin.workspace, origin.source, req.executionVersion,
-      requestVersion(req,origin.workspace),req.criticalEffectObserved,req.consequence]);
+      requestVersion(req,origin.workspace),req.criticalEffectObserved,req.consequence,req.consequenceTarget]);
   }
 
   prepare(req: Pending, origin:ReviewOrigin): 'ordinary'|'critical'|'blocked' {
     delete req.critical;
     delete req.consequence;
+    delete req.consequenceTarget;
     if (req.kind !== 'approval') return 'ordinary';
     const effects = requestEffects(req, origin.workspace).filter(criticalEffect);
     if (!effects.length && !req.criticalEffectObserved) return 'ordinary';
     const {owner,task,source} = origin;
-    const {target,count,label} = describe(effects,req);
+    const {target,count,label,unit,targets,voiceUnsafe} = describe(effects,req);
     if (!target || !req.callId || source && this.revoked.has(source)) return 'blocked';
     const identity = effectDigest([req.tool,req.detail,req.target,req.before,req.after]);
     if (this.finished.get(task)?.has(identity)) return 'blocked';
     req.critical = true;
     req.consequence = label;
+    // Long or incomplete summaries stay in the original fully reviewable arguments.
+    if (!voiceUnsafe && target !== req.target) req.consequenceTarget = target;
     const version = this.version(origin,req);
     const binding = {owner,task,action:req.id,target,version};
     this.reviews.set(req,{binding,token:this.ledger.issue(binding),source,count:count || undefined,
-      identity,expiresAt:Date.now()+approvalLifetime});
+      identity,unit,targets,voiceUnsafe,expiresAt:Date.now()+approvalLifetime});
     return 'critical';
   }
 
@@ -103,13 +113,14 @@ export class ExecutionReviews {
 
   voice(req:Pending,scope:VoiceApprovalScope) {
     const item = this.reviews.get(req);
-    if (!item?.source || !this.matches(item,scope) || !req.consequence) return;
+    if (!item?.source || item.voiceUnsafe || !this.matches(item,scope) || !req.consequence) return;
     if (!item.snapshot) {
       this.ledger.revoke(item.token);
       item.binding = {...item.binding,call:scope.callId};
       item.token = this.ledger.issue(item.binding);
       item.snapshot = Object.freeze({actionId:item.token,requestId:item.source,version:item.binding.version,
-        target:item.binding.target,consequence:req.consequence,count:item.count,expiresAt:item.expiresAt});
+        target:item.binding.target,consequence:req.consequence,count:item.count,expiresAt:item.expiresAt,
+        unit:item.unit,targets:item.targets});
     }
     return item.snapshot;
   }

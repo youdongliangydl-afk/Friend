@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, opendirSync, readSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import type { ActionEffect } from './execution-approval';
+import { broadOverwriteTargetCount, type ActionEffect } from './execution-approval';
 
 type Word = { value: string; glob?: true; quoted?: true };
 type Token = Word | string;
@@ -13,6 +13,9 @@ type Inspection = {
   content: Map<string, string>;
   cache: Map<string, string | undefined>;
   written: Map<string, string>;
+  replacements: Map<string, string>;
+  globMatches: Map<string, string[]>;
+  entriesRemaining: number;
   active: Set<string>;
   budget: number;
 };
@@ -138,7 +141,7 @@ function* tokens(command: string, frame: Frame, substitution: (command: string) 
         index = newline - 1;
         continue;
       }
-      const op = /^(?:&&|\|\||<<-|<<|>>|<>|>&|<&|[;\n|&()<>])/.exec(command.slice(index))?.[0];
+      const op = /^(?:&&|\|\||<<-|<<|>>|>\||&>|<>|>&|<&|[;\n|&()<>])/.exec(command.slice(index))?.[0];
       if (op || /\s/.test(char)) {
         const done = finish();
         const descriptor = op && /^[<>]/.test(op) && done && !done.quoted && /^\d+$/.test(done.value);
@@ -216,19 +219,114 @@ function* heredocSubstitutions(body: string): Generator<string> {
 
 function record(state: Inspection, effect: ActionEffect, paths: string[] = []) {
   state.effects.push(effect);
-  for (const path of paths) {
-    if (!isAbsolute(path)) continue;
-    const glob = path.search(/[*?[]/);
-    const observed = glob < 0 ? path : dirname(path.slice(0, glob) + '_');
-    let resolved = observed;
-    try {
-      resolved = realpathSync(observed);
-    } catch {
-      // Bind both absence and the containing directory when possible.
+  for (const path of paths) observeTarget(state, path);
+}
+
+function observeTarget(state: Inspection, path: string) {
+  if (!isAbsolute(path)) return;
+  let resolved = path;
+  try {
+    resolved = realpathSync(path);
+  } catch {
+    // Bind both absence and the containing directory when possible.
+  }
+  state.sources.set(path + '\0target', JSON.stringify([
+    identity(path), resolved, identity(resolved), identity(dirname(path)),
+  ]));
+  if (resolved === path && identity(path) === 'missing' && /[*?[]/.test(path)) globPaths(path, state);
+}
+
+function segmentPattern(segment: string): RegExp {
+  let pattern = '';
+  for (let index = 0; index < segment.length; index++) {
+    const char = segment[index];
+    if (char === '*') pattern += '.*';
+    else if (char === '?') pattern += '.';
+    else if (char === '[') {
+      const end = segment.indexOf(']', index + 1);
+      if (end === -1) pattern += '\\[';
+      else {
+        const characters = segment.slice(index + 1, end);
+        pattern += '[' + characters.replace(/^!/, '^').replace(/\\/g, '\\\\') + ']';
+        index = end;
+      }
+    } else pattern += char.replace(/[\\^$+?.()|{}]/g, '\\$&');
+  }
+  return new RegExp('^' + pattern + '$', 's');
+}
+
+/** Audit what exists at inspection time, with an overall directory-entry
+ * budget shared by all patterns in the invocation. */
+function globPaths(path: string, state: Inspection): string[] {
+  const previous = state.globMatches.get(path);
+  if (previous) return previous;
+  const matches: string[] = [];
+  state.globMatches.set(path, matches);
+  if (!isAbsolute(path)) return matches;
+  const firstPattern = path.search(/[*?[]/);
+  if (firstPattern < 0) return matches;
+  const anchor = dirname(path.slice(0, firstPattern) + '_');
+  const segments = relative(anchor, path).split('/');
+
+  function search(directory: string, index: number) {
+    if (state.entriesRemaining < 1 || matches.length >= 128) return;
+    const segment = segments[index];
+    if (!segment) return;
+    const match = (path: string) => {
+      if (index + 1 < segments.length) search(path, index + 1);
+      else if (identity(path) !== 'missing') {
+        matches.push(path);
+        observeTarget(state, path);
+      }
+    };
+    if (!/[*?[]/.test(segment)) {
+      match(join(directory, segment));
+      return;
     }
-    state.sources.set(path + '\0target', JSON.stringify([
-      observed, identity(observed), resolved, identity(resolved), identity(dirname(observed)),
-    ]));
+    let cursor: ReturnType<typeof opendirSync> | undefined;
+    try {
+      const physical = realpathSync(directory);
+      const expected = segmentPattern(segment);
+      // Include listing identity as well as each matched object's own state.
+      state.sources.set(directory + '\0listing', identity(physical));
+      cursor = opendirSync(physical);
+      while (state.entriesRemaining > 0 && matches.length < 128) {
+        const entry = cursor.readSync();
+        if (!entry) break;
+        state.entriesRemaining--;
+        if ((!entry.name.startsWith('.') || segment.startsWith('.')) && expected.test(entry.name)) {
+          match(join(directory, entry.name));
+        }
+      }
+    } catch {
+      // An unreadable directory cannot establish any matches.
+    } finally {
+      cursor?.closeSync();
+    }
+  }
+  search(anchor, 0);
+  return matches;
+}
+
+function existingWords(state: Inspection, words: Word[], frame: Frame): string[] {
+  return words.flatMap(word => {
+    const path = targetPath(frame, word.value);
+    return word.glob ? globPaths(path, state) : [path];
+  });
+}
+
+function replacement(state: Inspection, path: string, smallerThanBytes?: number) {
+  if (!isAbsolute(path)) return;
+  observeTarget(state, path);
+  try {
+    const physical = realpathSync(path);
+    const stat = lstatSync(physical, { bigint: true });
+    if (stat.isFile() && (smallerThanBytes === undefined || stat.size > smallerThanBytes)) {
+      const key = String(stat.dev) + ':' + String(stat.ino);
+      if (!state.replacements.has(key)) state.replacements.set(key, physical);
+    }
+  } catch {
+    // A new destination has no original contents to lose.
   }
 }
 
@@ -270,6 +368,51 @@ function hasFlag(args: Word[], long: string, short?: string): boolean {
   return false;
 }
 
+function isDirectory(path: string): boolean {
+  try {
+    return lstatSync(realpathSync(path)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function existingCopyOverlap(source: string, destination: string, state: Inspection, depth = 0): boolean {
+  if (depth > 24 || state.entriesRemaining < 1 || identity(destination) === 'missing') return false;
+  let cursor: ReturnType<typeof opendirSync> | undefined;
+  try {
+    if (!lstatSync(source).isDirectory() || !isDirectory(destination)) {
+      observeTarget(state, destination);
+      return true;
+    }
+    state.sources.set(source + '\0copy-listing', identity(source));
+    state.sources.set(destination + '\0copy-listing', identity(destination));
+    cursor = opendirSync(source);
+    let overlap = false;
+    while (state.entriesRemaining > 0) {
+      const entry = cursor.readSync();
+      if (!entry) break;
+      state.entriesRemaining--;
+      if (existingCopyOverlap(join(source, entry.name), join(destination, entry.name), state, depth + 1)) overlap = true;
+    }
+    return overlap;
+  } catch {
+    return false;
+  } finally {
+    cursor?.closeSync();
+  }
+}
+
+function recursiveCopyOverwrites(sources: Word[], destination: string, frame: Frame, state: Inspection, slashCopiesContents: boolean) {
+  let overlap = false;
+  for (const word of sources) {
+    for (const source of existingWords(state, [word], frame)) {
+      const target = slashCopiesContents && word.value.endsWith('/') ? destination : join(destination, basename(source));
+      if (existingCopyOverlap(source, target, state)) overlap = true;
+    }
+  }
+  return overlap;
+}
+
 const importantPath = /^(?:\/etc(?:\/|$)|\/private\/etc(?:\/|$)|\/System(?:\/|$)|\/Library(?:\/|$))|\/(?:\.ssh|\.gnupg|\.aws|\.kube)(?:\/|$)|\/(?:\.git\/config|\.npmrc|\.netrc|\.env(?:\.[^/]+)?|authorized_keys|known_hosts|sudoers)$/;
 
 function localEffects(name: string, args: Word[], frame: Frame, state: Inspection) {
@@ -277,7 +420,16 @@ function localEffects(name: string, args: Word[], frame: Frame, state: Inspectio
   const paths = values.map(word => targetPath(frame, word.value));
   const [first, second] = values.map(word => word.value);
   if (name === 'rm' || name === 'unlink' || name === 'rmdir' || name === 'shred') {
-    if (paths.length && !(name === 'shred' && hasFlag(args, '--dry-run'))) remove(state, paths.join('、'), paths);
+    if (paths.length && !(name === 'shred' && hasFlag(args, '--dry-run'))) {
+      const observed = values.flatMap((word, index) => {
+        const path = paths[index];
+        if (!word.glob) return [path];
+        const matches = globPaths(path, state);
+        return matches.length > 0 && matches.length < 128 && state.entriesRemaining > 0 ? matches : [path];
+      });
+      const targets = Array.from(new Set(observed)).sort();
+      remove(state, targets.join('、'), targets);
+    }
   }
   if (name === 'find' && args.some(word => word.value === '-delete')) {
     const explicit = args.findIndex(word => /^[-!]/.test(word.value));
@@ -301,21 +453,37 @@ function localEffects(name: string, args: Word[], frame: Frame, state: Inspectio
     const destination = paths[paths.length - 1];
     if (args.some(word => /^--delete(?:-|$)/.test(word.value)) ||
       ((hasFlag(args, '--recursive', 'r') || hasFlag(args, '--archive', 'a')) &&
-        identity(destination) !== 'missing' && !hasFlag(args, '--backup', 'b'))) overwrite(state, [destination]);
+        !hasFlag(args, '--backup', 'b') &&
+        recursiveCopyOverwrites(values.slice(0, -1), destination, frame, state, true))) overwrite(state, [destination]);
   }
   if (['cp', 'mv', 'install'].includes(name) && !hasFlag(args, '--no-clobber', 'n') && paths.length > 1) {
     const destination = paths[paths.length - 1];
     const inputs = values.slice(0, -1);
-    const broad = inputs.length > 1 || inputs.some(word => word.glob) || hasFlag(args, '--recursive', 'R') ||
-      (name === 'cp' && hasFlag(args, '--archive', 'a'));
-    if (broad && identity(destination) !== 'missing' && !hasFlag(args, '--backup')) overwrite(state, [destination]);
+    const recursive = hasFlag(args, '--recursive', 'R') || (name === 'cp' && hasFlag(args, '--archive', 'a'));
+    if (!hasFlag(args, '--backup', 'b') && !hasFlag(args, '--interactive', 'i')) {
+      if (recursive && isDirectory(destination)) {
+        if (recursiveCopyOverwrites(inputs, destination, frame, state, process.platform === 'darwin')) overwrite(state, [destination]);
+      } else if (isDirectory(destination)) {
+        for (const source of existingWords(state, inputs, frame)) {
+          if (identity(source) !== 'missing') replacement(state, join(destination, basename(source)));
+        }
+      } else if (inputs.length === 1 && existingWords(state, inputs, frame).some(source => identity(source) !== 'missing')) {
+        replacement(state, destination);
+      }
+    }
     if (importantPath.test(destination)) permission(state, destination, [destination]);
   }
   if (['tee', 'truncate'].includes(name)) {
-    const destinations = argsWithoutFlags(args, ['-s', '--size', '-r', '--reference']).map(word => targetPath(frame, word.value));
+    const destinations = existingWords(state, argsWithoutFlags(args, ['-s', '--size', '-r', '--reference']), frame);
     const replacing = name !== 'tee' || !hasFlag(args, '--append', 'a');
-    if (replacing && destinations.length > 1 && destinations.filter(path => identity(path) !== 'missing').length > 1)
-      overwrite(state, destinations);
+    const sizeIndex = args.findIndex(word => word.value === '-s' || word.value === '--size');
+    const size = sizeIndex < 0
+      ? args.find(word => /^(?:--size=|-s).+/.test(word.value))?.value.replace(/^(?:--size=|-s)/, '')
+      : args[sizeIndex + 1]?.value;
+    const minimum = name === 'tee' ? 0 : size && /^\d+$/.test(size) ? Number(size) : undefined;
+    if (replacing && !(name === 'truncate' && size?.startsWith('+'))) {
+      for (const destination of destinations) replacement(state, destination, minimum);
+    }
     for (const destination of destinations.filter(path => importantPath.test(path))) permission(state, destination, [destination]);
   }
   if (name === 'sed' || name === 'perl') {
@@ -324,8 +492,8 @@ function localEffects(name: string, args: Word[], frame: Frame, state: Inspectio
       const flags = args.filter((word, index) => index !== inPlace + 1 || word.value !== '');
       const hasExpression = flags.some(word => ['-e', '-f', '--expression', '--file'].includes(word.value));
       const inputs = argsWithoutFlags(flags, ['-e', '-f', '--expression', '--file']).slice(hasExpression ? 0 : 1);
-      const destinations = inputs.map(word => targetPath(frame, word.value));
-      if (inputs.length > 1 || inputs.some(word => word.glob)) overwrite(state, destinations);
+      const destinations = existingWords(state, inputs, frame);
+      for (const destination of destinations) replacement(state, destination);
       for (const destination of destinations.filter(path => importantPath.test(path))) permission(state, destination, [destination]);
     }
   }
@@ -361,10 +529,10 @@ function gitEffects(name: string, values: Word[], args: Word[], frame: Frame, st
   }
   if (action === 'reset' && hasFlag(args, '--hard')) overwrite(state, [frame.cwd]);
   if (action === 'restore' && (!hasFlag(args, '--staged', 'S') || hasFlag(args, '--worktree', 'W'))) {
-    const paths = argsWithoutFlags(args.slice(1), ['--source', '-s']).map(word => targetPath(frame, word.value));
-    if (paths.length > 1 || values.slice(1).some(word => word.glob || word.value === '.' || word.value.startsWith(':/'))) {
-      overwrite(state, paths.length ? paths : [frame.cwd]);
-    }
+    const destinations = argsWithoutFlags(args.slice(1), ['--source', '-s']);
+    const paths = existingWords(state, destinations, frame);
+    if (destinations.some(word => word.value === '.' || word.value.startsWith(':/'))) overwrite(state, [frame.cwd]);
+    else for (const path of paths) replacement(state, path);
   }
   if (action === 'push' && !hasFlag(args, '--dry-run', 'n')) {
     const deletes = hasFlag(args, '--delete', 'd') || values.slice(2).some(word => word.value.startsWith(':'));
@@ -623,9 +791,16 @@ function reviewRedirects(redirects: [string, Word][], words: Word[], frame: Fram
   for (const [op, word] of redirects) {
     const destination = targetPath(frame, word.value);
     if (op === '<' && command && shell.test(command)) input = projectSource(destination, state);
-    if (!op.startsWith('>')) continue;
+    const truncates = op === '>' || op === '>|' || op === '&>';
+    if (!truncates && op !== '>>') continue;
     if (importantPath.test(destination)) permission(state, destination, [destination]);
-    if (op === '>' && !word.glob && destination.startsWith(state.root + '/')) {
+    if (!truncates) continue;
+    if (word.glob) {
+      const observed = globPaths(destination, state);
+      if (observed.length === 1) replacement(state, observed[0], 0);
+      else if (!observed.length) replacement(state, destination, 0);
+    } else replacement(state, destination, 0);
+    if (!word.glob && destination.startsWith(state.root + '/')) {
       const output = command === 'cat' && words.length === 1 ? input : pipeInput(words);
       if (output !== undefined && output.length <= maxSourceBytes) {
         state.written.set(destination, output);
@@ -662,7 +837,7 @@ function walk(command: string, frame: Frame, state: Inspection, depth = 0) {
       document = undefined;
       continue;
     }
-    if (/^[<>]/.test(item)) {
+    if (/^[<>]|^&>/.test(item)) {
       pending = item;
       continue;
     }
@@ -706,7 +881,8 @@ export function inspectShell(command: string, cwd: string, options?: {
   const root = options?.workspace ? physicalDirectory(options.workspace) : directory;
   const state: Inspection = {
     root, effects: [], sources: new Map([[directory, identity(directory)]]),
-    content: new Map(), cache: new Map(), written: new Map(), active: new Set(), budget: 2 * maxSourceBytes,
+    content: new Map(), cache: new Map(), written: new Map(), replacements: new Map(),
+    globMatches: new Map(), entriesRemaining: 2048, active: new Set(), budget: 2 * maxSourceBytes,
   };
   const variables = new Map<string, string>();
   const home = options?.home === undefined ? process.env.HOME : options.home ?? '';
@@ -714,6 +890,7 @@ export function inspectShell(command: string, cwd: string, options?: {
   if (home !== undefined) variables.set('HOME', home);
   if (tmpdir !== undefined) variables.set('TMPDIR', tmpdir);
   walk(command, { cwd: directory, variables }, state);
+  if (state.replacements.size >= broadOverwriteTargetCount) overwrite(state, Array.from(state.replacements.values()).sort());
   const effects = Array.from(new Map(state.effects.map(effect => [JSON.stringify(effect), effect])).values());
   const temp = options?.portableTemp && tmpdir ? resolve(tmpdir) : undefined;
   const withinProject = (path: string) => {

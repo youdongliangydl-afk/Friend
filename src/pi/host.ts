@@ -921,7 +921,7 @@ export class PiHost {
         const { id, kind, title, detail, tool, target, risk, before, after } = req;
         const file = ticket.file;
         pending.push({ id, kind, title, detail, tool, target, risk, before, after,
-          ...(req.critical && {critical:true,consequence:req.consequence}),
+          ...(req.critical && {critical:true,consequence:req.consequence,consequenceTarget:req.consequenceTarget}),
           ...(file && {personalFile:{modified:file.modified, destination:file.destination && join(session.workspace,file.destination)}}) });
       }
     }
@@ -3142,7 +3142,8 @@ export class PiHost {
       }
       return;
     }
-    if (req && actor === 'manager' && value === true && this.personalApprovals.has(req)) return;
+    if (req && actor === 'manager' && value === true && this.personalApprovals.has(req) &&
+        this.personalApprovals.get(req)?.owner !== s.id) return;
     if (req?.critical && value === true && (actor !== 'user' || alwaysAllowTool)) {
       if (actor === 'manager') return;
       throw Error('本次操作需本人确认');

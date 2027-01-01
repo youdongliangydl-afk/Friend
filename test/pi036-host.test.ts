@@ -260,6 +260,9 @@ test('受管 MCP 高危操作投影到原语音本人并由 Work 与语音共享
   assert.ok(snapshot && Object.isFrozen(snapshot));
   assert.equal(snapshot.requestId, original);
   assert.equal(snapshot.count, 36);
+  assert.equal(snapshot.unit, '份文件');
+  assert.equal(snapshot.targets?.length,36);
+  assert.ok(Object.isFrozen(snapshot.targets));
   assert.match(snapshot.target, /旧版导出/);
   assert.match(snapshot.consequence, /永久删除/);
   assert.equal(card.target, 'files/delete_files');

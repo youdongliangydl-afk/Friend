@@ -147,6 +147,7 @@ export interface Pending {
   kind: 'approval' | 'question';
   critical?: boolean;
   consequence?: string;
+  consequenceTarget?: string;
   executionVersion?: string;
   criticalEffectObserved?: boolean;
   revision?: number;

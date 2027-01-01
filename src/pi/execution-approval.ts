@@ -8,6 +8,8 @@ export interface ActionEffect {
   broad?: boolean;
   sensitive?: boolean;
   public?: boolean;
+  unit?: '份文件'|'项';
+  voiceUnsafe?: boolean;
   privileged?: boolean;
   money?: boolean;
 }
@@ -26,6 +28,8 @@ export interface ApprovalBinding {
   target: string;
   version: string;
 }
+/** A whole scope remains broad independently of the size of an explicit list. */
+export const broadOverwriteTargetCount = 10;
 export const approvalLifetime = 120_000;
 type RecordEntry = {binding: Readonly<ApprovalBinding>; expires: number};
 
@@ -76,6 +80,7 @@ export type VoiceApprovalScope = {owner: string; callId: string; requestIds: Rea
 export type VoiceApproval = Readonly<{
   actionId: string; requestId: string; version: string; expiresAt: number;
   target: string; consequence: string; count?: number;
+  unit?: '份文件'|'项'; targets?: readonly string[];
 }>;
 export type VoiceDecision = 'accepted'|'rejected'|'expired'|'unknown';
 
