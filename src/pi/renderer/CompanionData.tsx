@@ -80,7 +80,10 @@ export function CompanionData({view, run, erasePage, embedded}: CompanionProps &
   const danger = panel === 'profile' || panel === 'delete' || panel === 'clear';
   const clearAll = preview?.action === 'clear';
   const showConsequences = danger && (clearAll || !!previewTotal);
-  const removesExclusions = view.prefs.exclude.length > 0 && (clearAll || !!preview?.profileCounts?.rules);
+  // A legacy view can lack the list. Unknown exclusions are not proof of an empty list.
+  const removesExclusions = showConsequences && (clearAll || previewScope?.includeProfile) &&
+    (preview?.removesExclusions ?? (Array.isArray(view.prefs?.exclude)
+      ? view.prefs.exclude.length > 0 : preview?.profileCounts?.rules !== 0));
   const pageHeading = embedded && erasePage && panel === 'profile' && !final;
 
   function resetPreview() {

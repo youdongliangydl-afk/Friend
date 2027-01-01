@@ -290,7 +290,8 @@ export class CompanionDataService {
       notes: notes.map(note => [note.id, note.version]), reports: reportIds, legacy, archived, goals, watches, preparations,
       profile, policyRevision: profile && this.options.policy?.revision(id),
     });
-    return {owner, notes, history, conversation, reportIds, legacyIds, archived, goals, watches, goalIds, preparations, counts, profileCounts, signature, blocked};
+    return {owner, notes, history, conversation, reportIds, legacyIds, archived, goals, watches, goalIds, preparations, counts, profileCounts,
+      removesExclusions: !!profile?.exclude.length, signature, blocked};
   }
 
   private issue(owner: string, action: WriteAction, scope: Scope, signature: string, counts: Counts,
@@ -319,7 +320,10 @@ export class CompanionDataService {
       ...(action === 'clear' ? ['同时重置本机个人助理设置与来源授权。'] : []),
     ];
     const result = this.issue(owner, action, scope, plan.signature, plan.counts, details, plan.blocked);
-    if (result.dataPreview && plan.profileCounts) result.dataPreview.profileCounts = plan.profileCounts;
+    if (result.dataPreview && plan.profileCounts) {
+      result.dataPreview.profileCounts = plan.profileCounts;
+      result.dataPreview.removesExclusions = plan.removesExclusions;
+    }
     return result;
   }
 

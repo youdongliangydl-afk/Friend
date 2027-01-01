@@ -303,6 +303,7 @@ test('个人清除只处理记忆、个人资料及规则。预览不写入，�
   const preview = await f.run({action:'preview', ...scope});
   assert.deepEqual(preview.dataPreview?.counts, {memories:1, conversation:0, matters:0});
   assert.deepEqual(preview.dataPreview?.profileCounts, {fields:2, rules:3});
+  assert.equal(preview.dataPreview?.removesExclusions, true);
   assert.equal(policy.get(owner.id).name, '小林');
   assert.equal(host.textMemory.get('short')?.text, '骑车');
   await assert.rejects(f.run({action:'delete', kinds:['memories'], ticket:preview.dataPreview!.ticket}), /确认信息已失效/);
@@ -327,4 +328,33 @@ test('个人清除只处理记忆、个人资料及规则。预览不写入，�
   assert.match(readFileSync(history,'utf8'), /保留的主对话/);
   assert.match(readFileSync(other,'utf8'), /保留的工作记录/);
   assert.equal(readFileSync(f.original, 'utf8'), 'Original Work file');
+});
+
+test('旧偏好缺少不推荐规则时，预览按实际范围区分关注和排除，保留来源授权', async t => {
+  const {db, policy, owner, run} = fixture(t, 'legacy-rules');
+  db.prepare('INSERT OR REPLACE INTO pi_companion_prefs(owner,data,revision) VALUES(?,?,9)').run(owner.id,JSON.stringify({
+    name:'小林', focus:['活动'], dailyLimit:120000,
+    grants:{files:{enabled:true,scope:'/tmp/companion-review',updatedAt:42}},
+  }));
+  const restored=policy.get(owner.id);
+  assert.deepEqual(restored.exclude,[]);
+  assert.deepEqual(restored.focus,['活动']);
+  assert.equal(restored.monthlyLimit,120000);
+  assert.equal(restored.grants.files.enabled,true);
+  assert.equal(restored.grants.mail.enabled,false);
+  const profile={action:'preview' as const,kinds:['memories' as const],includeProfile:true as const};
+  const first=(await run(profile)).dataPreview!;
+  assert.deepEqual(first.profileCounts,{fields:1,rules:1});
+  assert.equal(first.removesExclusions,false);
+  assert.equal(policy.revision(owner.id),9);
+  policy.update(owner.id,{focus:[],exclude:['购物']});
+  const next=(await run(profile)).dataPreview!;
+  assert.deepEqual(next.profileCounts,first.profileCounts);
+  assert.equal(next.removesExclusions,true);
+  const targeted=await run({action:'preview',kinds:['memories']});
+  assert.equal(targeted.dataPreview?.profileCounts,undefined);
+  assert.equal(targeted.dataPreview?.removesExclusions,undefined);
+  const full=await run({action:'preview',previewFor:'clear',kinds:all()});
+  assert.equal(full.dataPreview?.removesExclusions,true);
+  assert.deepEqual(policy.get(owner.id).grants,restored.grants);
 });
