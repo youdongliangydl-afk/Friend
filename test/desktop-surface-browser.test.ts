@@ -26,6 +26,7 @@ test('Personal and the overlay send distinct, scoped commands for viewing and op
       window.friendCompanionWindow={
         onChange(cb){window.refresh=cb; return ()=>{}},
         voiceEvent(){return ()=>{}},
+        async personalVoice(a){events.push([a.op,a.ownerId,a.generation]);return {};},
         async command(a){
           if(!['view','resize'].includes(a.op))events.push([a.op,a.token,a.generation]);
           return {view:structuredClone(state)};
@@ -71,7 +72,13 @@ test('Personal and the overlay send distinct, scoped commands for viewing and op
       const errors:string[]=[];
       page.on('pageerror',error=>errors.push(error.message));
       await page.route('https://fixture.invalid/friend.svg',route=>route.fulfill({path:'build/icon.svg',contentType:'image/svg+xml'}));
-      await page.setContent('<base href="https://fixture.invalid/"><div id="root" '+(overlay?'':'class="pi-app pi-assistant-page" style="display:block;height:100vh;min-width:0"')+'></div>');
+      // The overlay registers a voice observer with crypto.randomUUID on mount.
+      // Keep the document in an offline secure context, like the client.
+      await page.route('https://fixture.invalid/',route=>route.fulfill({
+        contentType:'text/html',
+        body:'<div id="root" '+(overlay?'':'class="pi-app pi-assistant-page" style="display:block;height:100vh;min-width:0"')+'></div>',
+      }));
+      await page.goto('https://fixture.invalid/');
       await page.evaluate("Object.defineProperty(window,'localStorage',{value:{getItem:()=>null,setItem:()=>{},removeItem:()=>{}}});window.overlay="+overlay);
       for(const file of outputFiles)if(file.path.endsWith('.css'))await page.addStyleTag({content:file.text});
       await page.addScriptTag({content:outputFiles.find(file=>file.path.endsWith('.js'))!.text});
@@ -82,6 +89,7 @@ test('Personal and the overlay send distinct, scoped commands for viewing and op
       const panel = page.locator(overlay?'main':'.pa-freefall');
       const fit = async (stage:string) => {
         assert.ok(await panel.evaluate(node=>node.scrollWidth<=node.clientWidth+1));
+        if(overlay)assert.equal(await panel.locator('.companion-overlay-error').count(),0);
         if (overlay && stage==='once') {
           const area = panel.locator('.companion-operation-scope');
           assert.ok(await area.evaluate(node=>node.scrollHeight<=node.clientHeight+1));
@@ -89,7 +97,10 @@ test('Personal and the overlay send distinct, scoped commands for viewing and op
         }
         if(evidence)await panel.screenshot({path:join(evidence,(overlay?'overlay-':'chat-')+stage+'.png')});
       };
-      if(overlay) await page.getByLabel('悬浮窗草稿').waitFor();
+      if(overlay){
+        await page.getByLabel('悬浮窗草稿').waitFor();
+        assert.deepEqual(await events(),[['observe','synthetic',8]]);
+      }
       await show('look');
       await button('允许看一次').waitFor();
       assert.match(await panel.innerText(),/局部画面[\s\S]*位置示意[\s\S]*图像分析模型 · 云端/);
@@ -99,8 +110,12 @@ test('Personal and the overlay send distinct, scoped commands for viewing and op
       await panel.getByRole('button',{name:'拒绝',exact:true}).click();
       assert.deepEqual(await events(),[overlay?['stopOperation','image',8]:['perceptionDeny','image',false]]);
       await show('look',{token:'new',modelLabel:''});
-      await panel.getByText(/无法核对/).waitFor();
-      assert.equal(await panel.locator('button:enabled').getByText('允许看一次').count(),0);
+      await panel.getByRole(overlay?'status':'alert').filter({hasText:/^读取范围或去向不明$/u}).waitFor();
+      const allowView = panel.getByRole('button',{name:'允许看一次',exact:true});
+      if(overlay)assert.equal(await allowView.count(),0);
+      else assert.equal(await allowView.isDisabled(),true);
+      assert.deepEqual(await events(),[]);
+      await fit('missing-model');
       await panel.getByRole('button',{name:'拒绝',exact:true}).click();
       assert.deepEqual(await events(),[overlay?['stopOperation','new',8]:['perceptionDeny','new',false]]);
       await show('look',{token:'next'});
