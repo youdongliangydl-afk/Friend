@@ -84,6 +84,8 @@ export type ToWorker =
       durableAnchor?: string;
       durableSeal?: string;
       personalTurn?: import('./personal-delivery').PersonalTurnKind;
+      /** Host-only restriction for a turn routed away from native copies. */
+      hidePersonalCopies?: true;
       /** Host-approved inspection of the existing task only. */
       recoveryReview?: true;
       taskReference?: Message['taskReference'];

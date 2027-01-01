@@ -3320,6 +3320,13 @@ export class Manager implements HostExtension {
       throw error;
     }
   }
+  // This only narrows the advertised tools. The host still validates the
+  // original utterance, route, owner and file receipts before any operation.
+  hidePersonalCopies(s:Session, request:string) {
+    if (s.id!==this.managerId || !voiceTurnId(request)) return false;
+    const turn=this.issuedVoice.get(request);
+    return !turn || turn.owner!==s.id || turn.intent.kind==='query' || turn.intent.route!=='fileCopies';
+  }
   voiceReadOnly(s:Session) {
     const request = s.id===this.managerId ? this.host.currentRequestId(s.id) : undefined;
     if (!request || !voiceTurnId(request)) return false;

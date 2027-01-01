@@ -159,6 +159,7 @@ export class Coordinator {
         this.manager.managed(s) || !!this.schedule.describe(s.taskId ?? 'chat:' + s.id)?.activeRun,
       handoffPermissions: s => this.manager.handoffPermissions(s),
       terminalBlocked: (s) => this.manager.terminalBlocked(s),
+      hidePersonalCopies: (s,id) => this.manager.hidePersonalCopies(s,id),
       authorize: (s, r) => this.manager.authorize(s, r),
       questionRedirect: (s,question) => this.manager.questionRedirect(s,question),
       routeProjectQuestion: (s,question) => this.manager.routeProjectQuestion(s,question),

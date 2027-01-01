@@ -176,6 +176,7 @@ export interface HostExtension {
   pluginResources?(s: Session, resources: PiResources): PiResources;
   handoffPermissions?(s: Session): HandoffPermission[] | undefined;
   terminalBlocked?(s: Session): boolean;
+  hidePersonalCopies?(s: Session, id:string): boolean;
   questionRedirect?(s: Session, question: Pending): string | undefined;
   routeProjectQuestion?(s: Session, question: Pending): boolean | 'superseded';
   authorize?(s: Session, req: Pending): boolean | undefined;
@@ -1745,6 +1746,8 @@ export class PiHost {
         cmd = { ...cmd, recall: memory || undefined, transientContext: transient?.text ?? cmd.transientContext,
           companionData: classes, recheckContext: recheck ? true : cmd.recheckContext };
       }
+      if (s.kind==='assistant' && this.extension.hidePersonalCopies?.(s,cmd.id))
+        cmd = {...cmd,hidePersonalCopies:true};
       cmd = { ...cmd, ...this.catalog.inputs.dispatch(s, cmd.id, r.inputWorkspace) };
       try { this.bindReviewUsage(s, cmd.id); } catch { /* Telemetry cannot block dispatch. */ }
     }

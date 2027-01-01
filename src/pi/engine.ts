@@ -137,6 +137,7 @@ export class PiEngine {
   private checkReplyRoom?: (messages: AgentMessage[]) => void;
   private recoveryReview = false;
   private workVoice?: WorkVoiceKind;
+  private hidePersonalCopies = false;
   private restoreReviewCompaction = false;
   private captureQuota = (at?: number) => {
     this.quotaResetAt = at;
@@ -573,7 +574,7 @@ export class PiEngine {
       tool.execute = (...args) => {
         if (this.report) throw new Error('子任务汇报期间无法使用工具');
         if (this.jobWake && tool.name === 'start_job') throw new Error('处理后台结果时不能再启动后台命令。');
-        if (!workVoiceToolAllowed(this.workVoice,tool.name)) throw Error('此次语音输入不允许这项操作。');
+        if ((this.hidePersonalCopies && tool.name==='personal_review_copies') || !workVoiceToolAllowed(this.workVoice,tool.name)) throw Error('此次语音输入不允许这项操作。');
         if (this.recoveryReview && !recoveryReviewTools.has(tool.name)) throw new Error('本轮权限仅限核验已有交付。');
         if (this.workMode === 'plan' && !this.planNames.has(tool.name))
           throw new Error('计划尚未确认，此工具不可用');
@@ -685,6 +686,7 @@ export class PiEngine {
       .map((tool) => tool.name)
       .filter(
         (name) =>
+          (!this.hidePersonalCopies || name!=='personal_review_copies') &&
           workVoiceToolAllowed(this.workVoice,name) &&
           (!this.recoveryReview || recoveryReviewTools.has(name)) &&
           (!this.jobWake || name !== 'start_job') &&
@@ -701,11 +703,12 @@ export class PiEngine {
     return this.tools.filter((tool) => tool !== this.advisor?.tool);
   }
   // Preserve the SDK's request queue. Only the input being consumed may change the tool list.
-  private applyToolScope(input: Pick<Send, 'noTerminal'> & { id?:string; recoveryReview?: true }, report?: Send, jobWake?: JobFeedback) {
+  private applyToolScope(input: Pick<Send, 'noTerminal'|'hidePersonalCopies'> & { id?:string; recoveryReview?: true }, report?: Send, jobWake?: JobFeedback) {
     const workVoice=workVoiceKind(input.id);
-    if (this.workVoice===workVoice && this.noTerminal === !!input.noTerminal && this.recoveryReview === !!input.recoveryReview && this.report === report && this.jobWake === jobWake) return;
+    if (this.hidePersonalCopies===!!input.hidePersonalCopies && this.workVoice===workVoice && this.noTerminal === !!input.noTerminal && this.recoveryReview === !!input.recoveryReview && this.report === report && this.jobWake === jobWake) return;
     this.jobWake = jobWake;
     this.workVoice=workVoice;
+    this.hidePersonalCopies=!!input.hidePersonalCopies;
     this.report = report;
     this.noTerminal = !!input.noTerminal;
     // Pi may compact the previous turn before context extensions are invoked.
@@ -1720,7 +1723,7 @@ export class PiEngine {
         this.failure ??= this.error(error);
       }
       this.waitReport = undefined;
-      if (this.report || this.recoveryReview || this.workVoice || this.jobWake) this.applyToolScope({});
+      if (this.report || this.recoveryReview || this.workVoice || this.hidePersonalCopies || this.jobWake) this.applyToolScope({});
       this.jobReceipts.clear();
       this.taskContext = undefined;
       this.companionData = [];
