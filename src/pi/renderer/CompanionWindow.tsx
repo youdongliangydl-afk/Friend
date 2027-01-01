@@ -598,7 +598,9 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
   const approvalCard = active && approval && !privatePause && !quiet &&
     !['starting','offline','muted','reconnect','ending'].includes(voice.mode) ?
     <VoiceApprovalCard key={approval.id} approval={approval} decide={decideApproval}/> : undefined;
+  const alert = (decisionError || error) && <p className="companion-overlay-error" role="alert">{decisionError || error}</p>;
   return <main ref={panel} className="companion-overlay" data-layout={layout} aria-label="个人助理悬浮窗">
+    {layout === 'editor' && !picker && <div className="companion-overlay-grip">{alert}</div>}
     {compact ? <>
       {operating && details && <div className="companion-operation-detail">
         <bdi>{operation.title || operation.app}</bdi>
@@ -632,13 +634,13 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
         </>}
       </div>
       {approvalCard}
-      {(decisionError || error) && <p className="companion-overlay-error" role="alert">{decisionError || error}</p>}
+      {alert}
     </> : picker ? <ReferencePicker picker={picker} busy={picking} error={error} selectKind={kind => void openPicker(kind)}
       select={id => setPicker(current => current && { ...current, selected: id })} choose={() => {
         if (picker.kind === 'file') void choose({ op: 'pickFile' });
         else if (picker.selected) void choose({ op: 'choose', id: picker.selected });
       }} cancel={() => cancelPicker()} /> : <div className="companion-overlay-body">
-      {(decisionError || error) && <p className="companion-overlay-error" role="alert">{decisionError || error}</p>}
+      {layout !== 'editor' && alert}
       {operation?.phase === 'confirm' && (ticket?.stage === 'review' ?
         <TicketReview key={'ticket-review-' + operation.token} operation={operation} allow={rememberTicket => decideTicket({
           op:'allowOperation',token:operation.token,...(rememberTicket && {rememberTicket}),

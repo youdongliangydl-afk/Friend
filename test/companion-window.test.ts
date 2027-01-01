@@ -184,6 +184,57 @@ test('voice bounds hug the panel, retain its dragged anchor and scale CSS only o
   popup.dispose();
 });
 
+test('036-D editor drag survives text growth, alerts and a rejected call without moving other views',async () => {
+  const {popup, view, request, controls} = fixture();
+  await popup.open();
+  const {generation} = await view();
+  const win = controls.window(), initial = win.getBounds();
+  const resize = async (height:number, layout='editor') => {
+    await request({op:'resize',layout,height,generation});
+    return win.getBounds();
+  };
+  // Simulate the OS moving the frameless editor. No renderer coordinates are trusted.
+  win.setBounds({x:87,y:462,width:720,height:68});
+  for (const height of [95,128,210,95,68,125]) {
+    assert.deepEqual(await resize(height),{x:87,y:530-height,width:720,height});
+  }
+  // The first measurement after a second drag can already be the pre-call prompt.
+  win.setBounds({x:101,y:335,width:720,height:125});
+  assert.deepEqual(await resize(110,'call'),{x:177,y:350,width:568,height:110});
+  assert.deepEqual(await resize(49,'voice'),{x:194,y:411,width:535,height:49});
+  assert.deepEqual(await resize(95),{x:101,y:365,width:720,height:95});
+  assert.deepEqual(await resize(68),{x:101,y:392,width:720,height:68});
+  // A separate opening follows the pointer again. A late old resize cannot move it.
+  popup.close();
+  await popup.open();
+  assert.deepEqual(win.getBounds(),initial);
+  await assert.rejects(resize(110));
+  assert.deepEqual(win.getBounds(),initial);
+  popup.dispose();
+});
+
+test('036-D auto-fit clamps on the dragged display and does not accumulate displacement near the top',async () => {
+  const {popup,view,request,controls} = fixture();
+  await popup.open();
+  const {generation} = await view();
+  const win = controls.window();
+  const resize = async (height:number) => {
+    await request({op:'resize',layout:'editor',height,generation});
+    return win.getBounds();
+  };
+  win.setBounds({x:410,y:2,width:720,height:68});
+  for (let round=0;round<3;round++){
+    assert.deepEqual(await resize(140),{x:410,y:0,width:720,height:140});
+    assert.deepEqual(await resize(68),{x:410,y:2,width:720,height:68});
+  }
+  win.setBounds({x:620,y:861,width:720,height:68});
+  assert.deepEqual(await resize(95),{x:560,y:805,width:720,height:95});
+  win.setBounds({x:-536,y:107,width:720,height:95});
+  assert.deepEqual(await resize(450),{x:-336,y:40,width:320,height:280});
+  assert.deepEqual(await resize(68),{x:-336,y:134,width:320,height:68});
+  popup.dispose();
+});
+
 test('global accelerator rebind keeps the previous registration when occupied and cleans up on quit', async () => {
   const { popup, shortcuts, view, events } = fixture();
   assert.equal(normalizeCompanionShortcut(' Ctrl + Option + P '), 'Control+Alt+P');
