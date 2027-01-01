@@ -738,6 +738,31 @@ export class PiHost {
     } finally { ticket.saving = false; }
   }
 
+  // A managed or delegated row stores the policy to use *after* detachment.
+  // Only a current, matching grant can derive authority from its original owner.
+  private executionPermission(s:StoredSession, r:Runner) {
+    const root = s.parentId && this.extension.isDelegatedChild?.(s) ? new DelegationTree(this).resolve(s.id)?.root : s;
+    if (!root) return 'ask';
+    if (!root.taskId || root.takeover || !this.extension.managed?.(s) || !r.userRequestId) return root.permission;
+    const link = this.extension.reviewUsageBinding?.(s,r.userRequestId);
+    const grant = this.extension.toolAuthority?.(s);
+    if (!link || !grant || !link.delegationId || link.delegationId!==grant.delegationId ||
+        link.taskId!==root.taskId || grant.taskId!==root.taskId || link.runId!==grant.runId ||
+        link.role!==(s===root ? 'work' : 'child')) return 'ask';
+    const owner = this.catalog.sessions.get(link.owner);
+    return owner?.kind==='assistant' && !owner.archived && this.extension.managed?.(owner) ? owner.permission : 'ask';
+  }
+
+  invalidateExecutionApprovals() {
+    for (const [id,r] of this.live) {
+      const s=this.catalog.sessions.get(id);
+      if (!s || r.stopping) continue;
+      for (const req of [...r.pending.values()]) {
+        if (this.executionReviews.critical(req)) this.withdrawExpired(s,r,req);
+      }
+    }
+  }
+
   private reviewOrigin(s:StoredSession, r:Runner): ReviewOrigin {
     const request = r.userRequestId;
     const managed = this.extension.managed?.(s);
@@ -748,7 +773,7 @@ export class PiHost {
     const root = s.parentId && this.extension.isDelegatedChild?.(s) ? new DelegationTree(this).resolve(s.id)?.root : undefined;
     return {owner,source,workspace:s.workspace,task:effectDigest([owner, s.id, request, s.taskId]),
       authority:effectDigest([s.id,s.permission,s.effectEpoch,r.revision,r.handoffPermissions,s.workspace,s.takeover,
-        !!managed,grant,link,root?.id,root?.permission,this.catalog.sessions.get(owner)?.effectEpoch])};
+        !!managed,grant,link,root?.id,root?.permission,root?.effectEpoch,this.catalog.sessions.get(owner)?.effectEpoch])};
   }
 
   private reviewCurrent(s:StoredSession,r:Runner,req:Pending) {
@@ -2205,8 +2230,14 @@ export class PiHost {
         const decision = this.extension.authorize?.(s, req);
         const handoff = r.handoffPermissions && req.kind === 'approval';
         const managed = s.kind === 'assistant' || this.extension.managed?.(s);
-        const explicitReview = req.critical || s.permission !== 'allPermissions' || previousProject;
-        if (explicitReview && (handoff || ((req.critical || approvalImpact(req)) && managed))) {
+        const mode = this.executionPermission(s,r);
+        const explicitReview = req.critical || mode !== 'allPermissions' || previousProject;
+        // For a live handoff the assignment defaults to ask after detachment.
+        // The active owner's explicit policy still determines each decision.
+        const ownedTool = managed && req.kind === 'approval' && !!req.callId && !!req.target &&
+          !!r.userRequestId && (s.kind === 'assistant' || !!this.extension.reviewUsageBinding?.(s,r.userRequestId));
+        const strict = ownedTool && (mode === 'ask' || (mode === 'auto' && req.risk === 'execute'));
+        if (strict || (explicitReview && (handoff || ((req.critical || approvalImpact(req)) && managed)))) {
           const cancelled = req.risk === 'write' && req.target && r.declinedWrites &&
             r.declinedWrites.request === r.userRequestId && r.declinedWrites.targets.has(req.target);
           const ticket = !cancelled && decision === true && this.approvalBinding(s, r, req);
@@ -3038,9 +3069,9 @@ export class PiHost {
 
   private permissionAllows(s: StoredSession, r: Runner, req: Pending) {
     if (req.critical || req.kind !== 'approval' || req.risk === 'plan' || s.taskId && !s.takeover) return false;
-    const root = s.parentId && this.extension.isDelegatedChild?.(s) ? new DelegationTree(this).resolve(s.id)?.root : s;
-    return root?.permission === 'allPermissions' ||
-      (!workVoiceKind(r.userRequestId) && root?.permission === 'auto' && req.risk === 'write');
+    const mode = this.executionPermission(s,r);
+    return mode === 'allPermissions' ||
+      (!workVoiceKind(r.userRequestId) && mode === 'auto' && req.risk === 'write');
   }
 
   private refreshApprovals(s: StoredSession, previous: Pick<StoredSession, 'permission' | 'effectEpoch'>) {
@@ -3111,13 +3142,14 @@ export class PiHost {
       }
       return;
     }
+    if (req && actor === 'manager' && value === true && this.personalApprovals.has(req)) return;
     if (req?.critical && value === true && (actor !== 'user' || alwaysAllowTool)) {
       if (actor === 'manager') return;
       throw Error('本次操作需本人确认');
     }
     if (r && req && (this.personalApprovals.has(req) ||
         (value === true && (approvalImpact(req) || r.handoffPermissions) && this.extension.managed?.(s) &&
-         !(actor === 'manager' && s.permission === 'allPermissions' && !req.critical && !req.previousProject)))) {
+         !(actor === 'manager' && this.executionPermission(s,r) === 'allPermissions' && !req.critical && !req.previousProject)))) {
       // Returning control to the manager cannot inherit a former Work approval.
       if (actor === 'manager' && !this.personalApprovals.has(req)) return this.withdraw(s, r, req);
       throw Error('请在个人助理主对话中核对并确认本次操作。');
