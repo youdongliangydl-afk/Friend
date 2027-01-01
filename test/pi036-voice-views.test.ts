@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
 import { buildSync } from 'esbuild';
 import { chromium } from 'playwright-core';
 
@@ -148,15 +149,34 @@ test('036 Personal views observe the same live call and separate hiding from han
       await signal(page,approval);
       await page.getByText(approval.approval.label).waitFor();
     }
+    // Legacy layout kept the changing digits on the same raster surface as
+    // the approval card. Observe Chromium's actual layer tree on two ticks.
+    await main.addStyleTag({content:readFileSync('src/pi/renderer/personal-voice.css','utf8')});
+    const cdp=await context.newCDPSession(main);
+    type Layer = {backendNodeId?:number; drawsContent:boolean; width:number; height:number; paintCount:number};
+    let layers:Layer[]=[];
+    cdp.on('LayerTree.layerTreeDidChange',event=>{if(event.layers)layers=event.layers;});
+    await cdp.send('LayerTree.enable');
+    const {root}=await cdp.send('DOM.getDocument');
+    const {nodeId}=await cdp.send('DOM.querySelector',{nodeId:root.nodeId,selector:'.pv-row > time'});
+    const {node}=await cdp.send('DOM.describeNode',{nodeId});
+    const clockLayer=()=>layers.find(layer=>layer.drawsContent&&layer.backendNodeId===node.backendNodeId);
     const nextTick=async()=>{
       const label=await readTime(main);
       await main.waitForFunction(t=>document.querySelector('time')?.textContent!==t,label);
+      await main.evaluate(()=>new Promise<void>(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r()))));
     };
     await nextTick();
     await nextTick();
     const activity=()=>main.evaluate('[mainRenders,meterPaints]') as Promise<number[]>;
     const idle=await activity();
+    const layer=clockLayer();
+    assert.ok(layer,'time must update on its own surface');
+    const rect=await main.locator('.pv-row > time').boundingBox();
+    assert.ok(rect&&layer.width>0&&layer.height>0&&Math.abs(layer.width-rect.width)<=1&&Math.abs(layer.height-rect.height)<=1);
     await nextTick();
+    assert.ok((clockLayer()?.paintCount??0)>layer.paintCount,'the clock layer must actually repaint');
+    await cdp.detach();
     assert.deepEqual(await activity(),idle,'a silent approval tick should update only its clock');
     await signal(main,{...identity,type:'level',level:.6});
     await main.waitForFunction('meterPaints>'+idle[1]);

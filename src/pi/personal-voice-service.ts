@@ -858,9 +858,16 @@ export class PersonalVoiceService {
   /** Only speak a new, matched reply or a final report from this call. */
   changed(id?:string) {
     const s=this.live;
-    if(!s||(id&&s.ownerId!==id)||this.historyPoll)return;
+    if(!s||(id&&s.ownerId!==id))return;
     if(!this.current(s)){this.close();return}
     if(s.muted||s.mode==='ending'||(!s.awaiting&&!s.reportRequests.size))return;
+    // The host notifies the owner before the main conversation refreshes.
+    // Bind the matching card now instead of painting a second approval first.
+    if(id===s.ownerId&&s.awaiting&&s.mode==='waiting'&&!s.decision&&s.polling){
+      try{this.checkDecision(s)}catch{this.close('主会话已变化');return}
+      if(s.decision||this.live!==s)return;
+    }
+    if(this.historyPoll)return;
     this.historyPoll=setTimeout(()=>{
       this.historyPoll=undefined;
       if(!this.current(s)||s.muted||s.mode==='ending')return;
