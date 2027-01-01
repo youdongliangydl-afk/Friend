@@ -48,6 +48,8 @@ function fixture(overrides: Partial<CompanionWindowOptions> & {
     focus: (focused:boolean) => { win!.focused = focused; },
   };
   class FakeContents extends EventEmitter {
+    zoom = 1;
+    getZoomFactor() { return this.zoom; }
     mainFrame = { url: '' };
     session = { setPermissionCheckHandler() {}, setPermissionRequestHandler() {} };
     isDestroyed() { return false; }
@@ -74,7 +76,9 @@ function fixture(overrides: Partial<CompanionWindowOptions> & {
       url.search = new URLSearchParams(options.query).toString();
       this.webContents.mainFrame.url = url.href;
     }
-    setBounds() {}
+    bounds = { x: 0, y: 0, width: 720, height: 68 };
+    setBounds(rect: Electron.Rectangle) { this.bounds = rect; }
+    getBounds() { return { ...this.bounds }; }
     showInactive() { this.visible = true; events.push('passive'); }
     show() { this.visible = true; events.push('show'); }
     focus() { this.focused = true; events.push('focus'); }
@@ -93,6 +97,8 @@ function fixture(overrides: Partial<CompanionWindowOptions> & {
     screen: {
       getCursorScreenPoint: () => ({ x: 0, y: 0 }),
       getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1280, height: 900 } }),
+      getDisplayMatching: ({x}: Electron.Rectangle) => ({ workArea: x < 0 ?
+        { x: -352, y: 40, width: 352, height: 280 } : { x: 0, y: 0, width: 1280, height: 900 } }),
     },
   } as unknown as ConstructorParameters<typeof CompanionWindow>[1];
   const calls:PersonalCallViews = new PersonalCallViews({
@@ -142,6 +148,41 @@ function fixture(overrides: Partial<CompanionWindowOptions> & {
   };
   return { popup, prefs, state, sender, request, view, events, messages, submissions, signals, shortcuts, controls, observer, calls };
 }
+
+test('voice bounds hug the panel, retain its dragged anchor and scale CSS only once on the current display', async () => {
+  const {popup, view, request, controls} = fixture();
+  await popup.open();
+  const {generation} = await view();
+  const win = controls.window();
+  const resize = (height: number) => request({op:'resize', layout:'voice', height, generation});
+  const editor = win.getBounds();
+  assert.equal(editor.width,720);
+  await request({op:'resize', layout:'call',height:49,generation});
+  assert.equal(win.getBounds().width,568);
+  assert.equal(win.getBounds().height,60);
+  await resize(49);
+  assert.deepEqual(win.getBounds(),{x:373,y:689,width:535,height:49});
+  win.setBounds({x:72,y:441,width:535,height:49});
+  for (const zoom of [.8,1,1.25,1.5,2]) {
+    win.webContents.zoom = zoom;
+    const h = Math.ceil(170.5 * zoom);
+    await resize(170.5);
+    assert.deepEqual(win.getBounds(),{x:72,y:490-h,width:535,height:h});
+  }
+  // The new width is centered on the dragged window, then clamped to the right edge.
+  win.setBounds({x:-352,y:42,width:535,height:98});
+  await resize(300);
+  assert.deepEqual(win.getBounds(),{x:-320,y:40,width:320,height:280});
+  await resize(49);
+  assert.deepEqual(win.getBounds(),{x:-320,y:222,width:320,height:98});
+  win.webContents.zoom = 1;
+  await request({op:'resize',layout:'editor',height:68,generation});
+  assert.deepEqual(win.getBounds(),editor);
+  popup.close();
+  await assert.rejects(resize(49));
+  assert.deepEqual(win.getBounds(),editor);
+  popup.dispose();
+});
 
 test('global accelerator rebind keeps the previous registration when occupied and cleans up on quit', async () => {
   const { popup, shortcuts, view, events } = fixture();

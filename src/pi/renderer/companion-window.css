@@ -219,9 +219,22 @@ html[data-companion-overlay] #root {
   border-radius: 11px;
   overflow: hidden;
 }
+.companion-overlay[data-layout=voice] {
+  min-height: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+.companion-overlay[data-layout=voice] > .companion-overlay-body { padding: 0; gap: 0; }
+.companion-overlay[data-layout=voice] .companion-overlay-body > :not(.companion-overlay-call) { background: var(--pi-paper); }
 .companion-overlay-call { container-type:inline-size; }
 .companion-overlay-call .voice-approval { margin:5px; }
-.companion-overlay-call-controls { display: flex; align-items: center; gap: 7px; padding: 7px 9px; background: var(--pi-accent); color: var(--pi-brand); }
+/* Fit whole lines without resizing the auto-height window against its own viewport. */
+.companion-overlay-call .voice-approval-targets ul { max-height: 4.5em; }
+@container (max-width:420px) {
+  .companion-overlay-call .voice-approval-targets ul { max-height: 3em; }
+}
+.companion-overlay-call-controls { -webkit-app-region: drag; display: flex; align-items: center; gap: 7px; padding: 7px 9px; background: var(--pi-accent); color: var(--pi-brand); }
 .companion-overlay-call-controls strong { width: 126px; font-size: 15px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .companion-overlay-call-controls time { color: var(--pi-secondary); font-size: 12px; margin-right: auto; font-variant-numeric: tabular-nums; }
 .companion-overlay-call-controls button { color: var(--pi-brand); background: var(--pi-paper); border-color: var(--pi-line); }
@@ -303,7 +316,18 @@ html[data-companion-overlay] #root { overflow-y: auto; scrollbar-width: thin; }
 @media(max-width:440px) {
   .companion-operation-actions button { font-size:13px; padding-inline:6px; }
   .companion-overlay-call-controls { gap:4px; }
-  .companion-overlay-meter { display:none; }
+  .companion-overlay-meter { width: 34px; }
+  .companion-overlay-meter i:nth-child(n+10) { display: none; }
   .companion-overlay-call-controls strong { flex:0 1 auto; min-width:0; width:auto; }
   .companion-overlay-call-controls button { min-width:0; font-size:13px; padding-inline:6px; }
+}
+@media(max-width:306px) {
+  .companion-overlay-call-controls { gap:3px; padding-inline:5px; }
+  .companion-overlay-call-controls button { gap:3px; padding-inline:4px; }
+  .companion-overlay-meter { width:18px; }
+  .companion-overlay-meter i:nth-child(n+6) { display:none; }
+}
+@media(max-width:256px) {
+  .companion-overlay-call-controls { display:grid; grid-template-columns:auto 1fr auto; }
+  .companion-overlay-call-controls button:first-of-type { grid-column:1 / 3; justify-self:end; }
 }

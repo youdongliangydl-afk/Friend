@@ -332,21 +332,27 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
   const quiet = operation?.phase === 'private' || operation?.phase === 'checking';
   const operating = operation?.phase === 'active' || operation?.phase === 'stopping';
   const compact = quiet || (active && privatePause) || operating;
-  const layout = compact ? 'compact' : active || notice || ticket ? 'call' : 'editor';
+  const layout = compact ? 'compact' : active ? 'voice' : notice || ticket ? 'call' : 'editor';
   useLayoutEffect(() => {
     const root = panel.current;
     if (!view.open || !root) return;
-    let last = 0;
+    let last = 0, scale = 0;
     const fit = () => {
-      const height = Math.ceil(root.getBoundingClientRect().height);
-      if (last === height || height <= 0) return;
+      const measured = root.getBoundingClientRect().height;
+      const height = layout === 'voice' ? measured : Math.ceil(measured);
+      if ((last === height && scale === window.devicePixelRatio) || height <= 0) return;
       last = height;
+      scale = window.devicePixelRatio;
       void bridge.command({op:'resize', generation:view.generation, layout, height}).catch(() => {});
     };
     const observer = new ResizeObserver(fit);
     observer.observe(root);
     fit();
-    return () => observer.disconnect();
+    if (layout === 'voice') window.addEventListener('resize', fit);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', fit);
+    };
   }, [view.open, view.generation, bridge, layout]);
   useLayoutEffect(() => {
     const node = input.current;
@@ -587,8 +593,6 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
   };
   const close = <button type="button" className="companion-overlay-close" onClick={() => action('close')}
     title={'收起悬浮窗 · ' + shortcutLabel(view.shortcut)} aria-label="收起悬浮窗"><Icon name="close" size={17}/></button>;
-  const openMain = <button type="button" onClick={() => action('openMain')}
-    title="打开主窗口" aria-label="打开主窗口"><Icon name="main" size={17}/></button>;
   const ticketGrant = ticketPermission && <TicketPermission key={'ticket-permission-' + ticketPermission.token} grant={ticketPermission}
     revoke={() => decideTicket({op:'revokeTicketPermission',token:ticketPermission.token})}/>;
   const approvalCard = active && approval && !privatePause && !quiet &&
@@ -626,7 +630,6 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
             <svg width="15" height="15" aria-hidden="true"><rect x="3" y="3" width="9" height="9" fill="currentColor" rx="2"/></svg>{
               operation.perceptionOnly ? '停止感知' : '我来接手'}</button>
         </>}
-        {active && !quiet && <>{openMain}{close}</>}
       </div>
       {approvalCard}
       {(decisionError || error) && <p className="companion-overlay-error" role="alert">{decisionError || error}</p>}
@@ -656,21 +659,14 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
         <button type="button" onClick={() => void decide('revokeSession')}>撤销授权</button>
       </div>}
       {ticketGrant}
-      {active && voice ? <>
-        <CallPanel state={voice} startAt={startAt} marker={meter} manual={manual} approval={approvalCard} controls={<>
+      {active && voice ? <CallPanel state={voice} startAt={startAt} marker={meter} manual={manual} approval={approvalCard} controls={<>
           {voice.mode === 'reconnect' || voice.mode === 'muted' ? <button type="button" aria-label="恢复通话" onClick={() => void voiceAction('resume')}><Icon name="muted" />恢复</button> :
             <button type="button" aria-label="静音" disabled={voice.mode === 'starting' || voice.mode === 'offline'} onClick={() => void voiceAction('mute')}><Icon name="mic" />静音</button>}
           <button type="button" className="companion-overlay-hang" onClick={() => void voiceAction('finish')}><Icon name="end" />挂断</button>
         </>} review={<div className="companion-overlay-review">
           <button type="button" onClick={() => void voiceAction('discard')}>取消</button>
           <button type="button" onClick={() => void voiceAction('manual')}>转为文字草稿</button>
-        </div>} />
-        <div className="companion-overlay-held-draft">
-          {voice.mode === 'speaking' && <button type="button" onClick={() => void voiceAction('interrupt')}>打断播报</button>}
-          <button type="button" onClick={() => void voiceAction('finish')}>挂断并打字</button>
-          {openMain}{close}
-        </div>
-      </> : notice ? <VoicePrompt showCancelHint={false} className="companion-overlay-notice" label="开始语音通话" cancel={() => setNotice(false)} start={() => void startCall()} startLabel="开始通话">
+        </div>} /> : notice ? <VoicePrompt showCancelHint={false} className="companion-overlay-notice" label="开始语音通话" cancel={() => setNotice(false)} start={() => void startCall()} startLabel="开始通话">
         <strong>语音通话</strong>
         {reference && <><OverlayReference key={reference.id} reference={reference} remove={() => action('remove')} />
           <label><input type="checkbox" checked={includeReference}

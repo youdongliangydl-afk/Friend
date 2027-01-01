@@ -875,7 +875,7 @@ export class PersonalVoiceService {
         this.checkDecision(s);
         if(s.decision)return;
         const messages=this.host.messages(s.ownerId);
-        let last:string|undefined,brief:string|undefined;
+        let last:string|undefined,reply:{text:string;retain:boolean}|undefined;
         for(const m of messages){
           if(m.role==='user'){last=m.personalTurn?.requestId;continue}
           if(!actionableMessage(m)||s.history.has(m.id))continue;
@@ -883,15 +883,17 @@ export class PersonalVoiceService {
           const report=m.personalDelivery;
           if(report&&s.reportRequests.delete(report.delegationId)){
             const v=report.verification;
-            brief=v?[v.conclusion,...v.limitations.slice(0,1)].join(' '):
+            const brief=v?[v.conclusion,...v.limitations.slice(0,1)].join(' '):
               report.items.length===1&&report.items[0].status!=='failed'&&!report.unstarted?.length?
               report.items[0].summary:m.text;
+            // Keep the matched delivery readable after short playback, just like a direct receipt.
+            reply={text:brief,retain:true};
             if(s.awaiting===report.delegationId)s.awaiting=undefined;
           }else if(!report&&last&&last===s.awaiting){
-            brief=m.text;s.awaiting=undefined;
+            reply={text:m.text,retain:false};s.awaiting=undefined;
           }
         }
-        if(brief&&Date.now()>=s.respondAfter&&s.mode!=='speaking')this.reply(s,brief);
+        if(reply?.text&&Date.now()>=s.respondAfter&&s.mode!=='speaking')this.reply(s,reply.text,reply.retain);
       }catch{this.close('主会话已变化')}
     },100);
     this.historyPoll.unref();
