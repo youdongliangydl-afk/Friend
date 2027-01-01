@@ -21,7 +21,8 @@ test('one-line overlay expands, transcribes on release and hides private content
         onChange(cb){window.refresh=cb; return ()=>{}},
         voiceEvent(cb){window.signal=cb; return ()=>{}},
         async command(a){
-          if(a.op==='draft') view.draft=a.text;
+          if(a.op==='draft') {view.draft=a.text;view.dictationIds=a.dictationIds}
+          if(a.op==='send')window.sent=a;
           if(a.op==='remove') view.reference=undefined;
           if(a.op==='resize') window.bounds=a;
           if(a.op==='pasteImage') view.attachments=[{id:'image',title:'粘贴图片.png'}];
@@ -30,7 +31,7 @@ test('one-line overlay expands, transcribes on release and hides private content
         async dictate(a){
           events.push(a.action);
           if(a.action==='start')return new Promise(r=>resolve=r);
-          resolve({text:'本机合成转写'});return {};
+          resolve({text:'本机合成转写',dictationId:'11111111-1111-4111-8111-111111111111'});return {};
         },
         async personalVoice(a){
           if(a.op==='start'&&window.rejectStart)throw Error('请在当前窗口重试');
@@ -135,6 +136,7 @@ test('one-line overlay expands, transcribes on release and hides private content
     await page.waitForFunction("state.draft.includes('本机合成转写')");
     assert.equal(await text.inputValue(),'起草一份\n内部周报\n【语音转写】本机合成转写');
     assert.equal(await page.evaluate("events.includes('send')"),false);
+    assert.deepEqual(await page.evaluate('state.dictationIds'),['11111111-1111-4111-8111-111111111111']);
     await button('语音输入').click();
     await button('持续通话…').click();
     assert.equal(await page.evaluate("events.includes('call:start')"),false);
@@ -233,6 +235,17 @@ test('one-line overlay expands, transcribes on release and hides private content
     assert.doesNotMatch(await panel.innerText(),/接手键盘或鼠标即可停止/);
     await button('我来接手').click();
     assert.equal(await page.evaluate("events.includes('stopOperation')"),true);
+    await page.evaluate("state.operation=undefined;state.generation++;refresh()");
+    await text.waitFor();
+    await text.fill('改成修订后的草稿');
+    await page.waitForFunction("state.draft==='改成修订后的草稿'");
+    assert.equal(await page.evaluate("events.includes('send')"),false);
+    await button('发给个人助理').click();
+    assert.deepEqual(await page.evaluate('[sent.text,sent.dictationIds]'),['改成修订后的草稿',['11111111-1111-4111-8111-111111111111']]);
+    await text.fill('');
+    await text.fill('【语音转写】手动输入');
+    await button('发给个人助理').click();
+    assert.equal(await page.evaluate("'dictationIds' in sent"),false);
     assert.deepEqual(errors,[]);
   } finally { await browser.close(); }
 });

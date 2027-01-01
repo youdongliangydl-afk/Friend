@@ -1,5 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import { voiceDesktopPlan, type VoiceDesktopPlan } from './freefall-voice';
+import type { VoiceDispatch } from './voice-intent';
+import { voiceTurnId } from './personal-voice-contract';
 import { desktopFields } from './freefall-fields';
 import { desktopCalculation, type DesktopCalculation } from './freefall-plan';
 import { outgoingDraftTurn } from './companion-outgoing-dialogue';
@@ -16,9 +19,10 @@ type Datum = {
 type State = { total?: Datum; portion?: Datum; target?: Window; note?: NoteProgress };
 type Snapshot = {
   owner: string; request: string; route: string; version: string | null; state: State;
-  input: string; calculation?: DesktopCalculation; observedQuote: boolean;
+  input: string; calculation?: DesktopCalculation; observedQuote: boolean; voicePlan?: VoiceDesktopPlan;
 };
 export type DesktopTurn = {
+  voicePlan?: VoiceDesktopPlan;
   text: string;
   taskId: string;
   context?: Record<string, unknown>;
@@ -70,8 +74,8 @@ function unitOf(input: string) {
 
 function datum(snapshot: Snapshot, value: number, now: number, taskId: string): Datum {
   const { request, input, calculation, state } = snapshot;
-  const unit = calculation?.split ? state.total!.unit : unitOf(input);
-  const kind = input.match(group)?.at(-1)?.replace(/^个人$/u, '人') ?? '份';
+  const unit = calculation?.split ? state.total!.unit : snapshot.voicePlan ? snapshot.voicePlan.unit ?? '' : unitOf(input);
+  const kind = snapshot.voicePlan ? snapshot.voicePlan.share ?? '份' : input.match(group)?.at(-1)?.replace(/^个人$/u, '人') ?? '份';
   const label = !calculation ? '显示值' : calculation.split ? '每' + kind + '分摊' : unit ? '总额' : '总数';
   return { request, at: now, value, label, unit, taskId,
     ...(calculation && { expression: expression(calculation) }),
@@ -150,12 +154,12 @@ export class DesktopDialogue {
     ) STRICT`);
   }
 
-  private snapshot(owner: string, request: string, input: string, stamp?: string): Snapshot {
+  private snapshot(owner: string, request: string, input: string, stamp?: string, voice = false): Snapshot {
     const route = stamp && owner && request ? createHash('sha256').update(stamp).digest('hex') : '';
     const row = route ? this.db.prepare('SELECT route, version, data FROM pi_desktop_dialogue WHERE owner=?').get(owner) : undefined;
     const state: State = row?.route === route ? JSON.parse(String(row.data)) : {};
     return { owner, request, input, route, state, version: row ? String(row.version) : null,
-      observedQuote: /报价|价目|单价|费用明细/u.test(input) };
+      observedQuote: !voice && /报价|价目|单价|费用明细/u.test(input) };
   }
 
   private save(snapshot: Snapshot, state: State) {
@@ -173,21 +177,56 @@ export class DesktopDialogue {
     snapshot.version = next;
   }
 
-  resolve(owner: string, request: string, authored: string, modelStamp?: string): DesktopTurn {
+  resolve(owner: string, request: string, authored: string, modelStamp?: string, intent?: VoiceDispatch): DesktopTurn {
     const turn: DesktopTurn = { text: authored, taskId: request, followup: false, draftOnly: false, work: false };
     if (!owner || !request || !modelStamp || !authored || authored.length > 8000) return turn;
-    const input = authored.replace(/^【语音转写】/u, '').normalize('NFKC').trim();
-    const snapshot = this.snapshot(owner, request, input, modelStamp);
+    const voice = !!intent || voiceTurnId(request);
+    if (voice && (!intent || intent.kind === 'query' || intent.route !== 'desktop')) return turn;
+    const original = authored.replace(/^【语音转写】/u, '').trim();
+    const input = voice ? original : original.normalize('NFKC');
+    const snapshot = this.snapshot(owner, request, input, modelStamp, voice);
     this.turns.set(turn, snapshot);
     const { state: { total, portion, note, target } } = snapshot;
-    const draft = outgoingDraftTurn(input);
-    turn.draftOnly = !!draft || /(?:先|暂时|这次)?(?:别|不|不要|无需)发(?:送|出|了)?|只(?:拟|写)(?:一条|个)?(?:稿|消息)/u.test(input);
+    const work = intent && intent.args?.operation === 'quoteWork' && Object.keys(intent.args).length === 1;
+    if (intent && !work) {
+      const previous = portion ?? total;
+      const line = (d: Datum) => d.label + ' ' + numberFormat.format(d.value) + (d.unit ? ' ' + d.unit : '');
+      const plan = voiceDesktopPlan(input, intent, {previous:previous?.value, total:total?.value, bundle:target?.bundleId,
+        content:total && portion ? [line(total),line(portion)].join('\n') : undefined, note, portion});
+      if (!plan) return turn;
+      turn.voicePlan = snapshot.voicePlan = plan;
+      snapshot.observedQuote = !!plan.quote;
+      snapshot.calculation = plan.calculation;
+      const context: Record<string, unknown> = {};
+      if (plan.note) {
+        turn.note = plan.note;
+        turn.draftOnly = true;
+        context.note = {...plan.note, how:plan.note.action === 'check' ? '只查找或核对原文。' : '在指定笔记末尾追加一次并核对。'};
+      } else if (plan.reading) {
+        context.perception = {app:plan.app, title:plan.title, region:plan.region ?? 'window', followup:plan.followup};
+      } else {
+        if (plan.followup && previous && target) {
+          turn.followup = true;
+          if (plan.calculation?.split || !plan.calculation) turn.taskId = previous.taskId;
+          turn.expectedTarget = {...target, display:String(previous.value)};
+          context.verified = [total,portion].filter((d): d is Datum => !!d).map(summary);
+        }
+        if (plan.calculation)
+          context.calculator = {app:plan.app, goal:expression(plan.calculation), groups:plan.calculation.groups,
+            expectedDisplay:plan.followup ? previous?.value : undefined};
+        else context.operations = {app:plan.app, title:plan.title, steps:plan.steps, expectedDisplay:plan.followup ? previous?.value : undefined};
+      }
+      turn.context = context;
+      return turn;
+    }
+    const draft = !voice && outgoingDraftTurn(input);
+    turn.draftOnly = !!draft || !voice && /(?:先|暂时|这次)?(?:别|不|不要|无需)发(?:送|出|了)?|只(?:拟|写)(?:一条|个)?(?:稿|消息)/u.test(input);
     const context: Record<string, unknown> = {};
     if (turn.draftOnly) context.sending = '只拟稿或改原稿，消息未发送。勿通过电脑、后台任务或外发工具代发。';
-    turn.work = quoteAssignment(input);
+    turn.work = voice ? !!work : quoteAssignment(input);
     if (turn.work) {
       const quote = this.quotes.get(owner);
-      const start = input.search(/[\r\n;:]/u);
+      const start = voice ? -1 : input.search(/[\r\n;:]/u);
       if (start >= 0) {
         const items = quoteItems(input.slice(start + 1).split(/[\r\n;]+/u));
         if (items.length) turn.workItems = items;

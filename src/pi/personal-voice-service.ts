@@ -1,35 +1,35 @@
-import { affirmativePrefix, decisionWords, decisionPrompt, sameDecision, type VoiceApprovalHost } from './personal-voice-decision';
+import { decisionPrompt, sameDecision, type VoiceApprovalHost } from './personal-voice-decision';
 import type { VoiceApproval } from './execution-approval';
 export type { VoiceApprovalHost } from './personal-voice-decision';
 import { randomUUID } from 'node:crypto';
 import type { ContinuousAudioEvent } from './continuous-audio';
-import { stopDesktopIntent } from './freefall-intent';
-import { sceneActionText, spokenTurn, spokenWithdrawal, voiceBrief, voiceReview, voiceSensitive, voicePrefix, type VoiceReference, type VoiceInvitationTarget, type VoiceSignal, type VoiceMode,
+import { sceneActionText, voiceBrief, voicePrefix, type VoiceReference, type VoiceInvitationTarget, type VoiceSignal, type VoiceMode,
   type VoiceActionRequest, type VoiceControlsResult } from './personal-voice-contract';
 import type { Message } from './shared';
+import type { VoiceDispatch, VoiceIntent, VoiceInterpreter } from './voice-intent';
 
 export type VoiceDevice = {
   start():Promise<void>;close():void;finish():Promise<void>;
   mute():void;resume():Promise<void>;stopSpeaking():void;speak(text:string,approval?:boolean):void;
 };
-type Turn={ownerId:string;requestId:string;text:string;reference:VoiceReference;closing:boolean};
+type Turn={ownerId:string;requestId:string;text:string;reference:VoiceReference;closing:boolean;intent:VoiceDispatch};
 export type VoiceActionTurn = (turn: Omit<Turn,'closing'> & {
   callId:string; signal:AbortSignal; valid:()=>boolean; recheckValid:()=>boolean; invitation?:VoiceInvitationTarget;
 })=>Promise<string|undefined>;
 export type VoiceOutgoing = {
-  intent:(text:string)=>'review'|'cancel'|undefined;
-  review:(owner:string,current:()=>boolean,text:string)=>Promise<string>;
+  review:(owner:string,current:()=>boolean,send:boolean)=>Promise<string>;
   cancel:(owner:string)=>void;
 };
 type Host={
   allowed:(owner:string)=>boolean;
   startAllowed:()=>boolean;
   device:(cb:(event:ContinuousAudioEvent)=>void)=>VoiceDevice;
+  interpret:VoiceInterpreter;
   send:(turn:Turn)=>void;
   /** Local, purpose-specific requests. Only unhandled voice can fall through to send. */
   actionTurn?:VoiceActionTurn;
   /** Only the native controller can attest the currently authorized operation. */
-  takeOver?:(ownerId:string,utterance:string)=>boolean;
+  takeOver?:(ownerId:string)=>boolean;
   /** Invalidate only this call's native requests. Work has a separate lifetime. */
   endVoiceDesktop?:(ownerId:string,requests:ReadonlySet<string>,callId:string,stopOnly?:boolean)=>void;
   allowSensitive?:(ownerId:string)=>boolean;
@@ -46,16 +46,17 @@ type VoiceApprovalSignal=Extract<VoiceSignal,{type:'approval'}>;
 type Live={
   decision?:{snapshot:VoiceApproval; id:string; playback:'deferred'|'pending'|'speaking'|'ready'|'silent'};
   polling?:ReturnType<typeof setInterval>;
-  answer?:{id:string;ready:boolean;clean:boolean;veto?:boolean};
+  answer?:{id:string;ready:boolean;clean:boolean;partial?:string;conflict?:boolean;multiple?:boolean};
+  inference?:AbortController;
   token:string;callId:string;ownerId:string;device?:VoiceDevice;generation:number;
   startedAt:number;lastState?:VoiceStateSignal;lastApproval?:VoiceApprovalSignal;
   mode:VoiceMode;reference:VoiceReference;utteranceRef?:VoiceReference;seen:Set<string>;
   heard?:string;speechStarted?:boolean;speechDecision?:string;lastFinal?:string;lastAt?:number;
-  buffer?:string;timer?:ReturnType<typeof setTimeout>;endTimer?:ReturnType<typeof setTimeout>;
-  manual?:string;navigation?:string;afterOpen?:{ticket:string;taskId:string;text:string};muted:boolean;history:Set<string>;
+  buffer?:string;segments?:string[];timer?:ReturnType<typeof setTimeout>;endTimer?:ReturnType<typeof setTimeout>;
+  manual?:string;navigation?:string;afterOpen?:{ticket:string;taskId:string;original:string;intent:VoiceDispatch};muted:boolean;history:Set<string>;
   latestRequest?:string;awaiting?:string;reportRequests:Set<string>;respondAfter:number;
   desktopRequests:Set<string>;reviewRevision:number;
-  action?:AbortController;afterSpeech?:()=>void;silentAction?:AbortController;
+  delivery?:boolean;action?:AbortController;afterSpeech?:()=>void;silentAction?:AbortController;
   sourceRequests:Set<string>;receipts:Map<string,string>;spokenReceipts:Set<string>;readback?:string;playback?:boolean;
   latestAction?:string;latestHandled?:string;desktopTracked?:boolean;
   invitation?:{target:VoiceInvitationTarget;answered:boolean};
@@ -77,10 +78,25 @@ function invitationTarget(value:VoiceInvitationTarget|undefined):VoiceInvitation
     throw Error('邀约已变化，请重新选择。');
   return {id:value.id,version:value.version};
 }
+// Compare ASR revisions without making any semantic decision. Losing a prefix
+// (including a negation) can never turn an earlier partial into consent.
+const comparable=(value:string)=>value.normalize('NFKC').replace(/[\p{P}\s]/gu,'');
 const idle='我在听';
 const privateValue=/(?:密码|口令|验证码|密钥|私钥|令牌|助记词|银行卡|身份证|\b(?:password|passcode|otp|api[_ -]?key|access[_ -]?token)\b)/iu;
 const ticketSecret=/(?:入场码|取票码|票码|核销码|二维码)[\s:：是为号]*(?:[\da-z]{4,}|[零〇幺一二两三四五六七八九]{4,}|https?:)/iu;
 const privateSpeech=(text:string)=>privateValue.test(text)||ticketSecret.test(text);
+function forwarded(intent:VoiceDispatch) {
+  if(intent.kind==='query')return true;
+  switch(intent.route){
+    case 'agent':case 'desktop':case 'stopTask':case 'workDesk':case 'fileCopies':case 'localDelivery':return true;
+    case 'outgoing':{
+      // A draft-only turn may continue to the writer. Never retry a send.
+      const op=intent.args?.op;
+      return op==='draft'||op==='revise'||op==='direct';
+    }
+    default:return false;
+  }
+}
 function actionableMessage(m:Message) {
   return m.role==='assistant'&&!!m.id&&!m.error&&!m.running&&!!m.finalAnswer&&!!m.text.trim();
 }
@@ -129,7 +145,7 @@ export class PersonalVoiceService {
     if(!s.device||s.muted||s.mode==='starting')return;
     s.muted=true;
     this.retire(s,true);
-    s.reviewRevision++;clearTimeout(s.timer);s.awaiting=s.buffer=s.heard=s.navigation=undefined;
+    s.reviewRevision++;clearTimeout(s.timer);s.awaiting=s.buffer=s.segments=s.heard=s.navigation=undefined;
     s.readback=undefined;s.receipts.clear();this.cancelAction(s);
     s.utteranceRef=undefined;s.speechStarted=false;s.reportRequests.clear();
     s.afterOpen=undefined;s.device.mute();this.state(s,'muted','已静音');
@@ -143,7 +159,7 @@ export class PersonalVoiceService {
     if(!s || owner!==s.ownerId || !request || !s.sourceRequests.has(request))return;
     if(s.decision || s.answer){
       clearTimeout(s.timer);
-      s.buffer=s.utteranceRef=undefined;
+      s.buffer=s.segments=s.utteranceRef=undefined;
     }
     this.retire(s,true);
   }
@@ -168,6 +184,7 @@ export class PersonalVoiceService {
     return {owner:s.ownerId,callId:s.callId,requestIds:new Set(s.sourceRequests)};
   }
   private retire(s:Live, cancel=false) {
+    if(cancel)this.abortInference(s);
     const previous=s.decision;
     s.decision=s.answer=undefined;
     if(cancel){
@@ -181,14 +198,35 @@ export class PersonalVoiceService {
       s.device?.stopSpeaking();
     }
   }
+  /** A broken audio segment invalidates only its own grant. It is not a
+   * user rejection and must never withdraw a replacement on the same task. */
+  private invalidateAnswer(s:Live) {
+    const item=s.decision?.snapshot;
+    this.discardAnswer(s);
+    if(!item||!sameDecision(item,this.host.approval?.pending(this.scope(s)))){
+      this.checkDecision(s);
+      return;
+    }
+    s.sourceRequests.delete(item.requestId);
+    s.reportRequests.delete(item.requestId);
+    this.host.approval?.revoke({owner:s.ownerId,callId:s.callId,requestIds:new Set([item.requestId])});
+    this.retire(s);
+    if(this.current(s)&&!s.muted)this.state(s,'listening',idle,'请再说一次');
+  }
   private poll(s:Live) {
     if(!this.host.approval||s.polling)return;
     s.polling=setInterval(()=>this.checkDecision(s),200);
     s.polling.unref();
   }
+  private abortInference(s:Live) {
+    const active=s.inference;
+    s.inference=undefined;
+    active?.abort();
+  }
   private discardAnswer(s:Live) {
+    this.abortInference(s);
     clearTimeout(s.timer);
-    s.timer=s.buffer=s.utteranceRef=s.answer=undefined;
+    s.timer=s.buffer=s.segments=s.utteranceRef=s.answer=undefined;
     // Keep the audio segment bound to its original decision until the next
     // onset. An old decoder tail cannot become an answer to the replacement.
   }
@@ -238,7 +276,7 @@ export class PersonalVoiceService {
     }
     // An allow click cannot outrun a spoken correction. A cancellation of
     // this exact, still pending proposal wins until the host consumes it.
-    if(s.answer || s.utteranceRef || s.buffer){
+    if(s.answer || s.utteranceRef || s.buffer || s.inference){
       if(allow)throw new VoiceAnswerPending();
       this.discardAnswer(s);
     }
@@ -274,6 +312,13 @@ export class PersonalVoiceService {
   private state(s:Live,mode:VoiceMode,label:string,subtitle?:string,issue?:'permission'|'assets'|'device'|'connection') {
     s.mode=mode;this.emit(s,{type:'state',mode,label,subtitle,issue});
   }
+  // Stop a pending delivery before any asynchronous lookup or preview can
+  // advance. A transport that already accepted it owns its durable receipt.
+  private freezeDelivery(s:Live) {
+    if(!s.delivery||!s.action)return;
+    s.latestAction=undefined;
+    this.cancelAction(s);
+  }
   private cancelAction(s:Live) {
     const action=s.action;s.action=s.silentAction=s.afterSpeech=undefined;
     action?.abort();
@@ -284,7 +329,7 @@ export class PersonalVoiceService {
   private release(s:Live) {
     this.retire(s,true);
     clearTimeout(s.timer);clearTimeout(s.endTimer);clearTimeout(this.historyPoll);
-    this.historyPoll=undefined;s.generation++;s.buffer=s.heard=s.awaiting=s.navigation=undefined;
+    this.historyPoll=undefined;s.generation++;s.buffer=s.segments=s.heard=s.awaiting=s.navigation=undefined;
     s.utteranceRef=s.afterOpen=s.readback=undefined;s.speechStarted=s.playback=false;s.reportRequests.clear();
     s.receipts.clear();
     this.cancelAction(s);
@@ -400,7 +445,7 @@ export class PersonalVoiceService {
         break;
       }
       case 'interrupt':
-        if(s.decision)this.retire(s,true);
+        if(s.decision){this.discardAnswer(s);this.retire(s,true);}
         s.awaiting=s.readback=undefined;s.receipts.clear();s.device?.stopSpeaking();
         if(!s.muted)this.state(s,'listening','已停播');
         break;
@@ -436,6 +481,7 @@ export class PersonalVoiceService {
       case 'manual': {
         const draft=a.op==='manual'?s.manual:undefined;
         if(draft&&!this.host.startAllowed())throw Error('请在当前窗口核对。');
+        if(s.manual)this.discardAnswer(s);
         s.manual=s.readback=undefined;this.cancelAction(s);this.emit(s,{type:'manual'});
         if(!s.muted)this.state(s,'listening',idle,draft?'已转到文字草稿，未提交。':'已取消，没有执行。');
         return {draft};
@@ -446,8 +492,7 @@ export class PersonalVoiceService {
           const after=s.afterOpen;
           s.afterOpen=undefined;
           if(a.result==='opened'&&after?.ticket===a.ticket&&s.reference.taskId===after.taskId&&!s.manual){
-            s.buffer=after.text;
-            this.commit(s,false);
+            this.dispatch(s,after.original,s.reference,after.intent,false);
             return {};
           }
           const message=a.result==='cancelled'?'已取消打开。':a.result==='opened'?'已打开。':a.result==='ambiguous'?'有多份资料，请先选定要看的文件。':
@@ -457,7 +502,7 @@ export class PersonalVoiceService {
         break;
       case 'finish': {
         if(!s.device||s.muted||s.mode==='starting'){this.close();break}
-        if(s.decision||s.answer)s.buffer=undefined;
+        if(s.decision||s.answer||s.inference)this.discardAnswer(s);
         this.retire(s,true);
         this.state(s,'ending','正在结束','已停止收音，正在处理最后一句。');
         this.cancelAction(s);
@@ -466,13 +511,14 @@ export class PersonalVoiceService {
         // Do this before draining the decoder, even if it never returns.
         this.endDesktop(s);
         if(this.live!==s||s.generation!==generation)return {};
-        const complete=()=>{
-          if(this.live!==current||s.generation!==generation)return;
-          if(this.current(current)&&current.buffer)this.commit(current,true);
-          if(this.live===current)this.close();
+        const close=()=>{
+          if(this.live===current&&s.generation===generation)this.close();
         };
-        s.endTimer=setTimeout(complete,9000);s.endTimer.unref();
-        try{await s.device.finish()}catch{/* Never replay uncertain tail audio. */}finally{complete()}
+        s.endTimer=setTimeout(close,9000);s.endTimer.unref();
+        try{
+          await s.device.finish();
+          if(this.current(current)&&s.generation===generation&&current.buffer)await this.commit(current,true);
+        }catch{/* Never replay uncertain tail audio. */}finally{close()}
         break;
       }
       default:throw Error('不支持的语音操作。');
@@ -529,14 +575,13 @@ export class PersonalVoiceService {
       return;
     }
     if(e.type==='silence'){
-      if(s.answer?.veto)this.retire(s,true);
+      // Lost audio must not be combined with the preceding answer. No
+      // partial text can by itself grant, reject or modify a proposal.
+      if(s.answer?.partial||s.answer?.conflict||s.answer?.multiple)this.invalidateAnswer(s);
       if(!s.buffer)s.answer=undefined;
       s.speechStarted=false;
-      clearTimeout(s.timer);
-      if(s.buffer){
-        s.timer=setTimeout(()=>{if(this.current(s)&&!s.muted)this.commit(s,false)},this.settleMs);
-        s.timer.unref();
-      }else{
+      if(s.buffer)this.schedule(s);
+      else{
         s.utteranceRef=undefined;
         if(s.mode==='transcribing')this.state(s,'listening',idle);
         this.afterSpeech(s);
@@ -545,17 +590,21 @@ export class PersonalVoiceService {
       return;
     }
     if(e.type==='speech'||e.type==='partial'){
+      this.freezeDelivery(s);
+      this.abortInference(s);
       if(s.decision&&s.buffer&&s.answer){
-        // Any new speech before the settle timer fires voids an earlier yes,
-        // including a second segment whose final transcription is lost.
-        clearTimeout(s.timer);
-        s.buffer=undefined;
-        this.retire(s,true);
+        // A second onset voids the earlier affirmative, even if the new
+        // segment has no final. Keep the original version bound until EOF.
+        s.answer.multiple=true;
+        if(e.type==='speech')s.answer.partial=undefined;
       }
       if(e.type==='speech' && s.decision && !s.buffer)
         s.answer={id:s.decision.id,ready:s.decision.playback==='ready',clean:false};
-      if(e.type==='partial'&&s.answer&&e.text.trim()&&!affirmativePrefix(e.text))
-        s.answer.veto=true;
+      if(e.type==='partial'&&s.answer){
+        const revision=comparable(e.text);
+        if(!revision.startsWith(s.answer.partial??''))s.answer.conflict=true;
+        s.answer.partial=revision;
+      }
       s.readback=undefined;
       clearTimeout(s.timer);s.utteranceRef??=s.reference;s.awaiting=s.navigation=s.afterOpen=undefined;
       s.reviewRevision++;
@@ -568,209 +617,252 @@ export class PersonalVoiceService {
     s.seen.add(e.id);
     if(s.seen.size>4096){this.close('请重新开启通话');return}
     const part=e.text.trim();
-    if(s.answer)s.answer.clean=!s.buffer&&s.speechStarted===true&&e.approvalSafe===true;
     // A decoder can replay a final with a new id before the current buffer
     // settles. Only a new speech onset distinguishes deliberate repetition.
     if(part===s.lastFinal&&Date.now()-(s.lastAt||0)<2000&&!s.speechStarted)return;
+    this.freezeDelivery(s);
+    this.abortInference(s);
+    if(s.answer){
+      s.answer.clean=(!s.buffer||s.answer.clean)&&s.speechStarted===true&&e.approvalSafe===true;
+      if(!comparable(part).startsWith(s.answer.partial??''))s.answer.conflict=true;
+    }
     s.readback=undefined;
     s.speechStarted=false;
     s.lastAt=Date.now();s.lastFinal=part;
     s.reviewRevision++;
-    // A standalone final withdrawing this buffer is independent of the
-    // earlier sentence's punctuation, including a spoken question mark.
-    const combined=s.buffer&&!spokenWithdrawal(part,true)?s.buffer+'，'+part:part;
-    const withdrawn=spokenWithdrawal(combined);
-    if(s.mode!=='ending'&&this.host.takeOver&&(!withdrawn||(!s.buffer&&stopDesktopIntent(part)))){
-      // A complete takeover outranks a pending correction or local draft.
-      // Do not combine a quoted/conditional fragment with an isolated stop.
-      const indirect=/[「“"？?]|如果|假如|例如|比如|他说|她说|不要停|别停/u;
-      const tail=part.split(/[，,。!！…]/u).map(word=>word.trim()).filter(Boolean).at(-1);
-      const stop=stopDesktopIntent(part)?part:tail&&!indirect.test(part)&&stopDesktopIntent(tail)?tail:undefined;
-      if(stop&&(!s.buffer||!indirect.test(s.buffer))){
+    s.utteranceRef??=s.reference;
+    s.segments=s.buffer?[...(s.segments??[s.buffer]),part]:[part];
+    s.buffer=s.segments.join('，');
+    clearTimeout(s.timer);
+    if(s.buffer.length>5000){this.close('这句话过长，请分段说');return}
+    if(privateSpeech(sceneActionText(s.buffer,this.host.allowSensitive?.(s.ownerId)===true))){
+      this.discardAnswer(s);
+      if(s.decision)this.retire(s,true);
+      if(s.mode!=='ending')this.state(s,'listening',idle,'请本人输入私密信息');
+      return;
+    }
+    if(s.mode==='ending')return;
+    this.state(s,'transcribing','等你说完',s.buffer);
+    this.schedule(s);
+  }
+  private schedule(s:Live){
+    clearTimeout(s.timer);
+    s.timer=setTimeout(()=>{if(this.current(s)&&!s.muted)void this.commit(s,false)},this.settleMs);
+    s.timer.unref();
+  }
+  /** Keep the original utterance and decision occupied until the model
+   * returns. A new onset, click, version change or close invalidates it. */
+  private async commit(s:Live,ending:boolean){
+    const original=s.buffer, reference=s.utteranceRef||s.reference;
+    if(!original||!this.current(s)||s.muted||s.inference)return;
+    const pending=s.decision, answer=s.answer, item=pending?.snapshot;
+    const generation=s.generation, controller=new AbortController();
+    const invitation=s.invitation&&!s.invitation.answered?s.invitation.target:undefined;
+    const played=!!answer?.ready&&pending?.playback==='ready';
+    const deadline=Date.now()+30_000;
+    clearTimeout(s.timer);
+    s.inference=controller;
+    const timeout=setTimeout(()=>controller.abort(),30_000);
+    timeout.unref();
+    let intent:VoiceIntent|undefined;
+    try{
+      const cancelled=new Promise<undefined>(resolve=>{
+        controller.signal.addEventListener('abort',()=>resolve(undefined),{once:true});
+      });
+      intent=await Promise.race([cancelled,this.host.interpret({
+        surface:'personal',ownerId:s.ownerId,callId:s.callId,utterance:original,
+        segments:s.segments?.slice(),reference:ref(reference),signal:controller.signal,
+        manual:s.manual,invitation:!!invitation,boundInvitation:invitation&&{...invitation},ending,busy:!!s.action||!!s.awaiting,
+        pending:item&&{target:item.target,count:item.count,unit:item.unit,
+          consequence:item.consequence,spokenComplete:played},
+      })]);
+    }catch{/* No fallback to a keyword, task or implicit decision. */}
+    finally{clearTimeout(timeout)}
+    if(s.inference!==controller||this.live!==s||generation!==s.generation)return;
+    s.inference=undefined;
+    if(!this.current(s)){this.close();return}
+    if(s.muted||ending!==(s.mode==='ending')||reference!==s.reference||pending!==s.decision||
+      answer!==s.answer||s.buffer!==original)return;
+    s.answer=s.utteranceRef=s.buffer=s.segments=undefined;
+    if(item&&(item.expiresAt<=Date.now()||!sameDecision(item,this.host.approval?.pending(this.scope(s))))){
+      this.checkDecision(s);
+      return;
+    }
+    if(!this.host.startAllowed()||controller.signal.aborted||Date.now()>=deadline)intent=undefined;
+    if(!intent){
+      this.cancelAction(s);
+      if(pending)this.state(s,'waiting','请再说一次');
+      else if(!ending)this.state(s,'listening',idle,'请再说一次');
+      this.flushReceipts(s);
+      return;
+    }
+    if(ending){
+      if(!pending&&!answer&&!invitation&&!s.manual&&
+        (intent.kind==='query'||intent.kind==='task'&&intent.route==='agent'))
+        this.dispatch(s,original,reference,intent,true);
+      return;
+    }
+    if(intent.kind==='interrupt'){
+      s.silentAction=s.action;
+      s.receipts.clear();
+    }else{
+      if(intent.kind!=='takeover')s.latestAction=undefined;
+      this.cancelAction(s);
+    }
+    if(pending){
+      const fresh=answer?.id===pending.id&&answer.clean&&played&&pending.playback==='ready';
+      if(intent.kind==='approve'||intent.kind==='deny'){
+        if(answer?.conflict||intent.kind==='approve'&&answer?.multiple){
+          this.invalidateAnswer(s);
+          return;
+        }
+        if(fresh&&Object.keys(intent).length===1)this.decide(s,pending.id,intent.kind==='approve');
+        else this.state(s,'waiting','请再说一次');
+        return;
+      }
+      if(intent.kind==='revise'){
+        // Cancel exactly the original scope before handing the new request
+        // to the agent. Never answer the replacement on this utterance.
+        if(!fresh||intent.finish||intent.route!=='agent'){this.invalidateAnswer(s);return}
+        if(this.decide(s,pending.id,false)!=='rejected'||!this.current(s)||s.muted)return;
+      }else if(intent.kind==='interrupt'){
+        s.device?.stopSpeaking();
+        this.state(s,'waiting','已停播');
+        return;
+      }else if(intent.kind!=='finish'&&intent.kind!=='mute'&&intent.kind!=='takeover'){
+        // A question or uncertainty is neither a decision nor an instruction
+        // to the agent. Read only the host's description of this same action.
+        this.state(s,'waiting','请再说一次');
+        if(intent.kind==='query'||intent.kind==='clarify')this.readDecision(s);
+        return;
+      }
+    }else if(answer||intent.kind==='approve'){
+      this.state(s,'listening',idle);
+      return;
+    }else if(intent.kind==='revise'||intent.kind==='deny'||intent.kind==='discard'){
+      // A request may already have reached Work before the first UI poll.
+      this.retire(s,true);
+    }
+    switch(intent.kind){
+      case 'finish':this.close();return;
+      case 'mute':this.mute(s);return;
+      case 'takeover':{
         this.retire(s,true);
-        const taken=this.host.takeOver(s.ownerId,stop);
-        clearTimeout(s.timer);
-        this.cancelAction(s);
-        s.buffer=s.awaiting=s.navigation=s.afterOpen=s.utteranceRef=undefined;
+        const taken=this.host.takeOver?.(s.ownerId);
+        s.awaiting=s.navigation=s.afterOpen=undefined;
         if(s.manual){s.manual=undefined;this.emit(s,{type:'manual'})}
         s.device?.stopSpeaking();
         this.endDesktop(s,true);
         if(this.current(s)&&!s.muted)this.state(s,'listening',idle,taken?'已交给你':'没有正在操作的窗口');
         return;
       }
-    }
-    s.utteranceRef??=s.reference;
-    s.buffer=combined;
-    clearTimeout(s.timer);
-    if(s.buffer.length>5000){this.close('这句话过长，请分段说');return}
-    const allowSensitive=this.host.allowSensitive?.(s.ownerId)===true;
-    const parsed=spokenTurn(s.buffer,allowSensitive);
-    if(s.mode==='ending')return;
-    const stopPlayback=parsed.local==='interrupt'&&!parsed.pendingCorrection;
-    if(stopPlayback){s.silentAction=s.action;s.receipts.clear();}
-    else{s.latestAction=undefined;this.cancelAction(s);}
-    if(privateSpeech(sceneActionText(s.buffer,allowSensitive))){
-      if(s.decision)this.retire(s,true);
-      s.utteranceRef=undefined;s.buffer=undefined;
-      this.state(s,'listening',idle,'请本人输入私密信息');
-      s.answer=undefined;
-      if(parsed.finish)this.close();
-      return;
-    }
-    if(parsed.finish||(parsed.local&&!parsed.pendingCorrection)||parsed.navigate||
-       (parsed.sensitive&&!this.host.actionTurn)||s.manual){
-      this.commit(s,false);
-      return;
-    }
-    this.state(s,'transcribing',parsed.pendingCorrection?'等你改口':'等你说完',parsed.text);
-    s.timer=setTimeout(()=>{if(this.current(s)&&!s.muted)this.commit(s,false)},this.settleMs);
-    s.timer.unref();
-  }
-  private commit(s:Live,ending:boolean){
-    const original=s.buffer,reference=s.utteranceRef||s.reference;
-    s.buffer=undefined;s.utteranceRef=undefined;clearTimeout(s.timer);
-    if(!original||!this.current(s))return;
-    const allowSensitive=this.host.allowSensitive?.(s.ownerId)===true;
-    if(privateSpeech(sceneActionText(original,allowSensitive))){
-      if(!ending)this.state(s,'listening',idle,'请本人输入私密信息');
-      return;
-    }
-    const {text,finish,local,navigate,sensitive}=spokenTurn(original,allowSensitive);
-    const answer=s.answer, pending=s.decision, words=decisionWords(original);
-    s.answer=undefined;
-    if(this.host.approval&&(finish||ending)&&(pending||answer||words||decisionWords(text))){
-      if(finish)this.close();
-      return;
-    }
-    if(this.host.approval && !finish && !ending && local!=='mute'){
-      const changesScope=words==='revise'||/(?:不对|说错|改口|改一下|改为|改成|等等|等一下|停一下|先停|不要|别删|取消|只删|只处理|只发)/u.test(original);
-      if(!pending&&(changesScope||words==='deny'||local==='discard')){
-        // A worker may be preparing its first proposal, before the next poll.
-        // Invalidate that scope as well as any already displayed prompt.
-        this.retire(s,true);
-      }
-      if(pending){
-        const fresh=answer?.id===pending.id&&answer.clean;
-        if(words==='deny'||local==='discard'||(answer?.veto&&words==='allow')){
-          if(this.decide(s,pending.id,false)==='rejected')this.retire(s,true);
-          return;
-        }
-        if(words==='allow'&&fresh&&answer.ready&&pending.playback==='ready'&&
-           (!/删/u.test(original)||/删除/u.test(pending.snapshot.consequence))){
-          this.decide(s,pending.id,true);
-          return;
-        }
-        if(words!=='revise'||!fresh||!answer.ready){
-          // A new instruction may be a poorly transcribed correction. Do not
-          // leave the old scope armed for a later, context-free affirmation.
-          if(words!=='allow'||(fresh&&answer.ready)){
-            if(this.decide(s,pending.id,false)!=='rejected')return;
-            this.retire(s,true);
-            this.state(s,'listening',idle,'已取消，请再说一次');
-            return;
-          }
-          this.state(s,'waiting','请再说一次');
-          return;
-        }
-        if(this.decide(s,pending.id,false)!=='rejected')return;
-        this.retire(s,true);
-      }else if(words==='allow'||words==='deny'&&!local||answer){
-        this.state(s,'listening',idle);
+      case 'interrupt':
+        s.device?.stopSpeaking();this.state(s,'listening','已停播');this.afterSpeech(s);return;
+      case 'deny':
+      case 'discard':
+        s.device?.stopSpeaking();
+        s.awaiting=s.navigation=s.afterOpen=undefined;
+        if(s.manual)void this.command({op:'discard',ownerId:s.ownerId,token:s.token});
+        else this.state(s,'listening',idle,s.delivery?undefined:'已取消这句话，未提交。');
+        this.flushReceipts(s);
         return;
-      }
-    }
-    const invitation=s.invitation&&!s.invitation.answered ? s.invitation.target : undefined;
-    if(invitation&&(ending||finish)){
-      if(finish)this.close();
-      return;
-    }
-    if(!ending && !finish && !s.manual && local!=='discard' && this.host.takeOver?.(s.ownerId,original)){
-      s.device?.stopSpeaking();
-      s.awaiting=s.navigation=s.afterOpen=undefined;
-      this.endDesktop(s,true);
-      this.state(s,'listening',idle,'已交给你');
-      return;
-    }
-    if(finish){this.release(s);s.muted=true;this.endDesktop(s)}
-    if(!invitation&&!ending&&!finish&&this.host.outgoing){
-      const action=this.host.outgoing.intent(original);
-      if(action==='cancel'||(action==='review'&&!s.manual)){
+      case 'outgoingCancel':
+      case 'outgoingReview':
+        if(!this.host.outgoing||invitation||intent.kind==='outgoingReview'&&s.manual)break;
         s.awaiting=undefined;
         s.device?.stopSpeaking();
-        if(action==='cancel'){
+        if(intent.kind==='outgoingCancel'){
           s.manual=undefined;
           this.emit(s,{type:'manual'});
           try{
             this.host.outgoing.cancel(s.ownerId);
-            this.state(s,'listening',idle,'已取消草稿核对');
+            this.state(s,'listening',idle,s.delivery?undefined:'已取消草稿核对');
+            this.flushReceipts(s);
           }catch{
             this.state(s,'listening',idle,'未能取消核对，请到主对话查看。');
           }
-        }else{
-          void this.preview(s,this.host.outgoing,original);
+        }else void this.preview(s,this.host.outgoing,intent.send);
+        return;
+      case 'review':
+        if(invitation)break;
+        this.manual(s,original,intent.highlights);
+        return;
+      case 'navigate':{
+        if(invitation||s.manual)break;
+        const target=intent.target;
+        if(target.kind==='page'&&(!Number.isSafeInteger(target.page)||target.page<1||target.page>9999))break;
+        const ticket=randomUUID();
+        if(intent.after!==undefined){
+          if(target.kind!=='report'||!reference.taskId||!intent.after.trim()||!original.includes(intent.after))break;
+          const revision=intent.revision;
+          if(revision!==undefined&&!['scope','priority','rework'].includes(revision))break;
+          s.afterOpen={ticket,taskId:reference.taskId,original,intent:revision
+            ? {kind:'task',route:'agent',text:intent.after,args:{project:{revision}}}
+            : {kind:'query',text:intent.after}};
         }
+        s.navigation=ticket;
+        this.state(s,'listening',idle,s.afterOpen?'正在打开对应交付…':original);
+        this.emit(s,{type:'navigate',target,ticket});
         return;
       }
-    }
-    // A spoken edit while looking at a source is conditional on the same
-    // receipt opening successfully. On ambiguity, interruption or switch
-    // no part of the edit can silently go to another assignment.
-    const compound=!ending&&!finish&&!local&&!sensitive&&!s.manual&&reference.taskId&&
-      text.match(/^(?:请|先|帮我)*(?:切回|回到|打开)(?:刚才的|这份)?(?:简报|报告|交付物)[,。]\s*(.+)$/u);
-    if(compound&&reference.taskId){
-      const ticket=s.navigation=randomUUID();
-      s.afterOpen={ticket,taskId:reference.taskId,text:compound[1]};
-      this.state(s,'listening',idle,'正在打开对应交付…');
-      this.emit(s,{type:'navigate',target:{kind:'report'},ticket});
-      return;
-    }
-    if(!ending&&!finish&&text&&!local&&!navigate&&!s.manual&&this.host.actionTurn){
-      if(this.host.verify&&!this.host.verify(s.ownerId,reference)){this.close('引用已变化');return}
-      void this.routeAction(s,text,reference,sensitive,this.host.actionTurn,invitation);
-      return;
-    }
-    if(!text||local||navigate||s.manual||sensitive&&(!this.host.approval||ending||finish)){
-      if(finish){this.close();return}
-      if(ending)return;
-      if(local==='mute'){void this.command({op:'mute',ownerId:s.ownerId,token:s.token});return}
-      if(local==='discard'){
-        s.device?.stopSpeaking();
-        s.awaiting=s.navigation=s.afterOpen=undefined;
-        if(s.manual)void this.command({op:'discard',ownerId:s.ownerId,token:s.token});
-        else this.state(s,'listening',idle,'已取消这句话，未提交。');
+      case 'query':
+      case 'task':
+      case 'revise':
+        if(intent.finish&&(s.manual||invitation)){this.close();return}
+        if(s.manual||invitation&&(intent.kind==='query'||intent.route!=='invitation'))break;
+        this.dispatch(s,original,reference,intent,false,invitation);
         return;
-      }
-      if(local){s.device?.stopSpeaking();this.state(s,'listening','已停播');this.afterSpeech(s);return}
-      if(s.manual||sensitive){
-        this.manual(s,text);
-        return;
-      }
-      if(navigate){
-        s.navigation=randomUUID();
-        this.state(s,'listening',idle,text);
-        this.emit(s,{type:'navigate',target:navigate,ticket:s.navigation});
-      }
-      return;
     }
-    if(this.host.verify&&!this.host.verify(s.ownerId,reference)){this.close('引用已变化');return}
-    this.submit(s,text,reference,'voice-'+randomUUID(),ending,finish);
+    this.state(s,'listening',idle,'请再说一次');
+    this.flushReceipts(s);
   }
-  private manual(s:Live,text:string,silent=false) {
+  private dispatch(s:Live,text:string,reference:VoiceReference,intent:VoiceDispatch,ending:boolean,invitation?:VoiceInvitationTarget) {
+    if(!this.current(s)||s.muted||s.reference!==reference)return;
+    if(this.host.verify&&!this.host.verify(s.ownerId,reference)){this.close('引用已变化');return}
+    if(invitation&&!this.host.verifyInvitation?.(s.ownerId,invitation)){
+      this.state(s,'listening',idle,'邀约已变化，请重新选择。');
+      return;
+    }
+    const finish=!ending&&intent.finish===true;
+    if(!ending&&!finish&&this.host.actionTurn){
+      void this.routeAction(s,text,reference,intent,this.host.actionTurn,invitation);
+      return;
+    }
+    if(intent.kind!=='query'&&intent.route!=='agent'){
+      if(finish)this.close();
+      else if(!ending)this.state(s,'listening',idle,'请再说一次');
+      this.flushReceipts(s);
+      return;
+    }
+    if(finish){this.release(s);s.muted=true;this.endDesktop(s)}
+    this.submit(s,text,reference,'voice-'+randomUUID(),intent,ending,finish);
+  }
+  private manual(s:Live,text:string,highlights?:string[]) {
     const repeated=!!s.manual;
     s.manual??=text;this.emit(s,{type:'manual',text:s.manual});
-    if(repeated||silent)this.state(s,'listening','等你核对');
-    else this.reply(s,voiceReview(s.manual));
+    if(repeated){this.state(s,'listening','等你核对');return}
+    // Only two short, literal, non-private spans may be echoed. Never
+    // synthesize a recipient or read the contents of a manual draft aloud.
+    const [subject,recipient]=highlights??[];
+    const echo=highlights?.length===2&&subject!==recipient&&
+      /^[\p{Script=Han}a-zA-Z]{1,15}$/u.test(subject)&&/^[\p{Script=Han}a-zA-Z]{1,20}$/u.test(recipient)&&
+      text.includes(subject)&&text.includes(recipient)&&!privateSpeech(text)&&
+      !/支付|账号|机密|保密|隐私/u.test(text);
+    this.reply(s,echo?'你说把'+subject+'发给'+recipient+'。':'需要本人核对。');
   }
-  private async routeAction(s:Live,text:string,reference:VoiceReference,sensitive:boolean,route:VoiceActionTurn,invitation?:VoiceInvitationTarget) {
+  private async routeAction(s:Live,text:string,reference:VoiceReference,intent:VoiceDispatch,route:VoiceActionTurn,invitation?:VoiceInvitationTarget) {
     this.cancelAction(s);
     const requestId='voice-'+randomUUID(), controller=new AbortController();
     const generation=s.generation;
     s.action=controller;s.sourceRequests.add(requestId);s.desktopRequests.add(requestId);s.desktopTracked=true;
+    s.delivery=intent.kind!=='query'&&(intent.route==='outgoing'||intent.route==='invitation'||
+      intent.route==='watch'||intent.route==='desktop'&&!!intent.args?.draft);
     s.latestAction=requestId;
     s.awaiting=undefined;s.device?.stopSpeaking();
     const active=()=>this.current(s)&&generation===s.generation&&!s.muted&&s.mode!=='ending'&&reference===s.reference;
-    const valid=()=>active()&&s.action===controller&&!controller.signal.aborted;
-    const recheckValid=()=>active()&&s.latestAction===requestId&&!s.action;
+    const admitted=()=>active()&&s.action===controller&&!controller.signal.aborted;
+    const valid=()=>admitted()&&!s.utteranceRef;
+    const recheckValid=()=>active()&&!s.utteranceRef&&s.latestAction===requestId&&!s.action;
     const finish=(result:string|undefined,failed=false)=>{
       if(!valid())return;
       const silent=s.silentAction===controller;
@@ -784,10 +876,10 @@ export class PersonalVoiceService {
         const response=result??'没有更新这份邀约。';
         if(silent){s.readback=voiceBrief(response);this.state(s,'listening',idle,s.readback);}
         else this.reply(s,response,true);
-      }else if(!this.host.approval&&(sensitive||voiceSensitive(text,this.host.allowSensitive?.(s.ownerId)===true))){
-        this.manual(s,text,silent);
+      }else if(!forwarded(intent)){
+        this.state(s,'listening',idle,'请再说一次');
       }else{
-        this.submit(s,text,reference,requestId,false,false,silent);
+        this.submit(s,text,reference,requestId,intent,false,false,silent);
       }
       this.flushReceipts(s);
     };
@@ -798,17 +890,17 @@ export class PersonalVoiceService {
     this.poll(s);
     this.state(s,'waiting','正在处理',text);
     try{
-      const result=await route({ownerId:s.ownerId,callId:s.callId,requestId,text,reference,signal:controller.signal,valid,recheckValid,invitation});
-      if(valid())settle(result);
+      const result=await route({ownerId:s.ownerId,callId:s.callId,requestId,text,reference,intent,signal:controller.signal,valid,recheckValid,invitation});
+      if(admitted())settle(result);
     }catch{
-      if(valid())settle(invitation?'请打开原邀约核对。':'请核对主对话，再决定是否重试。',true);
+      if(admitted())settle(invitation?'请打开原邀约核对。':'请核对主对话，再决定是否重试。',true);
     }
   }
-  private submit(s:Live,text:string,reference:VoiceReference,requestId:string,ending:boolean,finish:boolean,silent=false) {
+  private submit(s:Live,text:string,reference:VoiceReference,requestId:string,intent:VoiceDispatch,ending:boolean,finish:boolean,silent=false) {
     const transportGeneration=s.generation;
     try{
       if(!ending&&!finish){s.desktopRequests.add(requestId);s.desktopTracked=true;s.sourceRequests.add(requestId);}
-      this.host.send({ownerId:s.ownerId,text:voicePrefix+text,reference,requestId,closing:finish||ending});
+      this.host.send({ownerId:s.ownerId,text:voicePrefix+text,reference,requestId,intent,closing:finish||ending});
       // A trusted private stop can be raised synchronously by the controller
       // during admission. Never restore its cleared buffer, TTS or waiting state.
       if(this.live!==s||s.generation!==transportGeneration)return;
@@ -831,12 +923,13 @@ export class PersonalVoiceService {
       this.state(s,'listening',idle,'上一句提交结果待核实');
     }
   }
-  private async preview(s:Live,outgoing:VoiceOutgoing,text:string){
+  private async preview(s:Live,outgoing:VoiceOutgoing,send:boolean){
+    s.delivery=send;
     const revision=s.reviewRevision,generation=s.generation;
     const current=()=>this.current(s)&&generation===s.generation&&revision===s.reviewRevision&&!s.muted&&s.mode!=='ending';
     this.state(s,'waiting','正在核对草稿');
     try{
-      const result=await outgoing.review(s.ownerId,current,text);
+      const result=await outgoing.review(s.ownerId,current,send);
       if(current())this.reply(s,result);
     }catch{
       if(current())this.state(s,'listening',idle,'无法打开核对，请在主对话查看草稿。未发送。');

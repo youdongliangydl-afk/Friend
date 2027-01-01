@@ -45,6 +45,7 @@ export interface OutgoingDraftDetails {
   correctionOf?: string;
   discarded?: true;
   originRequest?: string;
+  voiceRevisionId?: string;
   pendingTurn?: { text: string; after: string; requestId: string };
 }
 
@@ -88,6 +89,7 @@ export class OutgoingDraftStore {
         ...(row.inquiryRevision && { inquiryRevision: String(row.inquiryRevision) }),
         ...(row.submittedBy && { submittedBy: JSON.parse(String(row.submittedBy)) }),
         ...(row.obsolete && row.obsolete === versionKey(draft) && { needsUpdate: true as const }),
+        ...(details.voiceRevisionId && { voiceRevisionId: details.voiceRevisionId }),
         ...(details.displayVersion && { displayVersion: details.displayVersion }),
         ...(details.revision && { revision: details.revision }), ...(privacy && { privacy }),
         ...(details.correctionOf && { correctionOf: details.correctionOf }),

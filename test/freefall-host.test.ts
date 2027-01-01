@@ -7,6 +7,7 @@ import test, { type TestContext } from 'node:test';
 import { DoroMac, type DesktopRuntime } from '../src/pi/doro-mac';
 import type { MacPolicy } from '../src/pi/doro-mac-policy';
 import type { nativeWindow } from '../src/pi/doro-native';
+import { voiceDesktopPlan } from '../src/pi/freefall-voice';
 import { freefallRevision } from '../src/pi/freefall';
 
 const ownerId = 'isolated-owner';
@@ -18,7 +19,13 @@ const sentence = '在计算器中点击数字7。';
 const form = '在费用面板里把金额填为「6942 元」，备注填为「物料费 · 四组平摊」，先别提交。';
 const saveSentence = '在文本编辑的报告.txt里追加一句先保存报价草稿然后保存。';
 
-async function fixture(t: TestContext, policy: Partial<MacPolicy>, text = sentence, automatic = false) {
+// Offline tool outputs, supplied separately from the transcript. Native window
+// identity, consent, posting and readback still go through the real host.
+const click = {kind:'click',input:'7'};
+const calculator = {operation:'operate',app:'计算器',steps:[click]};
+const savePlan = {operation:'operate',app:'文本编辑',title:'报告.txt',steps:[{kind:'append',input:'先保存报价草稿',save:true}]};
+async function fixture(t: TestContext, policy: Partial<MacPolicy>, text = sentence, automatic = false,
+                       intent:Record<string,unknown> = calculator) {
   const db = new DatabaseSync(':memory:');
   const isForm = text === form;
   const savesDocument = text === saveSentence;
@@ -117,9 +124,10 @@ async function fixture(t: TestContext, policy: Partial<MacPolicy>, text = senten
   t.after(() => { mac.cancel(); db.close(); });
   const save = (patch: Partial<MacPolicy>) => mac.settings({ownerId,action:'save',patch});
   await save({control:'interact',foreground:true,...policy});
-  const run = (name: string, args: Record<string, unknown> = {}, request = 'turn', message = text) =>
+  const run = (name: string, args: Record<string, unknown> = {}, request = 'turn', message = text,
+               plan: Record<string,unknown> = intent) =>
     mac.personal(ownerId,request,message,true,name,args,new AbortController().signal,
-      () => true,{},'entry',runtime) as Promise<Record<string, unknown>>;
+      () => true,{},'entry',{...runtime, voicePlan:voiceDesktopPlan(message,{kind:'task',route:'desktop',args:plan})}) as Promise<Record<string, unknown>>;
   const inspect = () => run('mac_inspect',{bundleId:app.bundleId});
   const begin = async () => {
     const pending = inspect();
@@ -160,7 +168,7 @@ test('036 · ordinary voice work in an authorized window posts once without revi
 });
 
 test('036 · an explicitly named, authorized TextEdit append saves exactly once in the background', async t => {
-  const f = await fixture(t, { allowSensitive: true }, saveSentence, true);
+  const f = await fixture(t, { allowSensitive: true }, saveSentence, true, savePlan);
   const inspect = () => f.run('mac_inspect', { bundleId: secondApp.bundleId });
   const save = (text: string) => f.run('mac_insert', { ...target, element: 'document', text, save: true });
   await inspect();
@@ -178,7 +186,7 @@ test('036 · an explicitly named, authorized TextEdit append saves exactly once 
 });
 
 test('036 · a substituted saved append is rejected before any file write', async t => {
-  const f = await fixture(t, { allowSensitive: true }, saveSentence, true);
+  const f = await fixture(t, { allowSensitive: true }, saveSentence, true, savePlan);
   await f.run('mac_inspect', { bundleId: secondApp.bundleId });
   await assert.rejects(f.run('mac_insert', { ...target, element: 'document', text: '别的文字', save: true }));
   assert.equal(readFileSync(f.document!, 'utf8'), '原文\n');
@@ -186,7 +194,8 @@ test('036 · a substituted saved append is rejected before any file write', asyn
 });
 
 test('036 · the desktop never posts an opaque destructive button even under automatic execution', async t => {
-  const f = await fixture(t, { allowSensitive: true }, '在计算器中点击删除。', true);
+  const f = await fixture(t, { allowSensitive: true }, '在计算器中点击删除。', true,
+    {...calculator,steps:[{kind:'click',input:'删除'}]});
   f.state.controlLabel = '删除';
   await f.inspect();
   await f.run('mac_input', { ...target, action: 'bringToFront' });
@@ -250,7 +259,7 @@ test('Pre-authorized read works without control or input access, and cannot gran
   const f = await fixture(t,{control:'off',foreground:false,screenPerception:true,allowSensitive:true});
   f.state.control = false;
   f.state.foreground = true;
-  const view = await f.run('mac_inspect',{},'read','查看当前屏幕');
+  const view = await f.run('mac_inspect',{},'read','查看当前屏幕',{operation:'read'});
   assert.equal(view.readOnly,true);
   assert.equal(f.state.captures,0);
   assert.equal(f.mac.freefall.view(ownerId),undefined);
@@ -294,7 +303,8 @@ for (const failure of ['protected','permission','wrong','window','stop','takeove
 
 for (const stop of ['finish','revoke','takeover','changed','wrong-focus'] as const) {
   test('Only the authorized empty fields receive text, with same-field readback and no submit: '+stop, async t => {
-    const f = await fixture(t,{allowSensitive:true},form);
+    const f = await fixture(t,{allowSensitive:true},form,false,{operation:'operate',app:'费用面板',steps:[
+      {kind:'field',label:'金额',input:'6942 元'}, {kind:'field',label:'备注',input:'物料费 · 四组平摊'}]});
     await f.begin();
     const fill = async (i: number) => {
       await f.run('mac_input',{...digit,y:30+40*i});
@@ -311,7 +321,7 @@ for (const stop of ['finish','revoke','takeover','changed','wrong-focus'] as con
       assert.equal(f.state.posts,4);
     } else {
       if (stop === 'revoke') { await f.save({allowSensitive:false}); await f.save({allowSensitive:true}); }
-      if (stop === 'takeover') assert.equal(f.mac.takeOverFreefall(ownerId,'我来接手'),true);
+      if (stop === 'takeover') assert.equal(f.mac.takeOverFreefall(ownerId),true);
       if (stop === 'changed') { f.state.changed = true; await assert.rejects(f.inspect()); }
       if (stop === 'wrong-focus') {
         await f.run('mac_input',{...digit,y:70});
@@ -328,7 +338,8 @@ for (const stop of ['finish','revoke','takeover','changed','wrong-focus'] as con
 
 for (const allowSensitive of [false,true]) {
   test('A classification change during an approved sequence preserves only permitted steps '+allowSensitive,async t => {
-    const f = await fixture(t,{allowSensitive},'在计算器中点击数字7，再点击数字8。');
+    const f = await fixture(t,{allowSensitive},'在计算器中点击数字7，再点击数字8。',false,
+      {...calculator,steps:[click,{kind:'click',input:'8'}]});
     f.state.sensitive = false;
     const token = await f.begin();
     await f.run('mac_input',digit);
@@ -358,7 +369,8 @@ for (const allowSensitive of [false,true]) {
 }
 
 test('An explicit second application requires its own approval after a verified result',async t => {
-  const f = await fixture(t,{allowSensitive:true},'在计算器中点击数字7，再在文本编辑中输入记录。');
+  const f = await fixture(t,{allowSensitive:true},'在计算器中点击数字7，再在文本编辑中输入记录。',false,
+    {...calculator,steps:[click,{app:'文本编辑',kind:'type',input:'记录'}]});
   const original = await f.begin();
   await f.run('mac_input',digit);
   assert.deepEqual((await f.run('mac_apps',{query:'文本编辑'})).apps,
@@ -383,7 +395,7 @@ test('A stop while rechecking input permission prevents the dispatch, even with 
   const token = await f.begin();
   f.state.onStatus = () => {
     f.state.onStatus = undefined;
-    assert.equal(f.mac.takeOverFreefall(ownerId,'我来接手'),true);
+    assert.equal(f.mac.takeOverFreefall(ownerId),true);
   };
   await assert.rejects(f.run('mac_input',digit));
   assert.equal(f.mac.activity(ownerId)?.phase,'stopped');

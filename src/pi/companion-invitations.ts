@@ -9,9 +9,10 @@ import { outgoingDispatchConflict } from './companion-outgoing-dialogue';
 import { sourceDigest } from './companion-sources-process';
 import type { InvitationCommand, PersonalInvitation } from './personal-invitation-contract';
 import {
-  buildInvitation, holdInvitation, invitationCalendarRange, invitationPrivacyOnly, invitationSourceDeclines, purgeInvitationSources, recognizeInvitation,
+  applyVoiceInvitation, buildInvitation, holdInvitation, invitationCalendarRange, invitationPrivacyOnly, invitationSourceDeclines, purgeInvitationSources, recognizeInvitation,
   refreshInvitation, restoreInvitation, resumeInvitation, reviseInvitation, type InvitationState,
 } from './personal-invitation';
+import { privacyOnlyVoiceUpdate, voiceInvitation } from './personal-invitation-voice';
 import { invitationPlaces } from './personal-invitation-language';
 
 const kinds = ['mail', 'calendar'] as const;
@@ -84,6 +85,19 @@ function localSourceDeclines(text: string) {
   return kinds.filter(kind => kind === 'mail' ? mail : calendar);
 }
 
+function fillsInvitationGaps(previous: InvitationState, next: InvitationState) {
+  const { view, intent } = previous;
+  const pending = (field: string) => view.issues.some(issue => issue.field === field);
+  return view.status === 'needs_input' && view.recipient === next.view.recipient &&
+    view.channel === next.view.channel && intent.email === next.intent.email &&
+    intent.activity === next.intent.activity && intent.mailHint === next.intent.mailHint &&
+    intent.wantsMail === next.intent.wantsMail && intent.wantsCalendar === next.intent.wantsCalendar &&
+    (pending('date') || view.day === next.view.day) &&
+    (pending('location') || view.location === next.view.location) &&
+    (view.issues.some(issue => issue.field === 'time' && issue.kind !== 'missing_calendar') ||
+      view.meetingAt === next.view.meetingAt && view.admissionAt === next.view.admissionAt);
+}
+
 function applyDeclines(item: Stored, state: InvitationState, declined: Kind[]): Stored {
   const bindings = { ...item.bindings };
   for (const kind of declined) delete bindings[kind];
@@ -112,7 +126,7 @@ function present(item: Stored): PersonalInvitation {
 
 export class PersonalInvitationService {
   private readonly jobs = new Map<string, AbortController>();
-  private readonly currentTurns = new Map<string, { id: string; at: number; sendWhenReady?: true }>();
+  private readonly currentTurns = new Map<string, { id: string; version: number; at: number; sendWhenReady?: true }>();
   private readonly turnTokens = new Map<string, symbol>();
   private readonly restoring = new Set<string>();
   private readonly now: () => number;
@@ -382,6 +396,47 @@ export class PersonalInvitationService {
     });
   }
 
+  private recordedTurn(owner: string, requestId: string, expectedInvitationId?: string) {
+    const priorRequest = this.db.prepare('SELECT invitation FROM pi_personal_invitation_turns WHERE owner=? AND request=?').get(owner, requestId);
+    if (priorRequest) {
+      const priorId = String(priorRequest.invitation);
+      if (expectedInvitationId !== undefined && priorId !== expectedInvitationId) throw changed();
+      return this.get(owner, priorId);
+    }
+  }
+
+  /** No transcript enters this path. A model cannot choose a host id, version or approval. */
+  async voiceTurn(owner: string, requestId: string, input: unknown, current: () => boolean,
+    target?: { id: string; version: number }): Promise<PersonalInvitation | undefined> {
+    if (!this.dep.live(owner) || !current() || !requestId || requestId.length > 180) throw changed();
+    const now = this.now();
+    const args = voiceInvitation(input, now);
+    if (!args) throw invalid();
+    if (args.op === 'create' && target) throw changed();
+    const recorded = this.recordedTurn(owner, requestId, target?.id);
+    if (recorded) return recorded;
+    const active = this.currentTurns.get(owner);
+    const recent = active && now - active.at <= recentTurn ? active : undefined;
+    const binding = target ?? recent;
+    const previous = args.op !== 'create' && binding ? this.required(owner, binding.id, binding.version) : undefined;
+    if (args.op !== 'create' && !previous) throw changed();
+    if (previous && this.dep.held?.(owner, previous.state.view.id)) return { ...present(previous), summary: paused().message };
+    const declined = kinds.filter(kind => args[kind] === false);
+    const privacyOnly = privacyOnlyVoiceUpdate(args);
+    const state = applyVoiceInvitation(args, now, previous?.state.view.id ?? randomUUID(), previous?.state);
+    if (!state) throw invalid();
+    // An answer can complete the same authorized draft. A new recipient,
+    // a withheld source or a pause never inherits that authority.
+    const fromPending = args.op === 'update' && !args.delivery && !declined.length && recent?.sendWhenReady &&
+      previous?.state.view.id === recent.id && previous.state.view.version === recent.version &&
+      fillsInvitationGaps(previous.state, state);
+    const sendWhenReady = args.delivery === 'send' || !!fromPending;
+    this.cancelAutomaticSend(owner);
+    const token = Symbol();
+    this.turnTokens.set(owner, token);
+    return this.completeTurn(owner, requestId, current, token, now, state, previous, privacyOnly, declined, sendWhenReady);
+  }
+
   /** Called for direct owner turns only. An unrelated turn stays on the conversation path. */
   async actionTurn(owner: string, requestId: string, text: string, current: () => boolean = () => true,
     expectedInvitationId?: string): Promise<PersonalInvitation | undefined> {
@@ -389,12 +444,8 @@ export class PersonalInvitationService {
         typeof text !== 'string' || text.length > 2000) return;
     if (expectedInvitationId !== undefined && (!invitationId.test(expectedInvitationId) || !this.raw(owner, expectedInvitationId)))
       throw changed();
-    const priorRequest = this.db.prepare('SELECT invitation FROM pi_personal_invitation_turns WHERE owner=? AND request=?').get(owner, requestId);
-    if (priorRequest) {
-      const priorId = String(priorRequest.invitation);
-      if (expectedInvitationId !== undefined && priorId !== expectedInvitationId) throw changed();
-      return this.get(owner, priorId);
-    }
+    const recorded = this.recordedTurn(owner, requestId, expectedInvitationId);
+    if (recorded) return recorded;
     const now = this.now();
     const intent = recognizeInvitation(text, now);
     if (expectedInvitationId !== undefined && intent) throw changed();
@@ -402,7 +453,7 @@ export class PersonalInvitationService {
     this.turnTokens.set(owner, token);
     const active = this.currentTurns.get(owner);
     const dispatchConflict = outgoingDispatchConflict(text);
-    if (dispatchConflict && active?.sendWhenReady) this.currentTurns.set(owner, { id: active.id, at: active.at });
+    if (dispatchConflict && active?.sendWhenReady) this.currentTurns.set(owner, { id: active.id, version: active.version, at: active.at });
     const inferred = active && now - active.at <= recentTurn ? active.id : undefined;
     const id = expectedInvitationId ?? inferred;
     const candidate = !intent && id && invitationId.test(id) ? this.currentItem(owner, id) : undefined;
@@ -424,12 +475,6 @@ export class PersonalInvitationService {
     if (previous && this.dep.held?.(owner, previous.state.view.id) &&
         (revised || reviseInvitation(resumeInvitation(previous.state, now), text, now)))
       return { ...present(previous), summary: paused().message };
-    if (previous && privacyOnly) {
-      const status = previous.outgoingAnchor && this.outgoing.linkedSubmission(owner, previous.outgoingAnchor);
-      if (status === 'accepted') return { ...present(previous), summary: '这份消息已提交。' };
-      if (status && statusesWithUnknownResult.has(status)) return { ...present(previous), summary: waiting().message };
-      if (previous.state.view.privacy.includes('omit_access_code')) return present(previous);
-    }
     const state = intent ? buildInvitation(intent, { id: randomUUID(), samples: [], now }) : revised;
     if (!state) {
       // A location-first answer can leave an ambiguous clock. Keep the same
@@ -438,9 +483,21 @@ export class PersonalInvitationService {
       this.forgetCurrent(owner);
       return;
     }
+    return this.completeTurn(owner, requestId, current, token, now, state, previous, privacyOnly,
+      scopedDecline ? declined : [], sendWhenReady);
+  }
+
+  private async completeTurn(owner: string, requestId: string, current: () => boolean, token: symbol, now: number,
+    state: InvitationState, previous: Stored | undefined, privacyOnly: boolean, declined: Kind[], sendWhenReady: boolean) {
+    if (previous && privacyOnly) {
+      const status = previous.outgoingAnchor && this.outgoing.linkedSubmission(owner, previous.outgoingAnchor);
+      if (status === 'accepted') return { ...present(previous), summary: '这份消息已提交。' };
+      if (status && statusesWithUnknownResult.has(status)) return { ...present(previous), summary: waiting().message };
+      if (previous.state.view.privacy.includes('omit_access_code')) return present(previous);
+    }
     try {
       const result = await this.guard(owner, current, async guard => {
-        const refreshed = previous && (state.view.status === 'held' || privacyOnly || scopedDecline)
+        const refreshed = previous && (state.view.status === 'held' || privacyOnly || declined.length)
           ? applyDeclines(previous, state, declined) : await this.refresh(owner, state, guard, previous);
         guard.check();
         const live = previous && this.required(owner, state.view.id, previous.state.view.version);
@@ -448,7 +505,7 @@ export class PersonalInvitationService {
         return { invitation: this.publish(owner, { ...refreshed, updated: now }, live, requestId) };
       });
       if (this.turnTokens.get(owner) === token) this.currentTurns.set(owner, {
-        id: result.invitation.id, at: this.now(),
+        id: result.invitation.id, version: result.invitation.version, at: this.now(),
         ...(sendWhenReady && result.invitation.status === 'needs_input' && { sendWhenReady: true }),
       });
       this.dep.changed();
@@ -475,6 +532,13 @@ export class PersonalInvitationService {
     return stored && this.reconcileItem(owner, stored);
   }
 
+  /** Host-only guard for the supplemental answer window, including latent delivery. */
+  voiceScope(owner: string) {
+    const active = this.currentTurns.get(owner);
+    if (!active || this.now() - active.at > recentTurn) return;
+    return sourceDigest(owner, active, this.raw(owner, active.id)?.state.view.version);
+  }
+
   forgetCurrent(owner: string) {
     this.currentTurns.delete(owner);
     this.turnTokens.delete(owner);
@@ -482,7 +546,7 @@ export class PersonalInvitationService {
 
   cancelAutomaticSend(owner: string) {
     const active = this.currentTurns.get(owner);
-    if (active?.sendWhenReady) this.currentTurns.set(owner, { id: active.id, at: active.at });
+    if (active?.sendWhenReady) this.currentTurns.set(owner, { id: active.id, version: active.version, at: active.at });
     this.turnTokens.delete(owner);
   }
 
@@ -553,7 +617,7 @@ export class PersonalInvitationService {
       if (!matterControl && this.dep.held?.(owner, command.id)) throw paused();
       return { invitation: this.publish(owner, { ...candidate, updated: now }, live, undefined, matterControl) };
     });
-    this.currentTurns.set(owner, { id: result.invitation.id, at: this.now() });
+    this.currentTurns.set(owner, { id: result.invitation.id, version: result.invitation.version, at: this.now() });
     this.dep.changed();
     return result;
   }
@@ -573,7 +637,15 @@ export class PersonalInvitationService {
     if (anchor !== current.outgoingAnchor || !base || originalAnchor !== base.outgoingAnchor || originalAnchor !== current.correctionOf ||
         this.outgoing.linkedSubmission(owner, originalAnchor) !== 'accepted') throw changed();
     const state = { ...base.state, view: { ...base.state.view, version: current.state.view.version + 1 } };
-    this.store(owner, { ...base, state, updated: this.now() });
+    const now = this.now();
+    this.store(owner, { ...base, state, updated: now });
+    // The original submission is current again after the user discards a
+    // correction. Keep its new version, never the correction's send intent.
+    const active = this.currentTurns.get(owner);
+    if (active?.id === id && active.version === current.state.view.version) {
+      this.turnTokens.delete(owner);
+      this.currentTurns.set(owner, { id, version: state.view.version, at: now });
+    }
   }
 
   linkedCurrent(owner: string, anchor: string): boolean {

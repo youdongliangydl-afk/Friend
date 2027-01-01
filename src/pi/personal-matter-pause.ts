@@ -332,6 +332,10 @@ export class PersonalMatterPause {
   controlTurn(owner: string, text: string, target?: PersonalMatterPauseTarget, current?: () => boolean) {
     const action = personalMatterPauseIntent(text);
     if (!action) return;
+    return this.controlAction(owner, action, target, current);
+  }
+
+  controlAction(owner: string, action: 'pause'|'preview', target?: PersonalMatterPauseTarget, current?: () => boolean) {
     if (!target) return 'select' as const;
     return this.command(owner, { op: 'matterPause', target, action: action === 'preview' ? 'continue' : action }, current).catch(error => {
       if (error instanceof NoMatterPauseSteps) return 'empty' as const;

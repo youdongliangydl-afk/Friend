@@ -1,3 +1,4 @@
+import { voiceFixture } from './voice-model-fixture';
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import test, { type TestContext } from 'node:test';
@@ -14,7 +15,9 @@ async function fixture(t:TestContext,withApproval=false) {
   let input!:(event:ContinuousAudioEvent)=>void;
   let pending:VoiceApproval|undefined;
   let authorized=true;
+  const model=voiceFixture();
   const service=new PersonalVoiceService({
+    interpret:model.interpret,
     allowed:owner=>authorized&&owner===keys.ownerId,
     startAllowed:()=>true,
     messages:()=>[],
@@ -50,7 +53,7 @@ async function fixture(t:TestContext,withApproval=false) {
     assert.equal(result,events.length>0);
     return events;
   };
-  return {keys,counts,broadcast,sent,service,replay,input,
+  return {keys,counts,broadcast,sent,service,replay,input,model,
     say:(text:string)=>input({type:'final',text,id:randomUUID(),approvalSafe:true}),
     expire(){pending=undefined;},
     revokeOwner(){authorized=false;},
@@ -106,6 +109,7 @@ test('036-V replay restores one pending approval without repeating the prompt or
   f.input({type:'speaking',active:true});
   f.input({type:'speaking',active:false,completed:true});
   f.input({type:'speech'});
+  f.model.push({kind:'approve'});
   f.say('允许。');
   await wait(25);
   assert.equal(f.counts.actions,1);
@@ -123,6 +127,7 @@ test('036-V replay omits invalid approval and blocks unauthorized snapshots',asy
   assert.equal(f.replay('overlay').some(e=>e.type==='approval'),false);
   f.revokeOwner();
   assert.deepEqual(f.replay('overlay'),[]);
+  f.model.push({kind:'approve'});
   f.say('允许。');
   assert.equal(f.counts.actions,0);
   assert.equal(f.counts.closed,1);
@@ -130,6 +135,7 @@ test('036-V replay omits invalid approval and blocks unauthorized snapshots',asy
 
 test('036-V replay restores manual draft without reopening navigation',async t=>{
   const f=await fixture(t);
+  f.model.push({kind:'review'});
   f.say('把文件发给同事。');
   await wait(25);
   const replay=f.replay('overlay');
@@ -164,6 +170,7 @@ test('036-V concurrent clicks and a settling spoken confirmation consume one app
   f.input({type:'speaking',active:true});
   f.input({type:'speaking',active:false,completed:true});
   f.input({type:'speech'});
+  f.model.push({kind:'approve'});
   f.say('允许。');
   const click=(approvalId:string)=>f.service.command({...f.keys,op:'approval',approvalId,decision:'allow'});
   // A recognized decision owns its short settle window. Clicks arriving during it
@@ -182,6 +189,7 @@ test('036-V hiding the last observer mutes once and invalidates approval until e
   f.service.unobserved();
   f.service.unobserved();
   assert.equal(f.counts.muted,1);
+  f.model.push({kind:'approve'});
   f.say('允许。');
   const snapshot=f.replay('overlay');
   assert.ok(snapshot.some(e=>e.type==='state'&&e.mode==='muted'));
@@ -201,7 +209,9 @@ test('036-V hiding the last observer while starting discards pending device star
   const keys={ownerId:randomUUID(),token:randomUUID()};
   const events:VoiceSignal[]=[];
   let close=0,created=0;
+  const model=voiceFixture();
   const service=new PersonalVoiceService({
+    interpret:model.interpret,
     allowed:owner=>owner===keys.ownerId,startAllowed:()=>true,messages:()=>[],send(){},
     emit:event=>{
       events.push(event);
@@ -225,7 +235,9 @@ test('036-V late startup completion does not relight a closed device',async()=>{
   const ready=new Promise<void>(resolve=>{markReady=resolve;});
   const events:VoiceSignal[]=[];
   let closed=0;
+  const model=voiceFixture();
   const service=new PersonalVoiceService({
+    interpret:model.interpret,
     allowed:owner=>owner===keys.ownerId,startAllowed:()=>true,messages:()=>[],send(){},
     emit:event=>events.push(event),
     device:()=>({start:()=>ready,async finish(){},async resume(){},mute(){},speak(){},

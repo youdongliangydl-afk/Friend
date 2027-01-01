@@ -1,3 +1,4 @@
+import { isReplyWatchAnchor } from './companion-reply-intent';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { sources, type CompanionPrefs, type MatterWatch, type Meeting, type MeetingParty, type PortableMatter, type Preparation,
@@ -5,7 +6,7 @@ import { sources, type CompanionPrefs, type MatterWatch, type Meeting, type Meet
 import { sourceObjects, watchedObjects } from './companion-source-access';
 import { permits, shouldNotify } from './companion-policy';
 import { needsWatchCondition, replyReminderLead, validWatchCondition, watchCondition, watchConditionSource, type WatchCondition } from './companion-watch-rules';
-import { buildRosterDraft, selectRosterDraft } from './companion-roster-draft';
+import { watchRosterDraft, selectRosterDraft } from './companion-roster-draft';
 import { digest, omitted } from './companion-opportunities';
 import { meetingEvidence, thresholdResult, watchCount, watchResult, watchSnapshot, type MeetingRead, type WatchFact } from './companion-watch-results';
 import { alignMeeting, createMeeting, manualMeetingReply } from './companion-meeting';
@@ -120,6 +121,9 @@ export class CompanionWatches {
     return this.db.prepare('SELECT data FROM pi_companion_watches WHERE owner=? ORDER BY rowid DESC')
       .all(owner).map(row=>JSON.parse(String(row.data)) as StoredWatch);
   }
+  version(owner:string,id:string) {
+    return this.db.prepare('SELECT version FROM pi_companion_watches WHERE owner=? AND id=?').get(owner,id)?.version;
+  }
   private get(owner:string,id:string) {
     const row=this.db.prepare('SELECT data FROM pi_companion_watches WHERE owner=? AND id=?').get(owner,id);
     return row?JSON.parse(String(row.data)) as StoredWatch:undefined;
@@ -226,7 +230,7 @@ export class CompanionWatches {
     return watchedObjects(kind,grant).filter(object=>
       !reserved.has(digest({kind,object,epoch:grant.updatedAt,binding:this.access.binding(owner,kind)})));
   }
-  act(owner:string,c:WatchCommand) {
+  act(owner:string,c:WatchCommand,voice?:MatterWatch['voice']) {
     const now=this.now();
     const prefs=this.access.prefs(owner);
     if (c.op==='watchCreate') {
@@ -234,20 +238,21 @@ export class CompanionWatches {
         !c.title.trim()||c.title.length>2000||c.title.includes('\0')) throw Error('请确认要跟进的内容。');
       const meeting=c.meeting===undefined?undefined:createMeeting(c.meeting,now,c.deadline,randomUUID);
       if (c.condition!==undefined && (meeting || !validWatchCondition(c.condition))) throw Error('请确认提醒人数。');
-      const condition=meeting?undefined:cleanCondition(c.condition)??watchCondition(c.title);
-      if (!meeting && !condition && needsWatchCondition(c.title)) throw Error('请确认提醒人数。');
+      const existing=this.db.prepare('SELECT data FROM pi_companion_watches WHERE owner=? AND anchor=?').get(owner,c.anchor);
+      const previous=existing?JSON.parse(String(existing.data)) as StoredWatch:undefined;
+      const prior=previous?.item;
+      const structured=!!(prior?prior.voice:voice) || isReplyWatchAnchor(c.anchor);
+      const condition=meeting?undefined:cleanCondition(c.condition)??(structured?undefined:watchCondition(c.title));
+      if (!structured && !meeting && !condition && needsWatchCondition(c.title)) throw Error('请确认提醒人数。');
       const targets=meeting?meetingTargets(meeting,c.targets):checkWatchTargets(c.targets,prefs);
       if (condition && targets.some(target=>!watchConditionSource(target.kind))) throw Error('请选择报名资料。');
-      const existing=this.db.prepare('SELECT data FROM pi_companion_watches WHERE owner=? AND anchor=?').get(owner,c.anchor);
-      if (existing) {
-        const stored=JSON.parse(String(existing.data)) as StoredWatch;
-        const prior=stored.item;
+      if (prior && previous) {
         if (prior.title!==c.title.trim() || prior.deadline!==c.deadline || digest(prior.targets)!==digest(targets) ||
             !!prior.meeting!==!!meeting || digest(prior.condition??null)!==digest(condition??null) ||
-            (meeting && stored.signature!==digest(c.meeting))) throw stale();
+            (meeting && previous.signature!==digest(c.meeting))) throw stale();
         return prior;
       }
-      const item:MatterWatch={id:randomUUID(),anchor:c.anchor,title:c.title.trim(),deadline:deadline(c.deadline,now),
+      const item:MatterWatch={...(voice&&{voice}),id:randomUUID(),anchor:c.anchor,title:c.title.trim(),deadline:deadline(c.deadline,now),
         targets,state:'active',created:now,updated:now,version:1,...(meeting&&{meeting}),...(condition&&{condition})};
       const stored:StoredWatch={item,route:targets.length?this.route(owner,prefs)??'':'',
         approved:targets.length?this.authority(owner,targets,prefs):[],since:now,seen:[],
@@ -453,7 +458,7 @@ export class CompanionWatches {
     const {item}=stored;
     const now=this.now(), prefs=this.access.prefs(owner);
     const previousRoster=item.roster;
-    const roster=buildRosterDraft(item.title,fullFacts,now);
+    const roster=watchRosterDraft(item,fullFacts,now);
     if (roster && roster.fingerprint!==previousRoster?.fingerprint) item.roster=roster;
     else if (!roster) delete item.roster;
     let changed=previousRoster!==item.roster;

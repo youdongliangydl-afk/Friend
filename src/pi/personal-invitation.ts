@@ -1,3 +1,4 @@
+import { privacyOnlyVoiceUpdate, type VoiceInvitation } from './personal-invitation-voice';
 import type { SourceSample } from './companion-contract';
 import { meetingClock, meetingDateMatches } from './companion-meeting';
 import type { InvitationField, InvitationIssue, PersonalInvitation } from './personal-invitation-contract';
@@ -109,7 +110,7 @@ function project(state: InvitationState, now: number, version: number, previous?
   }
   const candidate = day && tentativeMinutes !== undefined ? invitationAt(day, tentativeMinutes) : undefined;
   const meetingAt = candidate !== undefined && candidate > now ? candidate : undefined;
-  const requestedPlace = unspecifiedPlace(intent.requestedLocation) ? undefined : intent.requestedLocation;
+  const requestedPlace = !intent.explicitLocation && unspecifiedPlace(intent.requestedLocation) ? undefined : intent.requestedLocation;
   const canonicalPlace = requestedPlace ? mailLocations.filter(place => place.endsWith(requestedPlace)) : [];
   const location = canonicalPlace.length === 1 ? canonicalPlace[0] : requestedPlace ?? (mailLocations.length === 1 ? mailLocations[0] : undefined);
   const visibleDay = day && day >= invitationDayOf(new Date(now)) ? day : undefined;
@@ -239,6 +240,89 @@ export function restoreInvitation(state: InvitationState, now: number): Invitati
   return project({ ...state, intent: { ...intent, privacy, wantsMail, wantsCalendar }, choices, facts: sameDay ? state.facts : noFacts(), prior: undefined }, now, state.view.version + 1);
 }
 
+function revisedFacts(state: InvitationState, intent: InvitationIntent) {
+  const old = state.intent;
+  const sameReservation = intent.day === old.day && intent.activity === old.activity && intent.mailHint === old.mailHint;
+
+  const facts = sameReservation ? {
+    mail: intent.wantsMail ? state.facts.mail : [],
+    cancellations: intent.wantsMail ? state.facts.cancellations : undefined,
+    busy: intent.wantsCalendar ? state.facts.busy : [],
+    coverage: intent.wantsCalendar ? state.facts.coverage : [],
+  } : noFacts();
+  const changedSlot = !sameReservation || intent.requestedTime !== old.requestedTime ||
+    intent.requestedLocation !== old.requestedLocation || intent.leadMinutes !== old.leadMinutes;
+  const choices: InvitationChoices = changedSlot ? {
+    admission: sameReservation ? state.choices.admission : undefined,
+    separateCancellations: sameReservation && intent.wantsMail ? state.choices.separateCancellations : undefined,
+  } : { ...state.choices };
+  return { facts, choices };
+}
+
+function clockMinutes(clock: string) {
+  const [hours, minutes] = clock.split(':').map(Number);
+  return hours * 60 + minutes;
+}
+
+/** Voice fields are already disambiguated by the current model. Only the host
+ * can select a draft, a suggested slot, or facts from an authorized source. */
+export function applyVoiceInvitation(args: VoiceInvitation, now: number, id: string, state?: InvitationState): InvitationState | undefined {
+  if ((args.op === 'create') !== !state) return;
+  if (state) {
+    if (args.op === 'hold') return holdInvitation(state);
+    if (args.op === 'resume') return resumeInvitation(state, now);
+    if (state.view.status === 'held') return;
+    if (args.op === 'restore') return state.prior && restoreInvitation(state, now);
+  }
+  const old = state?.intent;
+  const day = args.day ?? old?.day;
+  let time = args.time;
+  if (args.acceptSuggestion) {
+    const proposed = state?.view.issues.find(issue => issue.kind === 'time_conflict')?.proposedAt;
+    if (!proposed || proposed <= now || day !== old?.day) return;
+    time = invitationClockOf(proposed);
+  }
+  const intent: InvitationIntent = {
+    day, activity: args.activity ?? old?.activity, mailHint: args.mailHint ?? old?.mailHint,
+    channel: args.channel ?? old?.channel,
+    recipient: args.recipient ?? (args.email ? undefined : old?.recipient),
+    email: args.email ?? (args.recipient || args.channel === 'lark' ? undefined : old?.email),
+    leadMinutes: time ? undefined : args.leadMinutes ?? old?.leadMinutes,
+    requestedTime: time ? clockMinutes(time) : args.leadMinutes ? undefined : old?.requestedTime,
+    requestedLocation: args.location ?? old?.requestedLocation,
+    explicitLocation: args.location ? true : old?.explicitLocation,
+    wantsMail: args.mail ?? old?.wantsMail ?? false, wantsCalendar: args.calendar ?? old?.wantsCalendar ?? false,
+    privacy: args.omitCode ? ['omit_access_code'] : old?.privacy ?? [],
+  };
+  if (day && intent.requestedTime !== undefined && invitationAt(day, intent.requestedTime) === undefined) return;
+  if (!state || !old) return buildInvitation(intent, { id, samples: [], now });
+  const { facts, choices } = revisedFacts(state, intent);
+  if (args.admission) {
+    const admission = clockMinutes(args.admission);
+    if (!facts.mail.some(fact => fact.minutes === admission)) return;
+    choices.admission = admission;
+  }
+  if (args.unrelatedCancellation) {
+    if (!facts.cancellations?.length || facts.cancellations.some(notice => notice.confirmed)) return;
+    choices.separateCancellations = facts.cancellations.map(notice => notice.key);
+  }
+  if (!intent.wantsCalendar) delete choices.calendarAnswer;
+  if (!intent.wantsMail) {
+    delete choices.admission;
+    delete choices.separateCancellations;
+  }
+  const draft = { ...state, intent, facts, choices };
+  if ((args.available || args.acceptSuggestion) && intent.wantsCalendar) {
+    const range = invitationCalendarRange(project(draft, now, state.view.version));
+    if (!range) return;
+    choices.calendarAnswer = range;
+  }
+  const sourceChanged = old.wantsMail !== intent.wantsMail || old.wantsCalendar !== intent.wantsCalendar;
+  if (privacyOnlyVoiceUpdate(args)) return project({ ...state, intent }, now, state.view.version + 1);
+  const prior = sourceChanged ? undefined : { intent: old, choices: state.choices, body: state.view.body };
+  return project({ ...draft, prior }, now, state.view.version + 1, state.view);
+}
+
 const correction = /(?:等等|改口|改|换|调整|挪|定在|就定|还是|选|换作|我说的是|不对)/u;
 const affirmative = /赶得及|在附近|就在那边|没有安排|没安排|没有冲突|没冲突|有空|空着|可以到|能到|没问题|来得及/u;
 const uncertain = /大概|估计|可能|应该|不确定|不一定|不能|没空|来不及|赶不及|是不是|要是|如果|^要不|[?？]$|下下周|大后天|上周/u;
@@ -310,21 +394,11 @@ export function reviseInvitation(state: InvitationState, input: string, now: num
   const requestedTime = wanted !== undefined && !calendarOnly ? wanted : old.requestedTime;
   const requestedLocation = places[0] ?? old.requestedLocation;
   const intent: InvitationIntent = { ...old, day, recipient: name ?? old.recipient, email: name ? undefined : old.email, requestedTime, requestedLocation,
+    ...(places.length && old.explicitLocation && { explicitLocation: undefined }),
     wantsMail: old.wantsMail && !declined.mail, wantsCalendar: old.wantsCalendar && !declined.calendar,
     privacy: invitationOmitCode(adjusted) ? ['omit_access_code'] : old.privacy,
   };
-  const sameDay = day === old.day;
-  const facts = sameDay ? {
-    mail: intent.wantsMail ? state.facts.mail : [],
-    cancellations: intent.wantsMail ? state.facts.cancellations : undefined,
-    busy: intent.wantsCalendar ? state.facts.busy : [],
-    coverage: intent.wantsCalendar ? state.facts.coverage : [],
-  } : noFacts();
-  const changedSlot = !sameDay || requestedTime !== old.requestedTime || requestedLocation !== old.requestedLocation;
-  const choices: InvitationChoices = changedSlot ? {
-    admission: sameDay ? state.choices.admission : undefined,
-    separateCancellations: sameDay && intent.wantsMail ? state.choices.separateCancellations : undefined,
-  } : { ...state.choices };
+  const { facts, choices } = revisedFacts(state, intent);
   if (admissionTimes[0] !== undefined) {
     if (!facts.mail.some(fact => fact.minutes === admissionTimes[0])) return;
     choices.admission = admissionTimes[0];

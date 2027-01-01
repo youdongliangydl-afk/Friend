@@ -51,6 +51,7 @@ import { stoppedChat } from './stopped-chat';
 import { WaitResults } from './WaitResults';
 import { isWaitOwner, waitSummaryScope } from './work-wait';
 import { DraftBuffer, draftScope, draftToken, pendingDraft, type DraftNotice } from './draft-buffer';
+import { DictationDrafts } from './dictation-draft';
 import { BrowserLinkContext } from './FilePreview';
 import { clearAssistantDesk } from './AssistantPanel';
 import { WorkspaceSidebar, manualUnreadMark } from './WorkspaceSidebar';
@@ -169,7 +170,7 @@ import { MatterRail } from './MatterRail';
 import { CompanionAbout } from './CompanionAbout';
 import { CompanionMaterials } from './CompanionMaterials';
 import { PersonalAccessRequest, PersonalFeeRequest } from './PersonalConsent';
-import { mainGoalRequest, type GoalRequest } from './goal-proposal';
+import { mainGoalRequest, dictatedGoalRequest, type GoalRequest } from './goal-proposal';
 import { CompanionChat, CompanionPrepared } from './CompanionPages';
 import { CompanionWelcome, companionWelcomeStep, FirstDeliveryOffer } from './CompanionSettings';
 import { firstConfirmedDelivery } from './first-delivery';
@@ -827,6 +828,8 @@ function App() {
   const [companionFocus, setCompanionFocus] = useState<{ owner: string; id: string }>();
   const [creatingGoalFor, setCreatingGoalFor] = useState<string>();
   const [goalRequest, setGoalRequest] = useState<GoalRequest>();
+  const currentGoals=useRef(companion.view);
+  currentGoals.current=companion.view;
   const watchAsk = companion.view?.pendingWatch;
   const dismissWatchAsk = () => {
     if (watchAsk) void companion.run({ op: 'dismissWatchProposal', anchor: watchAsk.anchor }).catch(() => {});
@@ -1227,6 +1230,7 @@ function App() {
   const refreshSequence = useRef(0),
     viewSequences = useRef<Record<string, number>>({});
   const draftValues = useRef<Record<string, string>>({ ...drafts });
+  const [dictations]=useState(()=>new DictationDrafts());
   sideRef.current = secondarySession;
   const knownIds = useMemo(
     () => new Set((rawSnapshot?.sessions ?? []).map((session) => session.id)),
@@ -1306,6 +1310,7 @@ function App() {
   }, [closeAssistantWork, workVisits]);
   function draftEvents(id: string) {
     return {
+      dictations:dictations.get(id),
       cache(local?: import('./draft-buffer').PendingDraft) {
         if (invalidSessions.current.has(id)) return;
         const cached = savedRecord<Record<string,unknown>>(DRAFT_CACHE,{});
@@ -1316,6 +1321,7 @@ function App() {
       },
       update(text: string, state: DraftNotice, recovered?: import('../shared').DraftSnapshot) {
         if (invalidSessions.current.has(id)) return;
+        dictations.get(id).edit(text);
         draftValues.current[id] = text;
         setDrafts(d => ({ ...d, [id]: text }));
         setDraftNotices(current => ({ ...current, [id]: state }));
@@ -1571,6 +1577,7 @@ function App() {
   }, [secondarySession, workbenchSessionId, selectedId, refreshView]);
   function forgetLocalSession(id: string) {
     invalidSessions.current.add(id);
+    dictations.forget(id);
     delete draftValues.current[id];
     viewSequences.current[id] = (viewSequences.current[id] || 0) + 1;
     draftBuffers.current.get(id)?.close();
@@ -1919,6 +1926,7 @@ function App() {
       );
       for (const staleId of stale) {
         invalidSessions.current.add(staleId);
+        dictations.forget(staleId);
         delete draftValues.current[staleId];
         viewSequences.current[staleId] = (viewSequences.current[staleId] || 0) + 1;
         draftBuffers.current.get(staleId)?.close();
@@ -2001,7 +2009,7 @@ function App() {
       if (!session || session.archived) return;
       const events = draftEvents(id);
       events.update(text,{});
-      events.cache({ text, revision: session.draftRevision ?? 0 });
+      events.cache({ text, revision: session.draftRevision ?? 0, ...(events.dictations.active && {draftDictated:true}) });
       void refreshView(id);
     }
   }
@@ -2105,6 +2113,8 @@ function App() {
     if (waitSummary && (modeRef.current !== 'work' || selectedRef.current !== id || waitOwner !== id || !policy.current.workIds.has(id) ||
         replyTo || paths.length || !text.trim() || !views[id] || !waitSummaryScope(views[id])))
       throw Error('会话或材料已变化，请重新核对本轮汇总选项。');
+    const source=dictations.get(id,reply?.target);
+    const receipts=source.snapshot();
     const original = draftValues.current[id],
       cachedTask = reply ? replyReference(reply) : taskRefsLive.current[id];
     const personal = id === ownerId && modeRef.current === 'personal';
@@ -2148,11 +2158,14 @@ function App() {
       if (reply.target.kind === 'file' && !currentFileReply(reply.target.reference, reply.target.reportId))
         throw Error('这版文件暂时无法引用，请重新选择。');
     }
-    if (personal && selectedRef.current === id && personalPage === 'chat' && !personalSearchOpen && !welcomeStep &&
+    const standalone = personal && selectedRef.current === id && personalPage === 'chat' && !personalSearchOpen && !welcomeStep &&
         companion.view?.owner === id && !reply && !replyTo && !cachedTask && !once && !paths.length &&
         !overlayReference && !conversationRefs &&
         !attachments[id]?.length && !restoredAttachments[id]?.length &&
-        (!companionRef || (companionRef.kind === 'goal' && creatingGoalFor !== id))) {
+        (!companionRef || (companionRef.kind === 'goal' && creatingGoalFor !== id));
+    // Only keyboard drafts use the local text proposal paths. A real
+    // dictation is interpreted by the host after this explicit send.
+    if (standalone && !source.active && companion.view) {
       const direct = !companionRef && creatingGoalFor !== id && !isReplyWatchDelegation(text);
       const supplement = direct && watchAsk && (watchAsk.meeting
         ? meetingSupplement(watchAsk, text) : watchSupplement(watchAsk, text));
@@ -2191,11 +2204,12 @@ function App() {
     const context = personal
       ? personalSendContext(scopeSnapshot(rawSnapshotRef.current, 'personal'), id, cachedTask, hint) : {};
     try {
-      await act({
+      const result=await act({
         type: 'send',
         id,
         text,
         mode,
+        ...receipts,
         attachments: paths,
         ...(codeProject !== undefined ? {attachmentProject: codeProject} :
           paths.some(p => !p.startsWith('/') && !draftToken(p)) && views[id] && {attachmentProject: attachmentProject(views[id].session)}),
@@ -2208,6 +2222,20 @@ function App() {
         requestId: approval?.requestId ?? crypto.randomUUID(),
         ...(waitSummary && { waitSummary }),
       });
+      if(result?.voiceGoal) {
+        const selection=parseCompanionReference(companionRefsLive.current[id]);
+        const current=currentGoals.current;
+        const target=selection && current?.goals.find(item=>item.id===selection.id && item.version===selection.version);
+        if(!standalone || (!receipts.dictationIds && !receipts.restoredDictation) || current?.owner!==id || selectedRef.current!==id ||
+          modeRef.current!=='personal' || replying.live.current || draftValues.current[id]!==original ||
+          selection?.id!==companionRef?.id || selection?.version!==companionRef?.version ||
+          (selection && (selection.kind!=='goal' || !target)))throw Error('事项引用已变化，请核对或移除后再发送。');
+        const request=dictatedGoalRequest(id,text,result.voiceGoal,target);
+        if(!request)throw Error('事项引用已变化，请核对或移除后再发送。');
+        if(!target)setCreatingGoalFor(id);
+        setGoalRequest(request);
+      }
+      source.sent(receipts.dictationIds);
     } catch (error) {
       const detail = messageError(error);
       if (approval && modelTurn.current === approval &&
@@ -2430,6 +2458,7 @@ function App() {
     if (replying.live.current || materialsLive.current || taskRefsLive.current[owner] || companionRefsLive.current[owner] ||
         quotesLive.current[owner] || overlayRef || buffer.restoring || invalidSessions.current.has(owner) ||
         [buffer.text, text].filter(Boolean).join('\n').length > 180000 ||
+        new Set([...(dictations.get(owner).snapshot().dictationIds??[]),...(incomingOverlay.dictationIds??[])]).size>32 ||
         new Set([...(attachments[owner] ?? []), ...(restoredAttachments[owner] ?? []), ...files]).size > 20) {
       setSessionNotice('请先处理主对话中的草稿或引用。原稿仍在悬浮窗中。');
       return;
@@ -2438,7 +2467,10 @@ function App() {
       if (invalidSessions.current.has(owner) || rawSnapshotRef.current?.assistantId !== owner) return;
       if (reference) setOverlayRef({owner, reference});
       if (files.length) setAttachments(prev => ({...prev, [owner]: [...new Set([...(prev[owner] ?? []), ...files])]}));
-      if (text) updateDraft(owner, [draftValues.current[owner] ?? buffer.text, text].filter(Boolean).join('\n'));
+      if (text) {
+        if(incomingOverlay.dictationIds)dictations.get(owner).append(...incomingOverlay.dictationIds);
+        updateDraft(owner, [draftValues.current[owner] ?? buffer.text, text].filter(Boolean).join('\n'));
+      }
       setFocusVersions(prev => ({...prev,[owner]:(prev[owner] ?? 0)+1}));
     }).catch(() => setSessionNotice('悬浮窗或权限已变化，请重新打开悬浮窗核对原稿。'));
   }, [incomingOverlay, ownerId, selectedId, mode, views, overlayRef]);
@@ -2918,11 +2950,12 @@ function App() {
       const {matterId,taskId,fileRef}=personalSendContext(scopeSnapshot(rawSnapshotRef.current,'personal'),voiceOwner,voiceRef);
       return {matterId,taskId,fileRef};
     },
-    toDraft:text=>{
+    toDraft:(text,dictationId)=>{
       if(!voiceOwner||modeRef.current!=='personal'||selectedRef.current!==voiceOwner||
           replying.live.current||draftValues.current[voiceOwner]?.trim()||attachments[voiceOwner]?.length||
           draftBuffers.current.get(voiceOwner)?.restoring||quotesLive.current[voiceOwner])return false;
       deliveryReader.current?.close();
+      if(dictationId)dictations.get(voiceOwner).append(dictationId);
       updateDraft(voiceOwner,text);
       focusPersonalDraft();
       return true;
@@ -4017,6 +4050,7 @@ function App() {
             onLocateTaskReference={locateReference}
             act={act}
             draft={reply?.text ?? drafts[id] ?? current.session.draft ?? ''}
+            dictations={dictations.get(id,reply?.target)}
             draftEditor={!side && !reply ? draftBuffers.current.get(id) : undefined}
             setDraft={(text) => reply ? replying.change({ text }) : updateDraft(id, text)}
             attachments={reply?.paths ?? attachments[id] ?? []}

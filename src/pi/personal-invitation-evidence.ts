@@ -64,7 +64,7 @@ function bookingReference(body: string) {
 }
 
 function attendedEvent(text: string, intent: InvitationIntent) {
-  const matches = intent.activity && activityTerms[intent.activity];
+  const matches = intent.activity && Object.hasOwn(activityTerms, intent.activity) && activityTerms[intent.activity];
   return !!(intent.mailHint && text.includes(intent.mailHint) || matches && matches.test(text) || intent.activity && text.includes(intent.activity));
 }
 
@@ -73,7 +73,7 @@ function mailFacts(sample: SourceSample, intent: InvitationIntent): InvitationMa
   const title = invitationText(sample.title.slice(0, 180));
   if (/^(?:\s*(?:Re|Fw|Fwd)\s*:|回复[:：]|转发[:：])/iu.test(title) || !mailKind.test(title)) return [];
   const body = cleanBody(sample.text);
-  const matches = intent.activity && activityTerms[intent.activity];
+  const matches = intent.activity && Object.hasOwn(activityTerms, intent.activity) && activityTerms[intent.activity];
   // Relate a reservation to the request before extracting any facts. Date alone
   // does not distinguish two different appointments on the same day.
   if (intent.mailHint ? !title.includes(intent.mailHint) : matches ? !matches.test(`${title}\n${body}`) :

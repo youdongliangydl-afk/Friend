@@ -6,21 +6,6 @@ export type VoiceApprovalHost = {
   revoke(scope:VoiceApprovalScope):void;
 };
 
-const affirmatives=['允许','确认','确认执行','同意','确定','允许删吧','确认删除','确认删吧'];
-export function affirmativePrefix(text:string) {
-  const word=text.normalize('NFKC').replace(/[\s,、。.!]+/gu,'');
-  return !!word&&affirmatives.some(choice=>choice.startsWith(word));
-}
-export function decisionWords(text:string) {
-  const choice=text.normalize('NFKC').replace(/\s+/gu,'').replace(/[。.!！]+$/u,'');
-  // An entire, direct answer only. Neither the model transcript nor a quoted
-  // or partial word is evidence of consent.
-  if(/^(?:允许|确认|确认执行|同意|确定|允许[,、]?删吧|确认[,、]?删除|确认[,、]?删吧)$/u.test(choice))return 'allow';
-  if(/^(?:不允许|不确认|拒绝|不要|不要了|不行|不可以|取消|先取消|算了|别删了?|不要删了?|不同意|停止|不删了?|先不删|别执行|不要执行|取消操作)$/u.test(choice))return 'deny';
-  if(/^(?:只(?:删(?:除)?|保留|发给|支付|转给|修改|覆盖|处理)|(?:等等[,。]?|不对[,。]?|先别删[,。]?)?(?:改成|换成|改为|只删(?:除)?))[^?？「」“”"'<>]{1,96}$/u.test(choice)
-    && !/允许|确认|网页|广播|如果|(?:他|她|有人|我)说|是否|转述|批准|并且|然后|同时/u.test(choice))return 'revise';
-}
-
 export function sameDecision(a:VoiceApproval,b:VoiceApproval|undefined) {
   return !!b && a.actionId===b.actionId && a.pendingId===b.pendingId && a.requestId===b.requestId && a.version===b.version &&
     a.expiresAt===b.expiresAt && a.target===b.target && a.count===b.count && a.consequence===b.consequence &&

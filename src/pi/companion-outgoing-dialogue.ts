@@ -120,3 +120,14 @@ export function outgoingDialoguePrompt(input: string): string | undefined {
     '拟好或改好后，将操作结果或说明写在前面，再另起一行写“消息草稿”（邮件写“邮件草稿”，下一行写“主题：…”），' +
     '随后另起一行写“正文：”和完整正文。正文后不要附加状态、说明或署名之外的内容。';
 }
+
+/** Voice draft routing has already been resolved by the host. Never parse a
+ * transcript here, even for a clarification or a non-automatic send. */
+export function outgoingVoicePrompt(args?: Record<string, unknown>): string {
+  const heading = args?.channel === 'mail' ? '邮件草稿，下一行写“主题：…”' :
+    args?.channel === 'lark' ? '飞书消息草稿' : '原渠道的邮件草稿或飞书消息草稿';
+  return (args?.op === 'revise' ? '只修订当前草稿，保留未要求改变的事实。' : '仅在对话中拟稿。') +
+    (args?.noEntryCode === true ? '不含入场码。' : '') +
+    '不得发送、代确认、借其他工具或委托外发。信息不足只追问，不生成草稿。' +
+    '拟好后另起一行写' + heading + '，随后另起一行写“正文：”和完整正文。不要附加说明。';
+}

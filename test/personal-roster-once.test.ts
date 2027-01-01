@@ -162,3 +162,17 @@ test('foreground CompanionService handles a one-off roster from exact selected f
   await command({ op: 'source', kind: 'files', scope: '', enabled: false });
   assert.ok(!(await command({ op: 'view' })).rosterOnce?.some(item => item.id === draft.id));
 });
+
+test('037 one-off spoken roster consumes only the selected topic and original evidence, never a model-authored list',()=>{
+  const roster=new PersonalRosterOnce();
+  const evidence=pasted.replace(request,'茶会那天到底留哪几位合适，列一下。');
+  assert.equal(roster.turn(owner,'keyboard',evidence,direct),undefined);
+  assert.equal(roster.voiceTurn(owner,'wrong','其他茶会',evidence,direct),undefined);
+  assert.equal(roster.voiceTurn(owner,'wrong','春季茶会二部',evidence,direct),undefined);
+  assert.equal(roster.voiceTurn(owner,'empty','春季茶会',request,direct),undefined);
+  const selected=roster.voiceTurn(owner,'first','春季茶会',evidence,direct);
+  assert.deepEqual(selected?.roster.withdrawals.map(r=>r.name),['林一','王宁']);
+  assert.equal(roster.voiceTurn(owner,'first','春季茶会',evidence,direct)?.id,selected?.id);
+  assert.throws(()=>roster.voiceTurn(owner,'first','其他茶会',evidence,direct));
+  assert.equal(roster.list(owner).length,1);
+});

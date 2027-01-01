@@ -1,3 +1,4 @@
+import { voiceFixture } from './voice-model-fixture';
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -12,7 +13,7 @@ import { PersonalVoiceService, type VoiceActionTurn } from '../src/pi/personal-v
 type Action = Parameters<VoiceActionTurn>[0];
 
 async function fixture(route:(turn:Action)=>Promise<string|undefined>, options:{
-  takeOver?:(owner:string,text:string)=>boolean; end?:(owner:string,callId:string,stopOnly?:boolean)=>void;
+  takeOver?:(owner:string)=>boolean; end?:(owner:string,callId:string,stopOnly?:boolean)=>void;
   invitation?:VoiceInvitationTarget;
 }={}) {
   const ownerId=randomUUID();
@@ -20,7 +21,9 @@ async function fixture(route:(turn:Action)=>Promise<string|undefined>, options:{
   const ended:{callId:string;stopOnly?:boolean}[]=[];
   let microphone:(event:ContinuousAudioEvent)=>void=()=>{};
   let keys={ownerId,token:randomUUID()};
+  const model=voiceFixture();
   const voice=new PersonalVoiceService({
+    interpret:model.interpret,
     device:emit=>{
       microphone=emit;
       return {start:async()=>{},resume:async()=>{},mute(){},stopSpeaking(){emit({type:'speaking',active:false})},
@@ -35,7 +38,7 @@ async function fixture(route:(turn:Action)=>Promise<string|undefined>, options:{
   const initial=options.invitation?{invitation:options.invitation}:{reference:{matterId:'invitation'}};
   await voice.command({...keys,op:'start',...initial});
   return {
-    voice,ownerId,started,forwarded,speech,events,ended,
+    voice,model,ownerId,started,forwarded,speech,events,ended,
     say:(text:string)=>microphone({type:'final',id:randomUUID(),text}),
     audio:(event:ContinuousAudioEvent)=>microphone(event),
     command:(op:'finish'|'mute'|'offline'|'online'|'resume')=>voice.command({...keys,op}),
@@ -52,12 +55,15 @@ test('P05 one settled correction prepares the updated draft, with the same readb
     assert.equal(turn.reference.matterId,'invitation');
     return '改成 13:45，草稿已更新。';
   });
+  t.model.push({kind:'task',route:'invitation',args:{op:'create',recipient:'林可',time:'13:45'}});
   t.say('帮我邀林可周六13:30碰面。');
   t.audio({type:'speech'});
   t.say('等一下，改成13:45。');
   await wait(45);
   assert.equal(t.started.length,1);
-  assert.match(t.started[0].text,/邀林可周六13:45碰面/u);
+  assert.equal(t.started[0].text,'帮我邀林可周六13:30碰面。，等一下，改成13:45。');
+  assert.deepEqual(t.model.inputs[0].segments,['帮我邀林可周六13:30碰面。','等一下，改成13:45。']);
+  assert.deepEqual(t.started[0].intent,{kind:'task',route:'invitation',args:{op:'create',recipient:'林可',time:'13:45'}});
   assert.deepEqual(t.forwarded,[]);
   assert.deepEqual(t.speech,['改成 13:45，草稿已更新。']);
   assert.equal(t.voice.currentCall(t.ownerId,t.started[0].requestId),t.started[0].callId);
@@ -110,8 +116,10 @@ test('unmatched external speech falls back to manual review while the whole-matt
   const t=await fixture(async turn=>turn.text.includes('暂停这个邀约')?'邀约已暂停。':undefined);
   t.say('暂停这个邀约。');await wait(45);
   assert.ok(t.speech.includes('邀约已暂停。'));
+  t.model.push({kind:'interrupt'});
   t.say('别念了。');await wait(45);
   assert.equal(t.started.length,1);
+  t.model.push({kind:'review'},{kind:'approve'});
   t.say('把新版发送给林可。');await wait(45);
   t.say('好，发送。');await wait(45);
   assert.deepEqual(t.forwarded,[]);
@@ -134,6 +142,7 @@ test('P22 calling for silence leaves the active action running and shows its res
   const t=await fixture(()=>new Promise(resolve=>{complete=resolve}));
   t.say('看看这张票从哪里进场。');await wait(45);
   t.audio({type:'speech'});
+  t.model.push({kind:'interrupt'});
   t.say('别念了。');
   assert.equal(t.started[0].signal.aborted,false);
   complete('从东门进。');await wait(20);
@@ -145,10 +154,11 @@ test('P22 calling for silence leaves the active action running and shows its res
 test('P28 taking over aborts the current request, keeps recovery in the same call, and hangup invalidates both',async()=>{
   const t=await fixture(({signal})=>new Promise(resolve=>{
     signal.addEventListener('abort',()=>resolve('旧查询已取消。'),{once:true});
-  }),{takeOver:(_owner,text)=>text==='我来接手。'});
+  }),{takeOver:()=>true});
   t.say('看看这张票从哪里进场。');await wait(45);
   const {callId,recheckValid,signal}=t.started[0];
   assert.equal(recheckValid(),false);
+  t.model.push({kind:'takeover'});
   t.say('我来接手。');await wait(20);
   assert.ok(signal.aborted);
   assert.equal(recheckValid(),true);
@@ -162,6 +172,7 @@ test('P28 taking over aborts the current request, keeps recovery in the same cal
 
 test('P28 explicit takeover stays local even when no native action is running',async()=>{
   const t=await fixture(async()=>undefined,{takeOver:()=>false});
+  t.model.push({kind:'takeover'});
   t.say('我来接手。');await wait(45);
   assert.deepEqual(t.started,[]);
   assert.deepEqual(t.forwarded,[]);
@@ -188,9 +199,10 @@ test('P24–P27 the VoiceService keeps a real ticket subturn in the same simulat
   };
   const ticket=new FreefallTicket(Date.now,native,()=>true,()=>{},[provider]);
   const t=await fixture(async turn=>(await ticket.voice({...turn,local:true}))?.text,{
-    takeOver:(owner,text)=>text==='我来接手。'&&ticket.takeOver(owner),
+    takeOver:owner=>ticket.takeOver(owner),
     end:(owner,callId,stopOnly)=>ticket.endVoice(owner,callId,stopOnly),
   });
+  t.model.push({kind:'task',route:'ticket',args:{day:'周六'}},{kind:'task',route:'ticket',args:{thisTicket:true}});
   t.say('周六去看展，从哪个门进？');await wait(45);
   const operation=ticket.activity(t.ownerId);
   assert.equal(operation?.ticket?.stage,'review');
@@ -219,13 +231,16 @@ test('P05 a card-scoped call supplies only the selected invitation ID and versio
     return '改成 13:45，草稿已更新。';
   },{invitation});
   await t.context({matterId:'invitation-B'});
+  t.model.push({kind:'task',route:'invitation',args:{op:'update',time:'13:45'}});
   t.say('就在附近，改成一点四十五。');await wait(45);
   assert.deepEqual(t.started[0].invitation,invitation);
+  assert.deepEqual(t.model.inputs[0].boundInvitation,invitation);
   assert.deepEqual(t.started[0].reference,{});
   assert.deepEqual([...rows.values()],['13:45','16:00']);
   assert.deepEqual(t.forwarded,[]);
   t.say('帮我看下一份报告。');await wait(45);
   assert.equal(t.started[1].invitation,undefined);
+  assert.equal(t.model.inputs[1].boundInvitation,undefined);
   assert.equal(t.forwarded.length,1);
   t.voice.close();
 });
@@ -233,11 +248,12 @@ test('P05 a card-scoped call supplies only the selected invitation ID and versio
 test('P05 a missed scoped answer stays scoped, and hanging up cannot send its transcript to another route',async()=>{
   const invitation={id:'invitation-A',version:4};
   const t=await fixture(async()=>undefined,{invitation});
+  t.model.push({kind:'task',route:'invitation'},{kind:'task',route:'invitation'},{kind:'finish'});
   t.say('当前这句话不是补充。');await wait(45);
   t.say('还有这句。');await wait(45);
   assert.deepEqual(t.started.map(turn=>turn.invitation),[invitation,invitation]);
   assert.deepEqual(t.forwarded,[]);
-  t.say('改成一点四十五，挂断通话。');
+  t.say('改成一点四十五，挂断通话。');await wait(45);
   assert.equal(t.voice.active,false);
   assert.deepEqual(t.forwarded,[]);
   await assert.rejects(t.reopen({invitation:{...invitation,version:3}}),/邀约已变化/u);

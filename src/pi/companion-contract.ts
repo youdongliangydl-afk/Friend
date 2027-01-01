@@ -57,6 +57,8 @@ export interface WatchResult {
   drafts:(Preparation & {watchId:string})[];
 }
 export interface MatterWatch {
+  /** Host-bound result of a spoken follow-up, never a user-provided source grant. */
+  voice?: { rosterTopic?: string; venueDraft?: true };
   condition?: WatchCondition; progress?: WatchProgress;
   roster?: import('./companion-roster-draft').RosterDraft;
   id:string; version:number; anchor:string; title:string; created:number; updated:number;
@@ -64,7 +66,7 @@ export interface MatterWatch {
   reason?:string; lastChecked?:number; result?:WatchResult; archived?:Preparation[]; meeting?:Meeting;
 }
 export type WatchCommand =
- | {op:'watchCreate';condition?:WatchCondition;anchor:string;title:string;deadline:number;targets:WatchTarget[];meeting?:MeetingInput}
+ | {op:'watchCreate';proposalVersion?:number;condition?:WatchCondition;anchor:string;title:string;deadline:number;targets:WatchTarget[];meeting?:MeetingInput}
  | {op:'watchUpdate';condition?:WatchCondition;decision?:import('./companion-roster-draft').RosterDecision;id:string;version:number;action:'pause'|'resume'|'stop'|'handled'|'dismiss'|'change'|'reply'|'revoke'|'roster'|'snoozeReply';
       deadline?:number;targets?:WatchTarget[];partyId?:string;quote?:string};
 export interface Outcome {

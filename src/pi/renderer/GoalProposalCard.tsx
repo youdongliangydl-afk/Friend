@@ -13,7 +13,8 @@ type Step = 'prompt' | 'edit' | 'review';
 
 export function GoalProposalCard(props:Props) {
   const {goal, pending, dismiss} = props;
-  const [proposal] = useState(() => props.initial && proposeGoal(props.initial.text, props.initial.at, goal));
+  const [proposal] = useState(() => props.initial && (props.initial.preview ??
+    proposeGoal(props.initial.text, props.initial.at, goal)));
   const [request, setRequest] = useState(props.initial?.text ?? '');
   const [step, setStep] = useState<Step>(!proposal ? 'prompt' : Object.keys(proposal.issues).length ? 'edit' : 'review');
   const [fields, setFields] = useState<GoalFields>(() => proposal?.fields ?? initialGoalFields(goal));
@@ -29,6 +30,10 @@ export function GoalProposalCard(props:Props) {
     },
   });
 
+  function rephrase() {
+    if(props.initial?.preview)setRequest('');
+    setStep('prompt');
+  }
   function edit(name:keyof GoalFields | 'all') {
     setIssues({});
     setError('');
@@ -111,7 +116,7 @@ export function GoalProposalCard(props:Props) {
         {!goal && visible('stages') && <label>阶段（可选，每行一个）<textarea rows={2} maxLength={1452} {...field('stages')} /></label>}
         <div className="companion-actions">
           {hasIssues && <button type="button" className="companion-button is-link" onClick={() => edit('all')}>修改其他信息</button>}
-          <button type="button" className="companion-button is-plain" onClick={() => setStep('prompt')}>换个说法</button>
+          <button type="button" className="companion-button is-plain" onClick={rephrase}>换个说法</button>
           <span className="goal-spacer" />{goBack}
           <button type="submit" className="companion-button is-primary">核对安排</button>
         </div>
@@ -128,7 +133,7 @@ export function GoalProposalCard(props:Props) {
         </div>
         <div className="companion-actions">
           <button type="button" disabled={pending} className="companion-button is-link" onClick={() => edit('all')}>修改目标或节奏</button>
-          <button type="button" disabled={pending} className="companion-button is-plain" onClick={() => setStep('prompt')}>继续改</button>
+          <button type="button" disabled={pending} className="companion-button is-plain" onClick={rephrase}>继续改</button>
           <span className="goal-spacer" />{goBack}
           <button type="button" className="companion-button is-primary" disabled={pending} onClick={confirm}>
             {goal ? '确认调整' : '确认建立'}

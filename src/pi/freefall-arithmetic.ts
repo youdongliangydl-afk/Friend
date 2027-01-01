@@ -55,7 +55,7 @@ function amount(s: string) {
   return integer(whole) + fraction;
 }
 
-function arithmetic(left: number, operator: DesktopCalculation['operator'], right: number,
+export function arithmetic(left: number, operator: DesktopCalculation['operator'], right: number,
                     split = false): DesktopCalculation | undefined {
   if (![left, right].every(n => /^\d{1,12}(?:\.\d{1,6})?$/u.test(String(n))) ||
       (operator === '÷' && !right) || (split && !Number.isInteger(right))) return;
@@ -66,10 +66,21 @@ function arithmetic(left: number, operator: DesktopCalculation['operator'], righ
   return { left, operator, right, expected, ...(split && { split: true as const }) };
 }
 
-function divided(calculation: DesktopCalculation | undefined, groups: number) {
+export function divided(calculation: DesktopCalculation | undefined, groups: number) {
   if (!calculation || calculation.operator !== '×') return;
   const portion = arithmetic(calculation.expected, '÷', groups, true);
   if (portion) return { ...calculation, groups, subtotal: calculation.expected, expected: portion.expected };
+}
+
+/** Numeric literals are checked against the final source, never the assistant's prose. */
+export function containsAmounts(source: string, values: number[]) {
+  const amounts = Array.from(source.normalize('NFKC').matchAll(new RegExp(numeral, 'gu')), match => amount(match[0]));
+  for (const n of values) {
+    const at = amounts.indexOf(n);
+    if (at < 0) return false;
+    amounts.splice(at, 1);
+  }
+  return true;
 }
 
 export function desktopSplit(raw: string) {

@@ -5,9 +5,9 @@ type Props = {
   ownerId: string;
   inline?: boolean;
   onCall?: () => void;
-  invoke?: (request: import('../doro-mac-types').VoiceAction) => Promise<{ text?: string }>;
+  invoke?: (request: import('../doro-mac-types').VoiceAction) => Promise<{ text?: string; dictationId?: string }>;
   disabled: boolean;
-  onText: (text: string) => void;
+  onText: (text: string, dictationId?:string) => void;
   inputRef: RefObject<HTMLTextAreaElement | null>;
   onBusyChange: (busy: boolean) => void;
 };
@@ -129,7 +129,7 @@ export function DoroVoice({ ownerId, disabled, onText, inputRef, onBusyChange, i
         close(current);
         // Clear the token before giving control to the consumer, preventing duplicate delivery.
         if (text.trim()) {
-          latest.current.onText(text);
+          latest.current.onText(text,result.dictationId);
           setOpen(false);
         }
       },

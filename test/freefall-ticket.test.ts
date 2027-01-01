@@ -72,6 +72,7 @@ async function fixture(t: TestContext, providers = [provider]) {
   events.length = 0;
   const voice = (text = '周六看展，我从哪个门进？', settings = {}) => mac.ticketVoice({
     text, ownerId, callId, requestId: randomUUID(), local: true,
+    intent:{kind:'task',route:'ticket',args:{day:'周六'}},
     signal: new AbortController().signal, valid: () => true, recheckValid: () => true, ...settings,
   })!;
   const activity = () => mac.activity(ownerId);
@@ -94,7 +95,7 @@ async function fixture(t: TestContext, providers = [provider]) {
 
 test('P24 · with an approved provider, the small window submits one scoped approval and reads the entrance', async t => {
   const f = await fixture(t);
-  const pending = f.voice('在票夹里点击「查看详情」。');
+  const pending = f.voice('在票夹里点击「查看详情」。', {intent:{kind:'task',route:'ticket',args:{}}});
   await settle();
   assert.equal(f.activity()?.ticket?.label, first.title);
   assert.equal(f.activity()?.scopeLabel, `${first.session} · 场次和入口`);
@@ -175,7 +176,7 @@ for (const change of ['revoke', 'expiry', 'window', 'hangup', 'takeover', 'diffe
     if (change === 'revoke') await f.mac.settings({ ownerId, action: 'freefallTicketRevoke', token });
     if (change === 'expiry') f.setTime(120_001);
     if (change === 'window') { f.setWindow('window-b123456'); f.interrupt(false); await settle(); }
-    if (change === 'takeover') assert.equal(f.mac.takeOverFreefall(ownerId, '我来接手。'), true);
+    if (change === 'takeover') assert.equal(f.mac.takeOverFreefall(ownerId), true);
     if (change === 'hangup') { f.mac.endVoice(ownerId, [], f.call()); f.nextCall(); }
     if (change === 'different ticket') {
       f.setRows([first, second]);
@@ -186,7 +187,8 @@ for (const change of ['revoke', 'expiry', 'window', 'hangup', 'takeover', 'diffe
         change === 'window' ? 'windowChanged' : 'ended';
       assert.equal(f.permission()?.status, expected);
     }
-    const next = f.voice(phrase);
+    const next = f.voice(phrase, change === 'different ticket'
+      ? {intent:{kind:'task',route:'ticket',args:{day:'周六',time:'16:00'}}} : {});
     await settle();
     assert.equal(f.activity()?.ticket?.stage, 'review');
     assert.notEqual(f.activity()?.token, token);
@@ -265,7 +267,12 @@ test('P28 · an unconfirmed input release retains uncertainty and cannot retry t
 test('signed-provider gate, exact user intent and existing OS capabilities are required', async t => {
   for (const text of ['票夹叫什么', '他说在票夹里点击查看详情', '如果周六看展，从哪个门进？',
     '不要去查票务详情', '在票夹里查看详情并退票', '看展我从哪个门进？查好发给同事'])
-    assert.equal(ticketIntent(text), undefined, text);
+    assert.equal(ticketIntent(text,{kind:'query'}), undefined, text);
+  const unchecked = await fixture(t);
+  for (const intent of [undefined, {kind:'query'}, {kind:'task',route:'agent'}, {kind:'task',route:'ticket',args:{time:'30:00'}},
+    {kind:'task',route:'ticket',args:{title:'另一场'}}, {kind:'task',route:'ticket',args:{automatic:true}}])
+    assert.equal(await unchecked.voice('周六看展，我从哪个门进？',{intent,automatic:true}), undefined);
+  assert.deepEqual(unchecked.events, []);
   const absent = await fixture(t, []);
   assert.equal(await absent.voice(), undefined);
   assert.deepEqual(absent.events, []);
@@ -316,4 +323,46 @@ test('no verified entrance or dry-run native delivery cannot be reported as read
   assert.equal(f.activity()?.ticket?.result, '已打开详情，入场口还没核实。');
   assert.equal(f.permission(), undefined);
   assert.equal(JSON.stringify(f.activity()).includes('123456789'), false);
+});
+
+test('037 · explicit session and signed row must agree, even for automatic ticket reads', async t => {
+  const f = await fixture(t);
+  f.setRows([first,second]);
+  const at = (text:string,args:Record<string,unknown>) =>
+    f.voice(text,{automatic:true,intent:{kind:'task',route:'ticket',args}});
+  assert.equal(await at('周六14:00的场地入口在哪？',{day:'周日',time:'14:00'}),undefined);
+  assert.equal(await at('周六14:00的场地入口在哪？',{day:'周六',time:'16:00'}),undefined);
+  assert.deepEqual(f.events,[]);
+  const reply = await at('星期六16:00看东馆周六特展，南门能进吗？',{day:'星期六',time:'16:00',title:first.title});
+  assert.equal(reply?.text,'周六 16:00 入场，从东馆南门进。');
+  assert.deepEqual(f.counts(),{nativeClickCount:1,opened:second.key});
+});
+
+test('037 · a same-ticket reference cannot silently point at the only other ticket', async t => {
+  const f = await fixture(t);
+  const pending = f.voice();
+  await settle();
+  await f.approve(true);
+  await pending;
+  assert.equal(f.permission()?.status,'active');
+  f.setRows([second]);
+  await f.voice('原先那张票，入口有变化吗？',{automatic:true,intent:{kind:'task',route:'ticket',args:{thisTicket:true}}});
+  assert.equal(f.permission()?.status,'windowChanged');
+  assert.deepEqual(f.counts(),{nativeClickCount:1,opened:first.key});
+});
+
+test('037 · automatic ticket receipt narrows a follow-up but never grants repeat access', async t => {
+  const f = await fixture(t);
+  const intent = {kind:'task',route:'ticket',args:{thisTicket:true}};
+  const firstRead = await f.voice('这张票进哪扇门？',{automatic:true,intent});
+  assert.equal(firstRead?.text,'周六 14:00 入场，从东馆南门进。');
+  assert.equal(f.permission(),undefined);
+  const again = f.voice('这张票呢？',{intent});
+  await settle();
+  assert.equal(f.activity()?.ticket?.stage,'review');
+  await f.approve();
+  await again;
+  f.setRows([second]);
+  await f.voice('同一张票的入口呢？',{automatic:true,intent});
+  assert.deepEqual(f.counts(),{nativeClickCount:1,opened:first.key});
 });

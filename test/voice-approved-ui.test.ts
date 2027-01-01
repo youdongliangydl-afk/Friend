@@ -28,7 +28,7 @@ function fixture() {
       voiceEvent(f){window.personalEvent=f;return ()=>{}},
       workVoiceEvent(f){window.workEvent=f;return ()=>{}},
       async personalVoice(r){requests.push(r);return {}},
-      async workVoice(r){requests.push(r);if(r.op==='recheck')return 'received'},
+      async workVoice(r){requests.push(r);if(r.op==='recheck')return 'received';if(r.op==='verify'&&window.rejectEdit)throw Error('blocked')},
       async read(){return {hash:'new',text:'different',path:'page.html'}},
       async deliveryView(){return new Promise(resolve=>window.complete=resolve)}
     };
@@ -88,7 +88,7 @@ function fixture() {
         entry={table?source:entry} onReady={value=>window.ready=value} close={()=>close(true)} onPreview={()=>{}}/>;
     }
     function Focus(){
-      const [text,choose]=useState('把这里放大');
+      const [focus,choose]=useState('choose');
       window.choose=choose;
       const edit={id:'edit',role:'tool',tool:'edit',file:'page.html',outcome:'ok',applied:true,
         text:'ok',after:'<button>OK</button>',hash:'old',afterHash:'old'};
@@ -97,8 +97,8 @@ function fixture() {
           viewport:{width:300,height:400},boundingBox:{x:20,y:20,width:150,height:40}})};
       const voice={call:{scope:'conversation'},signal:{mode:'listening'},checkId:'check'};
       return <section className="work-issue">
-        <WorkIssueFocus key={text} voice={voice} view={{session,messages:[edit,row],pending:[]}} row={row}
-          locate={{checkId:'check',text,ambiguous:text==='把这里放大'}} back={()=>{}} open={(...args)=>window.opened=args}
+        <WorkIssueFocus key={focus} voice={voice} view={{session,messages:[edit,row],pending:[]}} row={row}
+          locate={{checkId:'check',target:{view:focus}}} back={()=>{}} open={(...args)=>window.opened=args}
           compare={()=>'old current comparison'} region={()=>'old region'}/>
       </section>;
     }
@@ -224,14 +224,16 @@ if(executablePath)test('voice prompts, review, read-only checks and narrow capti
     assert.equal(await state("requests.filter(x=>x.op==='start').length"),2);
     await click('持续');
     await click('开始通话');
-    await state("window.owner=requests.at(-1);workEvent({...owner,type:'review',text:'保留标题，只调整日期格式。',turnId:'t'})");
+    await state("window.owner=requests.at(-1);workEvent({...owner,type:'review',text:'保留标题，只调整日期格式。',highlights:['只调整日期格式'],turnId:'t'})");
     await page.getByText('只调整日期格式').waitFor();
     await click('编辑');
     const editor=page.getByLabel('核对语音调整');
+    await state('window.rejectEdit=true');
     await editor.fill('调整这里。');
     await click('完成编辑');
     assert.ok(await page.getByText('发送调整').isDisabled());
     await click('编辑');
+    await state('window.rejectEdit=false');
     await editor.fill('只调整日期格式。');
     await click('完成编辑');
     await click('发送调整');
@@ -256,6 +258,7 @@ if(executablePath)test('voice prompts, review, read-only checks and narrow capti
     await editing.fill('只调整页脚边距');
     await queued.getByText('保存').click();
     await queued.getByText('只调整页脚边距').waitFor();
+    assert.deepEqual(await state("requests.filter(x=>x.op==='checkEdit').map(x=>[x.text,x.revision])"),[['只调整页脚边距',3]]);
     await queued.getByText('撤回').click();
     await queued.waitFor({state:'detached'});
     assert.deepEqual(await state("requests.filter(r=>r.type==='queueEdit').map(r=>[r.op,r.revision,r.text||''])"),
@@ -264,7 +267,7 @@ if(executablePath)test('voice prompts, review, read-only checks and narrow capti
     await page.getByRole('button', { name: /看代码/ }).waitFor();
     await page.getByRole('button', { name: /看按钮/ }).waitFor();
     assert.equal(await page.getByText(/可以直接说/).count(), 0);
-    await state("choose('看代码')");
+    await state("choose('code')");
     await page.getByRole('heading', { name: '文件或行号已变更' }).waitFor();
     assert.equal(await page.getByText('old current comparison').count(),0);
     await click('查看当前文件');

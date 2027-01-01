@@ -1,15 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import {
-  companionOutgoingBodyLimit, companionOutgoingSubjectLimit, directOutgoingAnchor, inquiryAnchor, linkedOutgoingAnchor, outgoingSentScope,
+  companionOutgoingBodyLimit, companionOutgoingSubjectLimit, directOutgoingAnchor, inquiryAnchor, linkedOutgoingAnchor, outgoingReplyEligible, outgoingSentScope,
   type CompanionOutgoingCommand, type CompanionOutgoingDraft, type CompanionOutgoingKind, type LinkedOutgoingRules,
   type CompanionOutgoingPreview, type DraftLocation, type CompanionOutgoingReceipt, type CompanionOutgoingView, type OutgoingInquiry,
   type OutgoingSubmission, type SavedOutgoingDraft,
 } from './companion-outgoing-contract';
-import { addressedTo, dialogueDrafts, outgoingMarkedRevision } from './companion-outgoing-cards';
-import { changedOutgoingChannel, changesRecipient, directOutgoing, outgoingDraftTurn } from './companion-outgoing-dialogue';
+import { addressedTo, dialogueDrafts, outgoingMarkedRevision, voiceDraftFromReply } from './companion-outgoing-cards';
+import { changedOutgoingChannel, changesRecipient, directOutgoing, outgoingDraftTurn, type DirectOutgoing } from './companion-outgoing-dialogue';
 import type { Message } from './shared';
-import { OutgoingDraftStore, draftText, type OutgoingDraftDetails } from './companion-outgoing-drafts';
+import { voiceTurnId } from './personal-voice-contract';
+import { voiceOutgoingAction, type VoiceDraft } from './companion-outgoing-voice';
+import { OutgoingDraftStore, draftText, localDraft, type OutgoingDraftDetails } from './companion-outgoing-drafts';
 import { noOutgoingEntryCode, outgoingPrivacy } from './companion-outgoing-privacy';
 import { checkInquiry, checkInquiryRecipient, inquiryChanged, inquiryDraft, inquiryUnavailable } from './companion-outgoing-inquiry';
 import { companionOutgoingMail, outgoingEmail } from './companion-outgoing-mail';
@@ -151,6 +153,8 @@ function publicReceipt(row: ReceiptRow, saved?: SavedOutgoingDraft): CompanionOu
 
 export class CompanionOutgoing {
   private readonly drafts: OutgoingDraftStore;
+  private readonly voiceSends = new Map<string, Promise<string | undefined>>();
+  private readonly voiceDrafts = new Map<string, { owner: string; plan: VoiceDraft; location?: DraftLocation; expires: number }>();
   private readonly previews = new Map<string, Preview>();
   private readonly reviews = new Map<string, { id: string; anchor?: string; text: string; expires: number }>();
   private readonly previewRequests = new Map<string, { anchor?: string }>();
@@ -209,6 +213,7 @@ export class CompanionOutgoing {
   }
 
   view(owner: string): CompanionOutgoingView {
+    this.syncVoiceDrafts(owner);
     this.syncDialogue(owner);
     const mail = this.grant(owner, 'mail');
     const lark = this.grant(owner, 'lark');
@@ -416,7 +421,7 @@ export class CompanionOutgoing {
 
   private draftDetails(owner: string, anchor: string): OutgoingDraftDetails {
     const details = this.drafts.details(owner, anchor);
-    if (linkedOutgoingAnchor(anchor) || inquiryAnchor(anchor)) return details;
+    if (linkedOutgoingAnchor(anchor) || inquiryAnchor(anchor) || details.voiceRevisionId) return details;
     const messages = this.opts.messages?.(owner);
     const card = messages && dialogueDrafts(messages, { available: [], larkChats: [], receipts: [] }).cards.get(anchor);
     if (!card) return details;
@@ -428,7 +433,129 @@ export class CompanionOutgoing {
     } };
   }
 
-  /** Revokes an old review before a direct spoken/typed correction reaches the model. */
+  // A model-context read must not materialize a pending reply, open a
+  // preview or clear an expired one. The normal view handles those transitions.
+  private voiceCard(owner: string) {
+    return dialogueDrafts(this.opts.messages?.(owner) ?? [], {
+      available: [], larkChats: [], receipts: [], drafts: this.drafts.list(owner),
+      discardedCorrections: this.drafts.discardedCorrections(owner),
+    }).active;
+  }
+
+  /** Only a non-identifying description goes to the voice model. */
+  voiceContext(owner: string): string | undefined {
+    const card = this.voiceCard(owner);
+    if (!card) return;
+    const receipt = card.saved?.receipt && this.row(owner, card.saved.receipt);
+    return JSON.stringify({ outgoing: receipt ? receipt.status : card.saved?.needsUpdate ? 'obsolete' : 'draft',
+      channel: card.draft.kind, hasRecipient: !!(card.draft.to || card.addressee),
+      noEntryCode: card.noEntryCode, review: this.previews.get(owner)?.view.anchor === card.id });
+  }
+
+  /** Host-only equality check across model latency, not an authorization. */
+  voiceScope(owner: string, linkedAnchor?: string): string | undefined {
+    const card = linkedAnchor ? undefined : this.voiceCard(owner);
+    const saved = linkedAnchor ? this.drafts.list(owner).find(row => row.anchor === linkedAnchor) : card?.saved;
+    const preview = this.previews.get(owner)?.view;
+    const draft = saved?.draft ?? card?.draft ?? preview?.draft;
+    if (!draft) return;
+    return sourceDigest(owner, linkedAnchor ?? card?.id, draft, saved?.version, saved?.receipt, saved?.needsUpdate,
+      saved?.receipt && this.row(owner, saved.receipt)?.status, card?.revisionId, card?.addressee, card?.noEntryCode,
+      preview && preview.expires > this.now() && preview.id, this.grant(owner, draft.kind), this.opts.automatic?.(owner));
+  }
+
+  /** Only the trusted voice host can enter this path. Undefined continues to
+   * the restricted drafting turn, never to the text command interpreter. */
+  async voiceTurn(owner: string, requestId: string, text: string, current: () => boolean,
+    args: Record<string, unknown> | undefined, messages: readonly Message[], recentAnchor?: string) {
+    if (!current() || !voiceTurnId(requestId)) throw Error(expired);
+    const action = voiceOutgoingAction(text, args);
+    if (!action) {
+      this.cancelReview(owner);
+      return '未发送。';
+    }
+    if (action.op === 'status') return this.showStatus(owner, messages, action.channel, recentAnchor);
+    const plan = action.draft;
+    if (action.op === 'direct' && this.opts.automatic?.(owner)) {
+      // The receipt is durable only after lookup. During lookup, a duplicate
+      // must join the same attempt rather than cancel it or start another.
+      const key = directRequest(owner, 'direct-outgoing', requestId).id;
+      const pending = this.voiceSends.get(key);
+      if (pending) return await pending ?? '发送结果待核实。';
+      const sending = this.sendDirect(owner, requestId, action.delivery, current, plan.noEntryCode);
+      this.voiceSends.set(key, sending);
+      try { return await sending ?? '发送结果待核实。'; }
+      finally { this.voiceSends.delete(key); }
+    }
+    this.cancelReview(owner);
+    let location: DraftLocation | undefined;
+    if (action.op === 'revise') {
+      const active = dialogueDrafts(messages, this.view(owner)).active;
+      if (!active) return '请选择草稿。';
+      if (active.saved?.receipt && active.receipt?.status !== 'accepted' && active.receipt?.status !== 'rejected')
+        return '发送结果待核实。';
+      plan.channel ??= active.draft.kind;
+      if (plan.email && plan.channel !== 'mail') return recipientChanged;
+      const details = this.draftDetails(owner, active.id);
+      if (!active.saved) this.drafts.save(owner, { anchor: active.id, version: 0 }, active.draft, undefined, details);
+      if (!active.receipt || active.receipt.status === 'rejected') this.drafts.invalidate(owner, active.id);
+      const saved = this.drafts.list(owner).find(row => row.anchor === active.id);
+      if (!saved) throw Error(expired);
+      location = { anchor: active.id, version: saved.version };
+      if (plan.noEntryCode) this.drafts.updateDetails(owner, active.id,
+        { ...details, rules: { ...details.rules, noEntryCode: true } });
+    }
+    this.voiceDrafts.set(requestId, { owner, plan, location, expires: this.now() + previewLifetime });
+    if (this.voiceDrafts.size > 64) this.voiceDrafts.delete(this.voiceDrafts.keys().next().value!);
+  }
+
+  // A visible Personal timeline drops internal turn ids. Resolve the exact
+  // consumed owner/entry binding, never a text match or the last reply.
+  private syncVoiceDrafts(owner: string) {
+    if (!this.voiceDrafts.size) return;
+    const messages = this.opts.messages?.(owner);
+    if (!messages) return;
+    for (const [requestId, item] of this.voiceDrafts) {
+      if (item.expires <= this.now()) { this.voiceDrafts.delete(requestId); continue; }
+      if (item.owner !== owner) continue;
+      let position = messages.findIndex(message => message.role === 'user' &&
+        message.personalTurn?.kind === 'user' && message.personalTurn.requestId === requestId);
+      if (position < 0 && messages.some(message => message.voiceInput)) {
+        const consumed = this.db.prepare(`SELECT h.entry_id FROM pi_input_handoffs h JOIN commands c
+          ON h.request_id=c.id AND h.sid=c.sid WHERE h.sid=? AND h.request_id=? AND h.revision=1
+          AND h.action='send' AND h.phase='received' AND c.state='consumed'`).get(owner, requestId);
+        if (consumed) position = messages.findIndex(message => message.role === 'user' && message.voiceInput &&
+          (message.entryId ?? message.id) === consumed.entry_id);
+      }
+      if (position < 0) continue;
+      const user = messages[position];
+      const reply = messages.slice(position + 1).find(message => message.role === 'user' ||
+        (message.role === 'assistant' && message.finalAnswer && !message.running));
+      if (!reply) continue;
+      this.voiceDrafts.delete(requestId);
+      if (user.taskOrigin || user.priorWorkspace || user.truncated || user.error || !outgoingReplyEligible(reply)) continue;
+      if (this.opts.sources && this.opts.sources(owner).get(reply.id) !== reply.at) continue;
+      const { plan, location } = item;
+      const revised = voiceDraftFromReply(plan, reply);
+      // Invalid generated text must never take down conversation projection.
+      if (revised) {
+        try { localDraft(revised); } catch { continue; }
+      }
+      if (location) {
+        const original = this.drafts.list(owner).find(row => row.anchor === location.anchor && row.version === location.version);
+        if (!original) continue;
+        this.applyRevision(owner, original, this.drafts.details(owner, location.anchor), requestId, reply,
+          !!plan.changeRecipient, revised, plan.channel, plan.name, true);
+      } else if (revised && !this.drafts.list(owner).some(saved => saved.anchor === reply.id)) {
+        // Generated recipients, channel changes and permissions are ignored.
+        const rules: LinkedOutgoingRules = { addressee: plan.name, noEntryCode: plan.noEntryCode,
+          ...(plan.channel === 'lark' && { requiresVerifiedRecipient: true }) };
+        this.drafts.save(owner, { anchor: reply.id, version: 0 }, revised, undefined, { originRequest: requestId, rules });
+      }
+    }
+  }
+
+  /** Keyboard corrections only. Voice uses structured plans above. */
   noteDialogueTurn(owner: string, messages: readonly Message[], text: string, requestId: string) {
     const active = dialogueDrafts(messages, this.view(owner)).active;
     this.cancelReview(owner);
@@ -462,6 +589,7 @@ export class CompanionOutgoing {
       const firstUser = segment.findIndex(item => item.role === 'user');
       if (firstUser < 0) continue;
       const user = segment[firstUser];
+      if (user.voiceInput || voiceTurnId(user.personalTurn?.requestId)) continue;
       const clean = (value: string) => value.replace(/^【语音转写】\s*/u, '').normalize('NFKC').trim();
       if (user.id !== pending.requestId && clean(user.text) !== clean(pending.text)) continue;
       const following = segment.slice(firstUser + 1);
@@ -472,36 +600,49 @@ export class CompanionOutgoing {
       const addressed = changesRecipient(pending.text);
       const revised = outgoingMarkedRevision(pending.text, reply);
       const channel = changedOutgoingChannel(pending.text);
-      const channelChanged = !!channel && channel !== original.draft.kind;
-      const routingChanged = addressed || channelChanged;
-      const receipt = original.receipt ? this.row(owner, original.receipt) : undefined;
-      const status = receipt?.status;
-      this.drafts.updateDetails(owner, original.anchor, { ...details, pendingTurn: undefined });
-      if ((!revised && !routingChanged) || (original.receipt && status !== 'accepted' && status !== 'rejected')) continue;
-      const body = revised?.body ?? original.draft.body;
-      const draft: CompanionOutgoingDraft = channelChanged ? channel === 'mail'
-        ? { kind: 'mail', to: '', subject: revised?.kind === 'mail' ? revised.subject : '', body }
-        : { kind: 'lark', to: '', body }
-        : { ...original.draft, body, ...(addressed && { to: '' }) };
-      const updated: OutgoingDraftDetails = { ...details, pendingTurn: undefined, originRequest: pending.requestId,
-        ...(routingChanged && { recipient: undefined, rules: { ...details.rules,
-          addressee: addressed ? addressedTo(pending.text) : details.rules?.addressee,
-          requiresVerifiedRecipient: draft.kind === 'lark' ? true : undefined,
-        } }) };
-      if (status === 'accepted') {
-        if ((routingChanged || (revised && draft.body !== original.draft.body)) && !this.drafts.details(owner, reply.id).correctionOf) {
-          const prior = routingChanged ? undefined : this.reusableRecipient(owner, receipt, original.draft, details.recipient);
-          const keepRoute = !routingChanged && (draft.kind === 'lark' ? !!prior : this.grant(owner, 'mail')?.binding === receipt?.binding);
-          const correction = { ...draft, to: keepRoute ? draft.to : '', body: routingChanged ? draft.body : `更正：${draft.body}` };
-          this.drafts.save(owner, { anchor: reply.id, version: 0 }, correction, undefined, {
-            ...updated, displayVersion: undefined, revision: undefined, correctionOf: original.anchor,
-            recipient: prior,
-            rules: { ...updated.rules, requiresVerifiedRecipient: draft.kind === 'lark' ? true : undefined },
-          });
-        }
-      } else {
-        this.drafts.save(owner, original, draft, undefined, updated);
+      this.applyRevision(owner, original, details, pending.requestId, reply, addressed, revised, channel, addressedTo(pending.text));
+    }
+  }
+
+  private applyRevision(owner: string, original: SavedOutgoingDraft, details: OutgoingDraftDetails, requestId: string,
+    reply: Message, addressed: boolean, revised?: CompanionOutgoingDraft, channel?: CompanionOutgoingKind,
+    name?: string, voice = false) {
+    const channelChanged = !!channel && channel !== original.draft.kind;
+    const routingChanged = addressed || channelChanged;
+    const receipt = original.receipt ? this.row(owner, original.receipt) : undefined;
+    const status = receipt?.status;
+    this.drafts.updateDetails(owner, original.anchor, { ...details, pendingTurn: undefined });
+    if ((!revised && !routingChanged) || (original.receipt && status !== 'accepted' && status !== 'rejected')) return;
+    const body = revised?.body ?? original.draft.body;
+    const draft: CompanionOutgoingDraft = channelChanged ? channel === 'mail'
+      ? { kind: 'mail', to: '', subject: revised?.kind === 'mail' ? revised.subject : '', body }
+      : { kind: 'lark', to: '', body }
+      : { ...original.draft, body, ...(addressed && { to: '' }) };
+    if (voice && draft.kind === 'mail' && revised?.kind === 'mail') {
+      if (revised.subject) draft.subject = revised.subject;
+      if (addressed && revised.to && revised.to !== original.draft.to) draft.to = revised.to;
+    }
+    const updated: OutgoingDraftDetails = { ...details, pendingTurn: undefined, originRequest: requestId,
+      ...(voice && { voiceRevisionId: reply.id }),
+      ...(routingChanged && { recipient: undefined, rules: { ...details.rules,
+        addressee: addressed ? name : details.rules?.addressee,
+        requiresVerifiedRecipient: draft.kind === 'lark' ? true : undefined,
+      } }) };
+    if (status === 'accepted') {
+      const subjectChanged = voice && draft.kind === 'mail' && original.draft.kind === 'mail' &&
+        draft.subject !== original.draft.subject;
+      if ((routingChanged || subjectChanged || draft.body !== original.draft.body) && !this.drafts.details(owner, reply.id).correctionOf) {
+        const prior = routingChanged ? undefined : this.reusableRecipient(owner, receipt, original.draft, details.recipient);
+        const keepRoute = !routingChanged && (draft.kind === 'lark' ? !!prior : this.grant(owner, 'mail')?.binding === receipt?.binding);
+        const correction = { ...draft, to: keepRoute ? draft.to : '', body: routingChanged ? draft.body : `更正：${draft.body}` };
+        this.drafts.save(owner, { anchor: reply.id, version: 0 }, correction, undefined, {
+          ...updated, voiceRevisionId: undefined, displayVersion: undefined, revision: undefined, correctionOf: original.anchor,
+          recipient: prior,
+          rules: { ...updated.rules, requiresVerifiedRecipient: draft.kind === 'lark' ? true : undefined },
+        });
       }
+    } else {
+      this.drafts.save(owner, original, draft, undefined, updated);
     }
   }
 
@@ -611,10 +752,14 @@ export class CompanionOutgoing {
       return '未发送。';
     }
     if (!this.opts.automatic?.(owner)) return;
+    return this.sendDirect(owner, requestId, parsed, current);
+  }
+
+  private async sendDirect(owner: string, requestId: string, parsed: DirectOutgoing, current: () => boolean, noEntryCode?: true) {
     const request = directRequest(owner, 'direct-outgoing', requestId);
     const previous = this.row(owner, request.id);
     if (previous) return this.receiptText(owner, previous);
-    const automatic: AutomaticSend = { current, request };
+    const automatic: AutomaticSend = { current, request, ...(noEntryCode && { details: { rules: { noEntryCode } } }) };
     this.cancelReview(owner);
     let draft = parsed.draft;
     if (draft.kind === 'lark') {
@@ -623,7 +768,13 @@ export class CompanionOutgoing {
       let recipient: OutgoingDraftDetails['recipient'];
       try {
         await this.exclusive(owner, 'lark', async signal => {
-          const context = this.context(owner, 'lark', grant, signal, () => this.checkAutomatic(owner, automatic));
+          // Cancellation must also invalidate the initial recipient lookup,
+          // before a preview exists. A late lookup cannot start a new send.
+          this.previewRequests.set(owner, request);
+          const context = this.context(owner, 'lark', grant, signal, () => {
+            if (this.previewRequests.get(owner) !== request) throw Error(expired);
+            this.checkAutomatic(owner, automatic);
+          });
           const { matches, complete } = await this.lookupRecipients(grant, context, parsed.name);
           const picked = complete && matches.length === 1 ? matches[0] : undefined;
           if (picked) recipient = { ...picked, binding: grant.binding, revision: grant.revision };
@@ -633,7 +784,7 @@ export class CompanionOutgoing {
       }
       if (!recipient) return '收件人待核对，未发送。';
       draft = { ...draft, to: recipient.to };
-      automatic.details = { rules: { addressee: recipient.label, requiresVerifiedRecipient: true }, recipient };
+      automatic.details = { rules: { noEntryCode, addressee: recipient.label, requiresVerifiedRecipient: true }, recipient };
     }
     return this.sendAutomatically(owner, draft, automatic);
   }
@@ -1011,6 +1162,7 @@ export class CompanionOutgoing {
 
   async command(owner: string, command: CompanionOutgoingCommand): Promise<string | void> {
     if (!isCompanionOutgoingCommand(command)) throw Error(invalid);
+    this.syncVoiceDrafts(owner);
     this.syncDialogue(owner);
     if (command.op === 'outgoingInquiry') return this.prepareInquiry(owner, command);
     if (command.op === 'outgoingFindRecipients' || command.op === 'outgoingChooseRecipient' ||
@@ -1085,6 +1237,8 @@ export class CompanionOutgoing {
   }
 
   clearDraft(owner: string, kind?: CompanionOutgoingKind) {
+    for (const [id, item] of this.voiceDrafts)
+      if (item.owner === owner && (!kind || kind === item.plan.channel)) this.voiceDrafts.delete(id);
     this.reviews.delete(owner);
     if (!kind || kind === 'lark') this.choices.delete(owner);
     const operation = this.operations.get(owner);

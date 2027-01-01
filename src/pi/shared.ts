@@ -53,6 +53,8 @@ export interface Message {
   batchEvidence?: import('./delivery-batch-source').BatchEvidence;
   /** Internal metadata removed by the Personal transcript projection. */
   personalTurn?: import('./personal-delivery').PersonalTurn;
+  /** UI provenance only. Never a command, grant or authorization. */
+  voiceInput?: true;
   personalDelivery?: import('./personal-delivery').PersonalDeliveryReport;
   localDeliveryReport?: { id: string; matterId?: string };
   taskOrigin?: 'assistant' | 'scheduled' | 'retry' | 'folder' | 'calendar' | 'feishu' | 'wechat';
@@ -195,6 +197,7 @@ export type GoalAction = {
   objective?: string;
 };
 export interface Session {
+  draftDictated?: true;
   /** Display only. A fresh plan limit on this Personal turn, never a new billing route. */
   personalQuotaUntil?: number;
   /** A display-only label for a live Work step. Never persisted or an authorization. */
@@ -273,6 +276,7 @@ export interface MessageQuote {
   visuals?: import('./answer-visual-contract').ResolvedVisualReference[];
 }
 export interface DraftRestoreRequest {
+  draftDictated?: true;
   withdraw?: true;
   opId: string;
   requestId: string;
@@ -281,12 +285,14 @@ export interface DraftRestoreRequest {
   draft: string;
 }
 export interface DraftSave {
+  draftDictated?: true;
   editId: string;
   revision: number;
   draft: string;
   retain?: { attachments: string[]; quote: boolean; clearMissing?: boolean };
 }
 export interface DraftSnapshot {
+  draftDictated?: true;
   editId?: string;
   status: 'current' | 'restored' | 'conflict' | 'unknown';
   opId?: string;
@@ -674,6 +680,8 @@ export type Action =
     }
   | {
       type: 'send';
+      dictationIds?: string[];
+      restoredDictation?: true;
       materialToken?: string;
       conversationRefs?: import('./conversation-reference').ConversationRef[];
       overlayReference?: string;
@@ -882,8 +890,8 @@ export interface Bridge {
   personalVoice(request: import('./personal-voice-contract').VoiceActionRequest): Promise<import('./personal-voice-contract').VoiceControlsResult>;
   voiceEvent(cb: (event: import('./personal-voice-contract').VoiceSignal)=>void):()=>void;
   voiceWindowVisibility(cb:(visible:boolean)=>void):()=>void;
-  doroVoice(arg: import('./doro-mac-types').VoiceAction): Promise<{ text?: string }>;
-  workDictation(arg: import('./doro-mac-types').VoiceAction, workspace: string): Promise<{ text?: string }>;
+  doroVoice(arg: import('./doro-mac-types').VoiceAction): Promise<{ text?: string; dictationId?: string }>;
+  workDictation(arg: import('./doro-mac-types').VoiceAction, workspace: string): Promise<{ text?: string; dictationId?: string }>;
   spaceRecords(
     arg: import('./capability-types').SpaceRecordsArg,
   ): Promise<import('./capability-types').SpaceRecordsResponse>;
@@ -952,6 +960,7 @@ export interface Bridge {
   /** Warm code for an existing session. Only the session id crosses the bridge. */
   prepareSession(id: string): Promise<void>;
   act(action: Action): Promise<import('./account-contract').AccountReply & {
+    voiceGoal?: import('./voice-goal').VoiceGoal;
     id?: string;
     message?: string;
     models?: string[];

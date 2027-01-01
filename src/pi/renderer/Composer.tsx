@@ -3,6 +3,7 @@ import { WorkExecution } from './WorkExecution';
 import { ReviewPause } from './WorkCheckParts';
 import { pendingCheck } from './work-issue-model';
 import type { DraftBuffer, DraftNotice } from './draft-buffer';
+import type { DictationDraft } from './dictation-draft';
 import { toolName } from '../tool-labels';
 import { GoalPanel } from './GoalPanel';
 import { VoiceBar,type CallModel } from './PersonalVoice';
@@ -112,6 +113,7 @@ type Props = {
   skillNames?: string[];
   act: Act;
   draft: string;
+  dictations?: DictationDraft;
   draftEditor?: Pick<DraftBuffer, 'text' | 'selection'>;
   setDraft: (text: string) => void;
   attachments: string[];
@@ -180,6 +182,7 @@ export function Composer({
   skillNames,
   act,
   draft: rawDraft,
+  dictations,
   draftEditor,
   setDraft: updateDraft,
   attachments,
@@ -238,12 +241,13 @@ export function Composer({
   const answering = workQuestions.answering && !workCall?.review;
   const fileProject = attachmentProject(session);
   const files = useDraftFiles(session.id, fileProject, attachments, restoredAttachments);
-  const voiceDrafts = useRef(new Set<string>());
-  useEffect(() => {
-    if (!draft.trim()) voiceDrafts.current.delete(session.id);
-    else if (session.kind === 'assistant' && draft.includes('【语音转写】'))
-      voiceDrafts.current.add(session.id);
-  }, [draft, session.id, session.kind]);
+  // This bit controls the legacy display label only. Source receipts live
+  // in the owner-bound draft, independent of changes to the visible text.
+  const transcribed = useRef<DictationDraft | undefined>(undefined);
+  useLayoutEffect(() => {
+    dictations?.edit(draft);
+    if (!draft.trim())transcribed.current=undefined;
+  }, [draft,dictations]);
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const sessionIdRef = useRef(view.session.id);
@@ -1241,8 +1245,9 @@ export function Composer({
     const mode = workQuestions.following ? 'followUp' : alternate ? (settings.defaultMode === 'steer' ? 'followUp' : 'steer') : settings.defaultMode;
     try {
       const {text: message, conversationRefs} = conversationSubmission(session.id, rawDraft.trim());
-      const labelNeeded = message && voiceDrafts.current.has(session.id) && !message.includes('【语音转写】');
-      const body = labelNeeded ? '【语音转写】' + message : message;
+      const labelNeeded = message && session.kind==='assistant' && dictations &&
+        (transcribed.current===dictations || dictations.active) && !message.includes(voicePrefix);
+      const body = labelNeeded ? voicePrefix + message : message;
       if (code) {
         const outgoing = withWorkReferences(session, body, code.items);
         const areas = code.items.filter(isArea);
@@ -1428,11 +1433,18 @@ export function Composer({
     queuePendingRef.current[key] = { op, token };
     setError('');
     setQueueBusy((current) => ({ ...current, [key]: op }));
-    const request = op === 'acknowledge'
+    const submit = () => op === 'acknowledge'
       ? act({ type: 'dequeue', id: requestSession, requestId: item.id })
       : act({ type: 'queueEdit', id: requestSession, requestId: item.id, op,
           ...(op === 'edit' ? { text: editText, revision: queueEditing?.revision ?? item.revision ?? 0 }
             : { revision: item.revision ?? 0 }) });
+    const request = op === 'edit' && workVoiceKind(item.id)==='adjust'
+      ? window.friendPi.workVoice({op:'checkEdit',sessionId:requestSession,workspace:session.workspace,
+          requestId:item.id,revision:queueEditing?.revision ?? item.revision ?? 0,text:voiceQueueText({id:item.id,text:editText})})
+          .then(()=>{
+            if(sessionIdRef.current===requestSession && queuePendingRef.current[key]?.token===token)return submit();
+          })
+      : submit();
     void request
       .then(() => {
         if (sessionIdRef.current !== requestSession || queuePendingRef.current[key]?.token !== token) return;
@@ -1544,7 +1556,7 @@ export function Composer({
               manage={onSettings}
             />;
 
-  function receiveTranscript(text: string) {
+  function receiveTranscript(text: string,dictationId?:string) {
     const current = textarea.current?.value ?? draft;
     const body = [current, voicePrefix + text].filter(Boolean).join('\n');
     if (body.length > 180000) {
@@ -1553,6 +1565,8 @@ export function Composer({
     }
     setPicker(undefined);
     suggestion.dismiss();
+    if(dictationId)dictations?.append(dictationId);
+    transcribed.current=dictations;
     setDraft(body);
     requestAnimationFrame(() => textarea.current?.focus());
   }
@@ -2209,7 +2223,7 @@ export function Composer({
             </button>
           </div>
         )}
-        {onComputerSettings && !review && !replyMode && !session.archived &&
+        {onComputerSettings && !dictations?.active && (!dictations || transcribed.current!==dictations) && !review && !replyMode && !session.archived &&
           <ComputerPauseHint draft={draft} open={onComputerSettings}/>}
         {!review && preview && showPreview && (
           <div className="pi-draft-preview" aria-label="消息预览">
@@ -2432,7 +2446,7 @@ export function Composer({
             {workCall && !review && !workCall.call && !workCall.consent && (
               <WorkVoicePicker busy={busy} disabled={!voiceAvailable} open={picker==='voice'}
                 dictating={dictating}
-                dictate={<DoroVoice key={'voice-' + session.id} inline ownerId={session.id} disabled={!voiceAvailable}
+                dictate={<DoroVoice key={'voice-' + session.id} inline ownerId={session.id} disabled={!voiceAvailable || !!dictations?.full}
                   inputRef={textarea} onBusyChange={setDictating} onText={receiveTranscript}
                   invoke={request=>window.friendPi.workDictation(request,session.workspace)} />}
                 toggle={()=>setPicker(previous=>previous==='voice'?undefined:'voice')}
@@ -2440,9 +2454,9 @@ export function Composer({
             )}
             {session.kind === 'assistant' && !session.archived && !personalCall?.active && !personalCall?.notice && (
               <DoroVoice
-                key={'voice-' + session.id}
+                key={'voice-' + session.id + '-' + (replyMode ?? 'main')}
                 ownerId={session.id}
-                disabled={!!processing || submitting || !!queueEditing}
+                disabled={!!processing || submitting || !!queueEditing || !!dictations?.full}
                 inputRef={textarea}
                 onBusyChange={setDictating}
                 onCall={personalCall?.start}

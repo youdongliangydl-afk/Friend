@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from '../../renderer/Icons';
 import { remainingTokens } from '../companion-budget';
 import type {
@@ -73,11 +73,19 @@ export function WatchProposal({ view, run, request, close, settings, once }: Pro
   // Only an unambiguous scope can be prefilled. Choosing more sources always
   // requires a second, explicit review of the exact set.
   const [chosen, select] = useState<WatchTarget[]>(() =>
-    changing ? request.targets : suggestedWatchTargets(choices, request.title));
+    changing ? request.targets : suggestedWatchTargets(choices, request.title, request.voice));
   const [time, setTime] = useState(() => goalDateField(request.deadline));
   const [operator, setOperator] = useState<WatchCondition['operator']>(request.condition?.operator ?? 'atLeast');
   const [quantity, setQuantity] = useState(request.condition ? String(request.condition.threshold) : '');
   const [editing, edit] = useState(changing || !time || !chosen.length || (!changing && !!request.askCondition));
+  const voiceScope = !changing && request.voice ? JSON.stringify([request.voice.source, request.voice.topic]) : '';
+  const previousScope = useRef(voiceScope);
+  useLayoutEffect(() => {
+    if (changing || !voiceScope || previousScope.current === voiceScope) return;
+    previousScope.current = voiceScope;
+    select(suggestedWatchTargets(choices, request.title, request.voice));
+    edit(true);
+  }, [voiceScope]);
   const condition = requiresCondition && /^\d+$/u.test(quantity) ?
     { kind: 'attendeeCount' as const, operator, threshold: Number(quantity) } : undefined;
   const validCondition = !requiresCondition || validWatchCondition(condition);
@@ -87,9 +95,10 @@ export function WatchProposal({ view, run, request, close, settings, once }: Pro
       setOperator(request.condition.operator);
       setQuantity(String(request.condition.threshold));
     }
+    if (request.voice && request.askCondition) setQuantity('');
     if (request.deadline !== undefined) setTime(goalDateField(request.deadline));
     if (request.supplemented?.length && request.condition && request.deadline !== undefined && chosen.length === 1) edit(false);
-  }, [request.condition, request.deadline]);
+  }, [request.condition?.threshold, request.condition?.operator, request.deadline, !changing && request.askCondition]);
   const [review, pin] = useState(view.revision);
   const unavailable = watchUnavailable(view) ?? (!choices.length ?
     { message: '待授权 · 报名资料', section: '应用与服务' as const } : undefined);
@@ -115,7 +124,7 @@ export function WatchProposal({ view, run, request, close, settings, once }: Pro
     }
     const scope = { deadline, targets: normalized, ...(condition && { condition }) };
     void act(changing ? { ...watchUpdate(request, 'change'), ...scope }
-      : { op: 'watchCreate', anchor: request.anchor, title: request.title, ...scope }, next => {
+      : { op: 'watchCreate', anchor: request.anchor, proposalVersion: request.voice?.version, title: request.title, ...scope }, next => {
         const saved = next.watches?.find(w => w.anchor === request.anchor);
         if (!saved || (changing && saved.version <= request.version))
           throw Error('跟进范围已变化，请重新核对。');

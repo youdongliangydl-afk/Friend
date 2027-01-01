@@ -112,6 +112,11 @@ if (isMainThread) {
       if (!engine) process.exit(1);
     });
   }
+} else if (workerData.voiceIntent) {
+  // A single model request, with no session, local tools or transcript access.
+  void import('./voice-model')
+    .then(({ runVoiceModel }) => runVoiceModel(parentPort!, workerData.voiceIntent))
+    .catch(() => parentPort!.postMessage({ type: 'error' }));
 } else if (workerData.secretary) {
   void import('./secretary-analysis')
     .then(({analyzeInbox})=>analyzeInbox(workerData.input,workerData.config))

@@ -1,3 +1,4 @@
+import type { InspectionTarget } from '../work-voice-contract';
 import { safeReadTargetPath, type FileResult, type Message, type View } from '../shared';
 import { checkEvidence, workChecks, type IssueLocation } from './work-issue-model';
 import { isAppliedFileChange, type ChangeTurn } from './workbench-diff-model';
@@ -66,13 +67,11 @@ export function focusLines(source: NonNullable<ReturnType<typeof locationSource>
   return lines.slice(start, source.line + 2).map((text, i) => ({ line: start + i + 1, text }));
 }
 
-export function dictatedLocation(text: string, locations: IssueLocation[], ambiguous: boolean) {
-  // With an explicit filename or number, ask instead of guessing that
-  // transcription or a same-named path refers to the selected entry.
-  if (ambiguous || locations.length !== 1 || !locations[0].line) return;
+export function dictatedLocation(target: InspectionTarget, locations: IssueLocation[]) {
+  // Speech may constrain an existing diagnosis. It cannot supply a read path.
+  if (target.view !== 'code' || locations.length !== 1 || !locations[0].line) return;
   const only = locations[0];
-  const specified = /第\s*([〇零一二两三四五六七八九十百千万\d]+)\s*行/.exec(text.normalize('NFKC'));
-  if (specified && Number(specified[1]) !== only.line) return;
-  if (/[\w.-]+\.\w+/u.test(text) && !text.includes(only.path)) return;
+  if (target.line !== undefined && target.line !== only.line) return;
+  if (target.path !== undefined && target.path !== only.path) return;
   return only;
 }

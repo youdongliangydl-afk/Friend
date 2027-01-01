@@ -57,8 +57,11 @@ async function fixture(t: TestContext, two = false) {
     step: (ms = 1000) => { now += ms; },
     now: () => now,
     restart: () => { lookup.close(); lookup = new WorkLookup(host, () => now); },
-    input: (request: string, text = '活动网站的手机报名页，现在这版测过吗？') =>
-      lookup.input({ owner, request, at: now, text, voice: true }),
+    input: (request: string) => lookup.input({owner, request, at: now, text:'活动网站的手机报名页，现在这版测过吗？',
+      voice: true, voiceArgs:{op:'lookup', subject:originals.title}}),
+    typed: (request: string, text: string) => lookup.input({owner, request, at: now, text, voice: false}),
+    spoken: (request: string, text: string, voiceArgs?: Record<string, unknown>) =>
+      lookup.input({ owner, request, at: now, text, voice: true, voiceArgs }),
     act: (...args: Parameters<WorkLookup['act']>) => lookup.act(...args),
     invalidate: () => lookup.invalidate(owner),
     clear: () => lookup.clear(owner),
@@ -107,7 +110,7 @@ test('W14 confirms selected current failed test and reports historical pass afte
   const f = await fixture(t);
   const failed = await receipt('fail', f.project, f.now() - 1000, false);
   f.messages.set('s1', [failed]);
-  assert.equal(f.input('first', '现在这版测过吗？'), true);
+  assert.equal(f.spoken('first', '现在这版测过吗？', {op:'lookup'}), true);
   assert.equal(f.input('first'), true);
   assert.deepEqual(f.reads, ['s1']);
   assert.equal(f.calls.scan, 0);
@@ -172,7 +175,7 @@ test('W15 waits for consent, keeps it local and consumes it on cancel, expiry or
   }
   assert.deepEqual(f.reads, ['s1', 's1', 's1']);
   assert.equal(f.calls.scan, 0);
-  assert.equal(f.input('ordinary-conversation', '讨论一下这段引用“现在这版测过吗”'), false);
+  assert.equal(f.spoken('ordinary-conversation', '讨论一下这段引用“现在这版测过吗”'), false);
   f.clear();
   assert.equal(f.rows().length, 0);
 });
@@ -233,7 +236,7 @@ test('W32 simulates once using only a newer matching stored passing receipt', as
   await f.act(owner, 'before', { op: 'permit', token: state(f.card('before'), 'permit').token });
   assert.equal(state(f.card('before'), 'result').check?.status, 'current');
   f.step();
-  assert.equal(f.input('watch', '十点前通过了告诉我。'), true);
+  assert.equal(f.spoken('watch', '十点前通过了告诉我。', {op:'watchTest', hour:10, minute:0}), true);
   assert.equal(f.card('watch').state, 'watchPermit');
   const readsBefore = f.reads.length;
   await edit(f.project, 'newer');
@@ -256,7 +259,7 @@ test('W32 does not treat a different check as a simulated pass', async t => {
   f.input('before');
   await f.act(owner, 'before', { op: 'permit', token: state(f.card('before'), 'permit').token });
   f.step();
-  f.input('watch', '九点前这项测试通过了就提醒我。');
+  f.spoken('watch', '九点前这项测试通过了就提醒我。', {op:'watchTest', hour:9, minute:0});
   const watch = state(f.card('watch'), 'watchPermit');
   await edit(f.project, 'version-2');
   const different = await receipt('different', f.project, f.now(), true);
@@ -294,4 +297,45 @@ test('W15 checking a frozen target uses constant full authority snapshots', asyn
   assert.equal(f.calls.snapshot - before, 3);
   assert.ok(f.calls.scan >= 80);
   assert.equal(state(f.card('question'), 'result').check?.status, 'current');
+});
+
+test('037 spoken test requests use structured actions only and cannot confer a scan or watch permit', async t => {
+  const f = await fixture(t);
+  const exact = '现在这版测过吗？';
+  for (const args of [undefined, {op: 'quote'}, {op: 'lookup', subject: ''}, {op: 'lookup', token: 'x'},
+      {op: 'permit'}, {op: 'watchTest', hour: 24, minute: 0}, {op: 'watchTest', hour: 8, minute: 1.5}])
+    assert.equal(f.spoken('bad', exact, args), false);
+  assert.equal(f.spoken('unavailable', '十点前通过了告诉我。'), false);
+  assert.deepEqual(f.reads, []);
+  assert.equal(f.rows().length, 0);
+  f.messages.set('s1', [await receipt('latest', f.project, f.now() - 1, true)]);
+  const question = '报名页在手机上的那版，能帮忙核实最近一轮结果么？';
+  assert.equal(f.spoken('ask', question, {op:'lookup', subject:f.originals.title}), true);
+  assert.equal(f.rows()[0].text, question);
+  const approval = state(f.card('ask'), 'permit');
+  assert.equal(f.calls.scan, 0);
+  await f.act(owner, 'ask', {op:'permit', token:approval.token});
+  assert.equal(state(f.card('ask'), 'result').check?.status, 'current');
+  f.step();
+  const watch = {op: 'watchTest', hour: 11, minute: 17};
+  const followup = '它如果十一点十七之前过了就吱一声。';
+  assert.equal(f.spoken('other', followup, {...watch, subject:'未选中的测试'}), true);
+  assert.equal(f.card('other').state, 'missing');
+  assert.equal(f.spoken('expired', followup, {...watch, hour: 7}), true);
+  assert.equal(f.card('expired').state, 'expired');
+  assert.equal(f.spoken('watch', followup, watch), true);
+  const watched = state(f.card('watch'), 'watchPermit');
+  assert.equal(watched.until, new Date(f.now()).setHours(11, 17, 0, 0));
+  assert.equal(f.snapshot.tasks.length, 0);
+});
+
+test('037 keyboard-only project query and reminder still follow the typed command syntax', async t => {
+  const f = await fixture(t);
+  assert.equal(f.typed('quoted', '讨论一下这段引用“现在这版测过吗”'), false);
+  f.messages.set('s1', [await receipt('input', f.project, f.now() - 1, true)]);
+  assert.equal(f.typed('check', '活动网站的手机报名页，现在这版测过吗？'), true);
+  await f.act(owner, 'check', {op:'permit', token:state(f.card('check'), 'permit').token});
+  f.step();
+  assert.equal(f.typed('watch', '九点前这项测试通过了就提醒我。'), true);
+  assert.equal(state(f.card('watch'), 'watchPermit').until, new Date(f.now()).setHours(9, 0, 0, 0));
 });

@@ -57,9 +57,10 @@ async function calculator(t: TestContext) {
   };
   Reflect.set(mac, 'ax', ax);
   await mac.settings({ ownerId, action: 'save', patch: { control: 'interact', foreground: true } });
-  const ask = async (text: string, expected: 'confirm' | 'reused' | 'decline') => {
+  const ask = async (text: string, calculation:Record<string,unknown>, expected: 'confirm' | 'reused' | 'decline') => {
     f.manager.voiceInput({ ownerId, requestId: 'voice-' + randomUUID(), text: '【语音转写】' + text,
-      reference: {}, closing: false });
+      reference: {}, closing: false, intent:{kind:'task',route:'desktop',args:{operation:'calculate',
+        ...(calculation.left === 'total' ? {followup:true} : {app:'计算器'}), calculation}} });
     f.consume(ownerId);
     const start = f.call('mac_inspect', { bundleId });
     void start.catch(() => {});
@@ -82,7 +83,7 @@ async function calculator(t: TestContext) {
     f.finish();
     return view.expiresAt;
   };
-  const deadline = await ask('用计算器算一下，84份物料，每份25元，一共多少钱？', 'confirm');
+  const deadline = await ask('用计算器算一下，84份物料，每份25元，一共多少钱？', {left:84, operator:'×',right:25,unit:'元'}, 'confirm');
   assert.ok(deadline);
   assert.equal(state.display, '2100');
   assert.equal(state.keys, '84×25=');
@@ -91,10 +92,10 @@ async function calculator(t: TestContext) {
 
 test('the Personal split uses the same task deadline and checked amount. New work requires new approval', async t => {
   const { ask, deadline, state } = await calculator(t);
-  assert.equal(await ask('那七组平摊呢？', 'reused'), deadline);
+  assert.equal(await ask('那七组平摊呢？', {left:'total', operator:'÷',right:7,share:'组'}, 'reused'), deadline);
   assert.equal(state.display, '300');
   assert.equal(state.keys, '84×25=÷7=');
-  await ask('用计算器算一下，17份物料，每份8元，一共多少钱？', 'decline');
+  await ask('用计算器算一下，17份物料，每份8元，一共多少钱？', {left:17,operator:'×',right:8,unit:'元'}, 'decline');
   assert.equal(state.keys, '84×25=÷7=');
 });
 
@@ -103,7 +104,7 @@ for (const change of ['display', 'window'] as const) {
     const { ask, state, info, grant } = await calculator(t);
     if (change === 'display') state.display = '200';
     else info.window = 'bound-B';
-    await assert.rejects(ask('那七组平摊呢？', 'reused'), /窗口|显示值|读数/);
+    await assert.rejects(ask('那七组平摊呢？', {left:'total', operator:'÷',right:7,share:'组'}, 'reused'), /窗口|显示值|读数/);
     assert.equal(state.keys, '84×25=');
     assert.equal(grant(), undefined);
   });

@@ -83,7 +83,7 @@ export function WorkSpeech({
           startLabel={once?'开始口述':'开始通话'} showCancelHint={false}>
           <header><strong>{local ? '只读定位' : once ? '口述一次调整' : '持续通话'}</strong>
             <span>{name}</span></header>
-          <p>{local ? '本机检查 · 只读' : once ? '确认后发送' : '提问发给当前模型 · 切换会话将挂断'}</p>
+          <p>{local ? '当前模型 · 只读' : once ? '确认后发送' : '提问发给当前模型 · 切换会话将挂断'}</p>
         </VoicePrompt>
       ) : (
         call && (
@@ -93,7 +93,7 @@ export function WorkSpeech({
               <b role="status">
                 {signal?.mode === 'listening' && !review && <Level id={call.callId} />}
                 {review
-                  ? (paused || signal?.mode==='offline' ? signal.label : '正在核对，暂停接收新口述')
+                  ? (signal?.label ?? '正在核对')
                   : local
                     ? '只读定位 · ' + (signal?.label ?? '准备中')
                     : (signal?.label ?? '正在连接')}

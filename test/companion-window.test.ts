@@ -1,3 +1,4 @@
+import { voiceFixture } from './voice-model-fixture';
 import { strict as assert } from 'node:assert';
 import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
@@ -102,6 +103,7 @@ function fixture(overrides: Partial<CompanionWindowOptions> & {
     },
   } as unknown as ConstructorParameters<typeof CompanionWindow>[1];
   const calls:PersonalCallViews = new PersonalCallViews({
+    interpret:voiceFixture().interpret,
     allowed:owner=>state.available && state.owner===owner, blocked:()=>state.voiceBlocked,
     messages:()=>messages,
     send:turn=>{

@@ -36,7 +36,10 @@ test('Q105 a takeover fragment keeps stop available without a grant banner or a 
   const partial = render({phase:'active',reused:true},call('transcribing','我来接手。'));
   assert.match(partial,/清单.txt.*正在操作.*立即停止/s);
   assert.doesNotMatch(partial,/本会话已允许|键鼠已交还|已按本会话授权|操作已停止<\/strong>/);
-  assert.doesNotMatch(render({phase:'active'},call('transcribing','我来接手吗？')),/立即停止/);
+  for (const caption of ['我来接手吗？', '我不打算接手', '', '这笔是多少钱']) {
+    assert.equal(render({phase:'active',reused:true},call('transcribing',caption)),partial);
+  }
+  assert.doesNotMatch(render({phase:'active'},call('listening','我来接手。')),/立即停止/);
   assert.doesNotMatch(render({phase:'stopping'}),/已交还|通话继续/);
   const stopped = render({phase:'stopped'},call('listening'));
   assert.match(stopped,/操作已停止.*清单.txt.*关闭/s);

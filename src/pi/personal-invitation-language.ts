@@ -148,6 +148,7 @@ export interface InvitationIntent {
   leadMinutes?: number;
   requestedTime?: number;
   requestedLocation?: string;
+  explicitLocation?: true;
   wantsMail: boolean;
   wantsCalendar: boolean;
   privacy: 'omit_access_code'[];

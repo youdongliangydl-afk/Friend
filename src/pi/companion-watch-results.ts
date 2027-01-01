@@ -64,7 +64,7 @@ export function thresholdResult(item: MatterWatch, reading: NonNullable<ReturnTy
   const { count, quote, sample } = reading;
   const room = shortfallEvidence(larkReplyAuthor(sample)?.body ?? sample.text, count);
   const summary = '报名 ' + count + ' 人，' + (room ? '按 ' + room.name + ' 还差 ' + (count-room.seats) + ' 座' : '达到提醒条件');
-  const asksVenue = /(?:拟|起草|草稿).{0,36}(?:场地|场馆|座位|负责人)|(?:场地|场馆|座位).{0,20}(?:询问|拟稿)/u.test(item.title);
+  const asksVenue = item.voice ? item.voice.venueDraft === true : /(?:拟|起草|草稿).{0,36}(?:场地|场馆|座位|负责人)|(?:场地|场馆|座位).{0,20}(?:询问|拟稿)/u.test(item.title);
   const minimum = firstCount(item.condition!);
   const source = { title: sample.title, at: sample.at, ...(sample.url && { url: sample.url }) };
   return {

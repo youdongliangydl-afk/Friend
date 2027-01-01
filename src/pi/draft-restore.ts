@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { voiceTurnId } from './personal-voice-contract';
 import type { PiCatalog, StoredSession } from './catalog';
 import type { DraftRestoreRequest, DraftSave, DraftSnapshot, MessageQuote, QueueItem } from './shared';
 
@@ -89,6 +90,7 @@ export function readDraft(owner: DraftOwner, s: StoredSession, opId?: string): D
     status,
     revision,
     draft: s.draft ?? '',
+    ...(s.draftDictated===true && s.draft?.trim() && {draftDictated:true}),
     editId: s.draftEditId,
     ...(restored && { opId: restored.opId, appendAt: restored.appendAt }),
     attachments: visible?.attachments ?? [],
@@ -136,7 +138,10 @@ export function saveDraft(owner: DraftOwner, s: StoredSession, input: DraftSave)
     if (attachments.length || replyTo || missing)
       draftRestore = { opId: prior.opId, requestId: prior.requestId, attachments, replyTo, missing };
   }
-  const next = { ...s, draft: input.draft, draftRevision: revision, draftEditId: input.editId, draftRestore };
+  // Persist only a restrictive source marker, never a recording or an
+  // expiring receipt. Clearing the editor starts a new keyboard draft.
+  const draftDictated=s.kind==='assistant' && input.draft.trim() && input.draftDictated===true ? true as const : undefined;
+  const next = { ...s, draftDictated, draft: input.draft, draftRevision: revision, draftEditId: input.editId, draftRestore };
   writeDraft(owner.catalog, s, next);
   Object.assign(s, next);
   owner.changed(s.id);
@@ -209,7 +214,9 @@ export function restoreDraft(
     missing: (previous?.missing ?? 0) + (existing?.missing ?? 0) + recovered.missing + (item.conversationReference ? 1 : 0),
   };
   const revision = input.draftRevision + 1;
-  const next = { ...s, draft, draftRestore, draftRevision: revision, draftEditId: undefined };
+  const draftDictated=s.kind==='assistant' && draft.trim() &&
+    ((input.draft.trim() && input.draftDictated===true) || voiceTurnId(item.id)) ? true as const : undefined;
+  const next = { ...s, draftDictated, draft, draftRestore, draftRevision: revision, draftEditId: undefined };
   catalog.atomic(() => {
     if (JSON.stringify(pending()) !== JSON.stringify(item) || (s.draftRevision ?? 0) !== input.draftRevision)
       throw Error('消息或草稿已变化，请重新核对。');

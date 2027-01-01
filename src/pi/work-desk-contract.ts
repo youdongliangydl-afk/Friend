@@ -10,7 +10,14 @@ export type WorkDeskRow<T> = {
   summary: string;
   card: T;
 };
-export type WorkDeskInput = { owner: string; request: string; at: number; text: string; voice: boolean };
+export type WorkDeskInput = {
+  owner: string;
+  request: string;
+  at: number;
+  text: string;
+  voice: boolean;
+  voiceArgs?: Record<string, unknown>;
+};
 
 export type WorkDeskReply =
   | { kind: 'lookup'; row: WorkDeskRow<WorkLookupCard> }

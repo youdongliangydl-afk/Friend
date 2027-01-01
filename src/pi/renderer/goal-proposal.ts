@@ -1,4 +1,5 @@
 import type { Goal, GoalCommand, GoalFollowup } from '../companion-contract';
+import type { VoiceGoal } from '../voice-goal';
 import { nextGoalDate } from '../goal-calendar';
 
 export type GoalDraft = Extract<GoalCommand, {op:'goalCreate'}>;
@@ -230,7 +231,31 @@ export function goalChange(fields:GoalFields, goal:Goal):GoalEdit {
 export type GoalRequest = {
   id:string; owner:string; text:string; at:number;
   target?:{id:string; version:number};
+  preview?:{fields:GoalFields;issues:GoalIssues};
 };
+
+// Project the host's structured proposal into the existing editable card.
+// Never use the transcript to select a goal, infer a date, or change a goal.
+export function dictatedGoalRequest(owner:string,text:string,input:VoiceGoal,goal?:Goal):GoalRequest|undefined {
+  if(input.operation!==(goal?'change':'create') || (goal && (input.stages?.length ||
+     (goal.state!=='active' && goal.state!=='paused'))))return;
+  const fields=initialGoalFields(goal);
+  if(input.title!==undefined)fields.title=input.title;
+  if(input.targetCount!==undefined)fields.count=String(input.targetCount);
+  if(input.deadline!==undefined)fields.deadline=input.deadline;
+  if(input.followup!==undefined)fields.mode=input.followup;
+  if(input.cadenceDays!==undefined)fields.cadence=String(input.cadenceDays);
+  if(input.due!==undefined)fields.due=input.due;
+  if(input.stages)fields.stages=input.stages.join('\n');
+  if(fields.mode==='progress')fields.due='';
+  if(fields.mode==='periodic' && input.cadenceDays===undefined && (!goal || goal.followup==='once' || goal.followup==='progress'))
+    fields.cadence='';
+  const at=Date.now();
+  const issues=validateGoal(fields,at,goal);
+  if(!goal && input.followup===undefined)issues.mode='请补充跟进方式。';
+  return {owner,text,id:crypto.randomUUID(),at,preview:{fields,issues},
+    ...(goal && {target:{id:goal.id,version:goal.version}})};
+}
 
 /** Only an unambiguous plain-text goal request enters the local review flow.
  * The caller must first exclude replies, quotes, other matter links and files. */

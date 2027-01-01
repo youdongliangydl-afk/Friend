@@ -1,6 +1,6 @@
 import { applicationNameInRequest } from './freefall';
 import { arithmeticButton } from './freefall-arithmetic';
-import { desktopPlan } from './freefall-plan';
+import { desktopPlan, type DesktopPlan } from './freefall-plan';
 
 type Fields = Record<string, unknown>;
 type Run = (name: 'mac_input' | 'mac_inspect', args: Fields) => Promise<Fields>;
@@ -60,14 +60,14 @@ function button(snapshot: Fields, key: string) {
 
 /** Run through the same Host entry as a single foreground click. A fresh
  * inspection after every click is the only source of the next position. */
-export async function calculateDesktop(text: string, args: Fields, snapshot: Fields, run: Run, expectedDisplay?: string) {
+export async function calculateDesktop(text: string, args: Fields, snapshot: Fields, run: Run, expectedDisplay?: string, boundPlan?: DesktopPlan) {
   const { pid, window, bundleId, title, app } = snapshot;
   if (!Number.isSafeInteger(pid) || Number(pid) < 1 || typeof window !== 'string' || !window ||
       typeof bundleId !== 'string' || !bundleId || args.pid !== pid || args.window !== window ||
       Reflect.ownKeys(args).some(key => key !== 'pid' && key !== 'window')) throw Error(changed);
-  const target = applicationNameInRequest(text, bundleId, typeof app === 'string' ? app : bundleId);
+  const target = boundPlan ? bundleId : applicationNameInRequest(text, bundleId, typeof app === 'string' ? app : bundleId);
   if (!target) throw Error('请明确要使用的运算应用。');
-  const plan = desktopPlan(text, target, typeof title === 'string' ? title : undefined, expectedDisplay);
+  const plan = boundPlan ?? desktopPlan(text, target, typeof title === 'string' ? title : undefined, expectedDisplay);
   const calculation = plan.calculation;
   if (!calculation) throw Error('没有可核对的算式，未输入。');
   const checkWindow = (view: Fields, active: boolean) => {

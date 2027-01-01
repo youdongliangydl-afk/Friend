@@ -17,6 +17,8 @@ import type { nativeWindow } from '../src/pi/doro-native';
 import { freefallRevision } from '../src/pi/freefall';
 import { PiHost } from '../src/pi/host';
 import { PersonalVoiceService } from '../src/pi/personal-voice-service';
+import type { VoiceDispatch } from '../src/pi/voice-intent';
+import { voiceFixture } from './voice-model-fixture';
 
 // Exercise the actual SDK session, tool schema, subprocess and Host dispatch.
 // Both the model and the native window below are deterministic test doubles.
@@ -147,7 +149,7 @@ function syntheticDesktop() {
   return { ax, events, state, notebook };
 }
 
-async function fixture(t: TestContext, decide: (request: Request) => Call | string) {
+async function fixture(t: TestContext, decide: (request: Request, turn: number) => Call | string, bound = false) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'friend-voice-task-')));
   const worker = join(root, 'worker.mjs');
   const trace: string[] = [];
@@ -162,7 +164,7 @@ async function fixture(t: TestContext, decide: (request: Request) => Call | stri
     let choice: Call | string;
     try {
       assert.ok(++calls <= 24);
-      choice = decide(body);
+      choice = decide(body, model.inputs.length);
       if (typeof choice !== 'string') {
         const { name } = choice;
         assert.ok(body.tools?.some(tool => tool.function.name === name), 'Worker did not offer ' + name);
@@ -217,11 +219,15 @@ async function fixture(t: TestContext, decide: (request: Request) => Call | stri
     WHERE h.sid=? AND h.entry_id=? AND h.request_id LIKE 'voice-%'
       AND h.phase='received' AND c.state='consumed' LIMIT 2`);
   let emit!: (e: ContinuousAudioEvent) => void;
+  const model = voiceFixture();
   const voice = new PersonalVoiceService({
+    interpret: model.interpret, actionTurn: async () => undefined,
     allowed: id => id === ownerId, startAllowed: () => true,
     allowSensitive: id => mac.policy(id).allowSensitive === true,
-    endVoiceDesktop: (id, turns) => manager.endVoiceDesktop(id, turns),
-    takeOver: (id, text) => mac.takeOverFreefall(id, text),
+    // In the restricted harness there is no call resolver. Supply an identity
+    // on release exactly when the manager also receives one on admission.
+    endVoiceDesktop: (id, turns, call, stopOnly) => manager.endVoiceDesktop(id, turns, bound ? call : undefined, stopOnly),
+    takeOver: id => mac.takeOverFreefall(id),
     device: callback => {
       emit = callback;
       return { start: async () => {}, resume: async () => {}, mute() {}, close() {}, finish: async () => {},
@@ -229,7 +235,7 @@ async function fixture(t: TestContext, decide: (request: Request) => Call | stri
     },
     send: turn => {
       try {
-        companion.send(ownerId, turn.requestId, turn.text, () => manager.voiceInput(turn));
+        companion.send(ownerId, turn.requestId, turn.text, () => manager.voiceInput(turn), {voice:true});
       } catch (e) { error = e; throw e; }
     },
     emit: e => { if (e.type === 'accepted') requests.push(e.requestId); },
@@ -239,6 +245,7 @@ async function fixture(t: TestContext, decide: (request: Request) => Call | stri
       return rows.length === 1 ? { ...m, personalTurn: { kind: 'user' as const, requestId: String(rows[0].request_id) } } : m;
     }),
   }, 10);
+  if (bound) manager.currentVoiceCall = (id, request) => voice.currentCall(id, request);
   mac.setFreefallPrivacyHandler(id => {
     companion.suspendSensing();
     return voice.privateStep(id);
@@ -275,18 +282,27 @@ async function fixture(t: TestContext, decide: (request: Request) => Call | stri
     }
   }
   let noteReads = 0;
-  async function say(text: string) {
+  async function say(text: string, args: Record<string, unknown>) {
+    const plan: VoiceDispatch = {kind:'task',route:'desktop',args};
+    model.push(plan);
     noteReads = computer.notebook.reads;
     const n = requests.length, before = calls;
     emit({ type: 'speech' });
     emit({ type: 'partial', text });
     await wait(20);
     assert.equal(requests.length, n);
+    assert.equal(model.inputs.length, n);
     assert.equal(calls, before);
     const event = { type: 'final', id: randomUUID(), text } as const;
     emit(event);
     emit(event);
     await until(() => requests.length === n + 1);
+    assert.equal(model.inputs.length, n + 1);
+    assert.equal(model.inputs[n].ownerId, ownerId);
+    assert.equal(model.inputs[n].callId, model.inputs[0].callId);
+    if (bound) assert.equal(manager.currentVoiceCall?.(ownerId, requests[n]), model.inputs[n].callId);
+    assert.deepEqual(model.inputs[n].segments, [text]);
+    assert.equal(model.inputs[n].utterance, text);
   }
   async function pending() {
     await until(() => !!mac.freefall.view(ownerId) || (calls > 0 && owner.status === 'idle'));
@@ -349,8 +365,9 @@ async function fixture(t: TestContext, decide: (request: Request) => Call | stri
 function clickModel({ messages }: Request): Call | string {
   const last = messages.at(-1)!;
   const input = messages.findLast(m => m.role === 'user');
-  const digit = JSON.stringify(input?.content ?? '').match(/【语音转写】(?:在计算器点击数字|再点)\s*(\d)/u)?.[1];
-  assert.ok(digit);
+  assert.ok(input);
+  const text = typeof input.content === 'string' ? input.content : input.content.map(part => part.text).join('');
+  assert.ok(text.includes('【语音转写】'));
   if (last.role === 'user') return inspect;
   assert.equal(last.role, 'tool');
   if (!last.content.startsWith('{')) {
@@ -373,14 +390,25 @@ function clickModel({ messages }: Request): Call | string {
     return '已核对显示值 ' + value + '。';
   }
   const { pid, window } = result;
-  const key = result.elements.find((e: { label: string }) => e.label === digit);
+  // Bind the worker's simulated selection to a unique currently available
+  // control in the actual user message, never a fixed coordinate or ID.
+  const candidates = result.elements.filter((e:{canPress:boolean;label:string}) => e.canPress && text.includes(e.label));
+  assert.equal(candidates.length, 1);
+  const [key] = candidates;
   const action = result.inputMode === 'needsForeground' ? { action: 'bringToFront' } : { action: 'click', x: key.x, y: key.y };
   return { name: 'mac_input', args: { pid, window, ...action } };
 }
 
+// Simulate only the interpretation tool arguments. Host and native test
+// adapter must independently resolve the target, calculate and read it back.
+const firstClick = {operation:'operate',app:app.name,steps:[{kind:'click',input:'3'}]};
+const multiply = {operation:'calculate',app:app.name,calculation:{left:120,operator:'×',right:36,unit:'元'}};
+const split = (right:number) => ({operation:'calculate',followup:true,
+  calculation:{left:'total',operator:'÷',right,share:'组'}});
+
 test('Personal voice via Pi worker: one scoped foreground click and same-window readback (synthetic)', async t => {
   const f = await fixture(t, clickModel);
-  await f.say('在计算器点击数字 3');
+  await f.say('在计算器点击数字 3', firstClick);
   await f.confirm('freefallAllow');
   assert.equal(await f.finish(), '已核对显示值 3。');
   assert.equal(f.requests.length, 1);
@@ -389,14 +417,15 @@ test('Personal voice via Pi worker: one scoped foreground click and same-window 
   assert.deepEqual(f.trace.slice(0, -1), ['mac_inspect', 'mac_input', 'mac_inspect', 'mac_input', 'mac_inspect']);
 });
 
-test('Only a new turn may reuse a spoken task grant, which ends with the call (synthetic)', async t => {
-  const f = await fixture(t, clickModel);
-  await f.say('在计算器点击数字 3');
+for (const bound of [false,true])
+test('Only a new turn may reuse a spoken task grant, which ends with the call (synthetic, bound=' + bound + ')', async t => {
+  const f = await fixture(t, clickModel, bound);
+  await f.say('在计算器点击数字 3', firstClick);
   await f.confirm('freefallAllow', true);
   assert.equal(await f.finish(), '已核对显示值 3。');
   const grant = f.grant();
   assert.ok(grant);
-  await f.say('再点 4');
+  await f.say('再点 4', {operation:'operate',followup:true,steps:[{kind:'click',input:'4'}]});
   assert.equal(await f.finish(), '已核对显示值 34。');
   assert.equal(f.state.posts, '34');
   assert.equal(f.grant()?.token, grant.token);
@@ -406,14 +435,14 @@ test('Only a new turn may reuse a spoken task grant, which ends with the call (s
 
 test('Personal voice cancellation reaches the worker before any controls or input (synthetic)', async t => {
   const f = await fixture(t, clickModel);
-  await f.say('在计算器点击数字 3');
+  await f.say('在计算器点击数字 3', firstClick);
   await f.confirm('freefallStop');
   assert.equal(await f.finish(), '未操作。');
   assert.equal(f.state.posts, '');
   assert.deepEqual(f.state.reads, []);
 });
 
-function budgetModel({ messages }: Request): Call | string {
+function budgetModel({ messages }: Request, turn: number): Call | string {
   const last = messages.at(-1)!;
   if (last.role === 'user') {
     const facts = messages.at(-2)!.content;
@@ -425,7 +454,7 @@ function budgetModel({ messages }: Request): Call | string {
       const { title, text, account, folder, action } = record.note;
       return { name: 'mac_note', args: { bundleId: notes.bundleId, action, title, text, account, folder } };
     }
-    if (/平摊/u.test(JSON.stringify(last.content))) {
+    if (turn === 2) {
       assert.equal(record?.calculator?.expectedDisplay, 4320);
       assert.equal(record?.verified[0].value, 4320);
     }
@@ -459,17 +488,17 @@ function budgetModel({ messages }: Request): Call | string {
 
 test('Personal voice keeps verified operands and window across arithmetic follow-ups (synthetic)', async t => {
   const f = await fixture(t, budgetModel);
-  await f.say('用计算器算一下，120份物料，每份36元，一共多少钱？');
+  await f.say('用计算器算一下，120份物料，每份36元，一共多少钱？', multiply);
   await f.confirm('freefallAllow', true);
   assert.equal(await f.finish(), '同窗读数 4320 元。');
   assert.equal(f.state.posts, '120×36=');
   const consent = f.grant();
   assert.ok(consent);
-  await f.say('那四组平摊呢？');
+  await f.say('那四组平摊呢？', split(4));
   assert.equal(await f.finish(), '同窗读数 1080 元。');
   assert.equal(f.state.posts, '120×36=÷4=');
   assert.equal(f.grant()?.token, consent.token);
-  await f.say('分三组……等等，六组。');
+  await f.say('分三组……等等，六组。', split(6));
   assert.equal(await f.finish(), '同窗读数 720 元。');
   assert.equal(f.state.posts, '120×36=÷4=4320÷6=');
   assert.equal(f.grant()?.token, consent.token);
@@ -477,26 +506,26 @@ test('Personal voice keeps verified operands and window across arithmetic follow
 
 test('Voice across apps: disambiguate, append once, recover missing readback without replay (synthetic)', async t => {
   const f = await fixture(t, budgetModel);
-  await f.say('用计算器算一下，120份物料，每份36元，一共多少钱？');
+  await f.say('用计算器算一下，120份物料，每份36元，一共多少钱？', multiply);
   await f.confirm('freefallAllow', true);
   assert.equal(await f.finish(), '同窗读数 4320 元。');
-  await f.say('那四组平摊呢？');
+  await f.say('那四组平摊呢？', split(4));
   assert.equal(await f.finish(), '同窗读数 1080 元。');
   const { notebook } = f;
   const text = '总额 4,320 元\n每组分摊 1,080 元';
-  await f.say('把这两个数记到「校园活动」的预算备忘录里。');
+  await f.say('把这两个数记到「校园活动」的预算备忘录里。', {operation:'note',note:{action:'append',...note}});
   await f.approveNote(/校园活动.*预算备忘录/u, /查找/u, text);
   assert.equal(await f.finish(), '请指定账户。');
   assert.equal(notebook.writes, 0);
   assert.equal(f.grant(), undefined);
   notebook.failReadback = true;
-  await f.say('我的 Mac 那份');
+  await f.say('我的 Mac 那份', {operation:'note',followup:true,note:{action:'append',account:'我的 Mac'}});
   const scope = /我的 Mac.*校园活动.*预算备忘录/u;
   await f.approveNote(scope, /追加/u, text);
   assert.equal(await f.finish(), '追加结果待核对。');
   assert.equal(notebook.writes, 1);
   notebook.failReadback = false;
-  await f.say('再来一次。');
+  await f.say('再来一次。', {operation:'note',followup:true,note:{action:'check'}});
   await f.approveNote(scope, /仅核对/u, text);
   assert.equal(await f.finish(), '已核对原笔记。');
   assert.equal(notebook.writes, 1);
@@ -508,7 +537,7 @@ for (const fault of ['unchanged', 'other-window'] as const)
   test('No verified result or second click after ' + fault + ' readback (synthetic)', async t => {
     const f = await fixture(t, clickModel);
     f.state.readback = fault;
-    await f.say('在计算器点击数字 3');
+    await f.say('在计算器点击数字 3', firstClick);
     await f.confirm('freefallAllow');
     assert.equal(await f.finish(), '尚未核实。');
     assert.equal(f.state.posts, '3');
@@ -522,7 +551,7 @@ for (const screen of [false, true]) for (const sensitive of [false, true])
     const f = await fixture(t, clickModel);
     f.state.scene = 'sensitive';
     await f.switches(screen, sensitive);
-    await f.say('在计算器点击数字 3');
+    await f.say('在计算器点击数字 3', firstClick);
     await f.confirm('freefallAllow', true);
     if (sensitive) {
       assert.equal(await f.finish(), '已核对显示值 3。');
@@ -541,7 +570,7 @@ test('OS-protected target still stops with both preferences granted (synthetic)'
   const f = await fixture(t, clickModel);
   f.state.scene = 'protected';
   await f.switches(true, true);
-  await f.say('在计算器点击数字 3');
+  await f.say('在计算器点击数字 3', firstClick);
   await f.confirm('freefallAllow', true);
   await f.stopPrivate();
   assert.deepEqual(f.state.policyAtInput, [true]);

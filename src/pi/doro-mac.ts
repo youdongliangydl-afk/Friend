@@ -1,12 +1,13 @@
 import { isPerceptionRequest, ScreenPerception, type PerceptionModel } from './screen-perception';
 import { runMacNote, validateMacNote } from './mac-note';
+import type { VoiceDesktopPlan } from './freefall-voice';
 import { calculateDesktop, desktopDisplay, verifyDesktopDisplay } from './freefall-calculate';
 import { focusField, typedField, verifiedField, type FieldWrite } from './freefall-fields';
 import { arithmeticButton } from './freefall-arithmetic';
 import { desktopNotePlan, desktopPlan } from './freefall-plan';
 import { ComputerStopUnknown } from './computer-launch';
 import { FreefallConsent, stopDesktopIntent, allowedDesktopAction, applicationNameInRequest, namedApplication,
-  freefallStatus, freefallRevision, requireFreefall, safeDesktopControl } from './freefall';
+  matchesVoiceApp, voiceActionAllowed, voiceLaunchAllowed, voiceWindowPlan, freefallStatus, freefallRevision, requireFreefall, safeDesktopControl } from './freefall';
 import { randomInt } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { DoroFolder } from './doro-folder';
@@ -55,6 +56,7 @@ const labels: Record<string, string> = {
 type Stored = Pick<MacState, 'sharedDesktop' | 'policy' | 'paused' | 'lastAction'>;
 type DesktopTarget = { bundleId: string; pid: number; window: string; title?: string };
 export type DesktopRuntime = {
+  voicePlan?: VoiceDesktopPlan;
   taskId?: string;
   callId?: string;
   automatic?: boolean;
@@ -270,8 +272,8 @@ export class DoroMac {
     this.privacy = handler;
     this.freefall.setPrivacyHandler(handler);
   }
-  takeOverFreefall(owner: string, text: string) {
-    if (!this.allowed(owner) || !stopDesktopIntent(text)) return false;
+  takeOverFreefall(owner: string, text?: string) {
+    if (!this.allowed(owner) || (text !== undefined && !stopDesktopIntent(text))) return false;
     const reading = this.perception.stop(owner);
     const ticket = this.tickets.takeOver(owner);
     return this.freefall.takeOver(owner, true) || reading || ticket;
@@ -836,9 +838,17 @@ export class DoroMac {
     rejectGrants(args);
     const state = this.get(owner);
     const allowSensitive = state.policy.allowSensitive === true;
-    const reading = isPerceptionRequest(text, name, args);
+    const voicePlan = voice ? runtime.voicePlan : undefined;
+    if (voice && (!voicePlan || voicePlan.note !== runtime.note)) throw Error('本轮未核实电脑操作。');
+    const reading = voicePlan ? !!voicePlan.reading : isPerceptionRequest(text, name, args);
     const automatic = runtime.automatic === true;
-    try { allowedDesktopAction(text, name, args, allowSensitive, state.policy.screenPerception === true, reading, automatic); }
+    const apps = voicePlan && (voicePlan.steps.length ? voicePlan.steps.map(step => step.app ?? voicePlan.app) : [voicePlan.app]);
+    const named = (bundle: string, app: string) => apps
+      ? apps.some(value => matchesVoiceApp(value,bundle,app)) : namedApplication(text,bundle,app);
+    try {
+      if (voicePlan) voiceActionAllowed(voicePlan, name, args, automatic, allowSensitive, state.policy.screenPerception === true);
+      else allowedDesktopAction(text, name, args, allowSensitive, state.policy.screenPerception === true, reading, automatic);
+    }
     catch (error) {
       if (!reading && name !== 'mac_screenshot' && valid() && this.allowed(owner)) this.freefall.invalidate(owner);
       throw error;
@@ -860,7 +870,8 @@ export class DoroMac {
       // or release the current window before its result has been checked.
       const inTask = this.freefall.owns(request);
       if (inTask && !this.freefall.active(request)) throw Error('请先核对本次操作。');
-      if (typeof args.query !== 'string' || !args.query.trim() || !text.toLowerCase().includes(args.query.toLowerCase()))
+      if (typeof args.query !== 'string' || !args.query.trim() || !(apps
+          ? apps.some(value => value?.toLowerCase() === String(args.query).toLowerCase()) : text.toLowerCase().includes(args.query.toLowerCase())))
         throw Error('仅可查找本轮明确点名的应用，请使用原文中的名称。');
       const query = args.query;
       const metadataOnly = inTask || (reading && state.policy.control === 'off');
@@ -870,9 +881,9 @@ export class DoroMac {
         await this.call(owner, request, name, args, signal, current, false, binding) as { apps?: unknown };
       if (!current() || signal.aborted || (reading && screenEpoch !== this.screenEpoch)) throw Error('查找已停止。');
       const matches = Array.isArray(listed.apps) ? listed.apps.filter(item =>
-        namedApplication(text, String(item.bundleId), String(item.name))) : [];
+        named(String(item.bundleId), String(item.name))) : [];
       return { apps: metadataOnly ? matches.filter(item => item.running &&
-          namedApplication(query, String(item.bundleId), String(item.name)))
+          (voicePlan ? matchesVoiceApp : namedApplication)(query, String(item.bundleId), String(item.name)))
         .map(({ name, bundleId }) => ({ name, bundleId })) : matches };
     }
     if (runtime.note && name !== 'mac_note') throw Error('请只核对本人指定的笔记，不读取或操作其他内容。');
@@ -881,7 +892,7 @@ export class DoroMac {
     // Seeing the screen never implies permission to focus, launch or type.
     // Keep legacy, explicitly enabled current-window control reads unchanged.
     if (name === 'mac_screenshot' || (name === 'mac_inspect' && !existing &&
-        (runtime.model || state.policy.screenPerception || state.policy.control === 'off') && reading)) {
+        (voicePlan || runtime.model || state.policy.screenPerception || state.policy.control === 'off') && reading)) {
       if (this.busy || this.waiting || (this.foreground && this.foreground.request !== request) ||
           (this.lease && this.lease.request !== request && this.lease.valid() && this.now() - this.lease.at < 45000))
         throw Error('另一项电脑操作仍在核对目标，请稍后再看。');
@@ -890,15 +901,16 @@ export class DoroMac {
       const pinned = this.freefall.window(request);
       if (existing && (!pinned || this.target?.request !== request ||
           args.pid !== pinned.pid || args.window !== pinned.window)) throw Error('只能查看本次刚核实的目标窗口。');
+      if (voicePlan?.app && !bundle && !voicePlan.followup && name === 'mac_inspect') throw Error('请先核对本轮点名的应用。');
       if (bundle !== undefined && !existing) {
         if (typeof bundle !== 'string' || bundle.length > 255 || !/^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+$/.test(bundle))
           throw Error('请选择已安装的应用。');
         const apps = await this.ax('apps', { query: bundle }, signal);
         const matches = Array.isArray(apps.apps) ? apps.apps.filter(item => item.bundleId === bundle) : [];
         if (!current() || signal.aborted || matches.length !== 1 || !matches[0].running ||
-            !namedApplication(text, bundle, matches[0].name)) throw Error('未核实本轮点名的应用，请本人确认。');
+            !named(bundle, matches[0].name)) throw Error('未核实本轮点名的应用，请本人确认。');
       }
-      return this.perception.read({ owner, request, text, voice, entryId, name, args, signal,
+      return this.perception.read({ owner, request, text, voice, voicePlan, entryId, name, args, signal,
         valid: () => current() && this.screenEpoch === screenEpoch, model: runtime.model, policy: () => this.policy(owner),
         bundleId: typeof bundle === 'string' ? bundle : undefined,
         snapshot: existing && pinned ? { ...pinned, bundleId: existing.bundle, app: existing.app, bounds: this.target?.bounds } : undefined,
@@ -966,10 +978,10 @@ export class DoroMac {
         if (!current()) throw Error('授权已变化，操作已停止。');
         const apps = await this.ax('apps', { query: bundle }, signal);
         const matches = Array.isArray(apps.apps) ? apps.apps.filter(item => item.bundleId === bundle) : [];
-        if (matches.length !== 1 || typeof matches[0].name !== 'string' || !namedApplication(text, bundle, matches[0].name))
+        if (matches.length !== 1 || typeof matches[0].name !== 'string' || !named(bundle, matches[0].name))
           throw Error('应用与本轮点名目标不一致，或目标不唯一，请本人确认。');
         app = matches[0].name as string;
-        if (runtime.note?.app && !namedApplication(runtime.note.app, bundle, app))
+        if (runtime.note?.app && !(voicePlan ? matchesVoiceApp : namedApplication)(runtime.note.app, bundle, app))
           throw Error('该应用与原笔记目标不一致，请本人核对。');
         if (matches[0].running) {
           const pid = matches[0].pid;
@@ -986,7 +998,7 @@ export class DoroMac {
             if (preview.frontmost !== true || !target.title) throw Error('请本人指定唯一的当前文稿。');
             note = requestNote(target.title);
           }
-        } else if (name !== 'mac_focus' || !/启动|打开|运行|launch|open/iu.test(text)) {
+        } else if (name !== 'mac_focus' || !(voicePlan ? voiceLaunchAllowed(voicePlan,bundle,app) : /启动|打开|运行|launch|open/iu.test(text))) {
           throw Error('目标应用未运行。请先打开目标窗口，或明确要求启动该应用。');
         }
         if (note && target) target.id = JSON.stringify([note.account, note.folder, note.title]);
@@ -1003,7 +1015,7 @@ export class DoroMac {
     if (!current() || !app) throw Error('授权已变化，操作已停止。');
     if (name === 'mac_note' && !note) throw Error('未核实原笔记。');
     if (note) args = note;
-    const plan = note ? desktopNotePlan(note) :
+    const plan = note ? desktopNotePlan(note) : voicePlan ? voiceWindowPlan(voicePlan,bundle,app,target?.title ?? existing?.title) :
       desktopPlan(text, applicationNameInRequest(text, bundle, app) ?? app,
         target?.title ?? existing?.title, runtime.expectedTarget?.display, automatic && bundle === appIds.TextEdit);
     const calculator = bundle === appIds.Calculator;
@@ -1037,7 +1049,7 @@ export class DoroMac {
               valid, binding, entryId, runtime, consent) as Record<string, unknown>;
             combined.throwIfAborted();
             return reply;
-          }, runtime.expectedTarget?.display);
+          }, runtime.expectedTarget?.display, voicePlan ? plan : undefined);
           if (!live() || combined.aborted || !output.verified || output.pid !== pinned.pid ||
               output.window !== pinned.window || output.bundleId !== bundle || output.value !== plan.calculation.expected)
             throw Error('没有核实原窗口计算结果，请本人查看，禁止重放。');
@@ -1053,13 +1065,13 @@ export class DoroMac {
       let label: string | undefined;
       if (name === 'mac_input' && ['click', 'doubleClick', 'rightClick'].includes(String(args.action))) {
         const hits = this.target?.elements.filter(e => e.x === args.x && e.y === args.y && e.canPress);
-        if (!hits || hits.length !== 1 || !safeDesktopControl(hits[0].label, text, allowSensitive, automatic))
+        if (!hits || hits.length !== 1 || !safeDesktopControl(hits[0].label, text, allowSensitive, automatic, voicePlan ? plan : undefined))
           throw Error('目标控件无法核实，请本人在原窗口操作。');
         label = hits[0].label;
       }
       if (name === 'mac_press') {
         const button = this.target?.elements.find(e => e.id === args.element);
-        if (!button?.canPress || !safeDesktopControl(button.label, text, allowSensitive, automatic))
+        if (!button?.canPress || !safeDesktopControl(button.label, text, allowSensitive, automatic, voicePlan ? plan : undefined))
           throw Error('目标控件无法核实，请本人在原窗口操作。');
         label = button.label;
         name = 'mac_input';

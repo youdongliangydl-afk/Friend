@@ -10,7 +10,7 @@ import {
   type CompanionWindowReply, type CompanionWindowReference, type CompanionWindowView, type CompanionWindowVoiceCommand,
 } from './companion-window-contract';
 import type { PersonalCallViews } from './personal-call-views';
-import type { VoiceActionRequest, VoiceReference, VoiceSignal } from './personal-voice-contract';
+import { voicePrefix, type VoiceActionRequest, type VoiceReference, type VoiceSignal } from './personal-voice-contract';
 import type { Message } from './shared';
 import { overlayBounds, type OverlayDraft, type OverlayOperation } from './companion-window-contract';
 import type { FreefallSession, FreefallTicketPermission, VoiceAction } from './doro-mac-types';
@@ -28,7 +28,7 @@ export type CompanionWindowItem = {
 };
 export type CompanionWindowSend = {
   ownerId: string; requestId: string; text: string; voice: boolean; closing: boolean;
-  context?: CompanionWindowContext; attachments?: string[]; reference?: VoiceReference;
+  context?: CompanionWindowContext; attachments?: string[]; reference?: VoiceReference; dictationIds?: string[];
 };
 export type CompanionWindowOptions = {
   entry: string;
@@ -56,7 +56,8 @@ export type CompanionWindowOptions = {
   allowOperation?: (owner: string, token: string, rememberTicket?: true) => void | Promise<void>;
   allowPerception?: (owner: string, token: string) => void | Promise<void>;
   stopOperation?: (owner: string, token: string) => void | Promise<void>;
-  dictate?: (action: VoiceAction, current: () => boolean) => Promise<{text?:string}>;
+  dictate?: (action: VoiceAction, current: () => boolean) => Promise<{text?:string; dictationId?:string}>;
+  registerDictation?: (owner:string, text:string) => string | undefined;
   pasteImage?: (owner: string, data: Uint8Array, mime: string) => string;
   references: (owner: string, kind: ExternalChoiceKind) => readonly CompanionWindowItem[];
   pickFiles: (owner: string, parent: BrowserWindow) => Promise<string[]>;
@@ -77,7 +78,15 @@ type Reference = { view: CompanionWindowReference } & (
   | { kind: ExternalChoiceKind; key: string }
 );
 type Draft = { owner: string; text: string; generation: number; reference?: Exclude<Reference, { kind: 'window' }>;
-  files: {id:string; path:string}[] };
+  files: {id:string; path:string}[]; dictationIds?: string[]; offered?: Set<string> };
+const receiptLimit = 32;
+function receiptIds(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length <= receiptLimit && new Set(value).size === value.length &&
+    Array.from(value).every(id => typeof id === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id));
+}
+function sameReceipts(left: string[] = [], right: string[] = []) {
+  return left.length === right.length && left.every((id, index) => id === right[index]);
+}
 const textLabel = (value: string, max: number) => value.replace(/[\u0000-\u001f\u007f]/gu, ' ').trim().slice(0, max);
 const draftText = (value: unknown): value is string => typeof value === 'string' && value.length <= companionDraftLimit && !value.includes('\0');
 const expired = () => Error('悬浮窗或引用已变化，请重新选择。');
@@ -101,8 +110,10 @@ function commandInput(raw: unknown): CompanionWindowCommand {
   const keys = commandKeys[op as keyof typeof commandKeys];
   const extra = op === 'send' && Object.hasOwn(request, 'referenceId');
   const attachments = op === 'send' && Object.hasOwn(request, 'attachmentIds');
+  const receipts = (op === 'draft' || op === 'send') && Object.hasOwn(request, 'dictationIds');
   const rememberTicket = op === 'allowOperation' && Object.hasOwn(request, 'rememberTicket');
-  if (Object.keys(request).length !== keys.length + Number(extra) + Number(attachments) + Number(rememberTicket) ||
+  if (Object.keys(request).length !== keys.length + Number(extra) + Number(attachments) + Number(rememberTicket) + Number(receipts) ||
+      (receipts && !receiptIds(request.dictationIds)) ||
       !keys.every(key => Object.hasOwn(request, key)) || (rememberTicket && request.rememberTicket !== true) ||
       (op !== 'view' && !Number.isSafeInteger(request.generation)) ||
       (op === 'resize' && (!Number.isFinite(request.height) || !['editor','call','voice','compact'].includes(String(request.layout)))) ||
@@ -308,7 +319,10 @@ export class CompanionWindow {
     this.transfer = undefined;
     this.passive = passive;
     if (this.draft?.owner !== owner) this.draft = { owner, text: '', generation: scope.generation, files: [] };
-    else this.draft.generation = scope.generation;
+    else {
+      this.draft.generation = scope.generation;
+      this.draft.offered = undefined;
+    }
     this.reference = this.draft.reference;
     try {
       // Snapshot before constructing or showing a window that could change the active application.
@@ -398,6 +412,10 @@ export class CompanionWindow {
 
   changed(id?: string) {
     const scope = this.scope;
+    if (this.draft && this.draft.owner !== this.options.owner()) {
+      this.draft = undefined;
+      this.transfer = undefined;
+    }
     if (this.transferred && this.transferred.owner !== this.owner) this.transferred = undefined;
     const owner = this.owner;
     const operation = owner && this.options.operation?.(owner);
@@ -450,6 +468,8 @@ export class CompanionWindow {
       generation: this.generation, privacyRevision: this.privacyRevision, open: !!owner, owner, shortcut: this.shortcut ?? companionShortcut,
       ...(owner && this.options.appearance && { appearance: this.options.appearance() }),
       draft: owner && !quiet && this.draft?.owner === owner ? this.draft.text : '', reference: owner && !quiet ? this.reference?.view : undefined,
+      ...(owner && !quiet && this.draft?.owner === owner && this.draft.dictationIds?.length &&
+        {dictationIds: [...this.draft.dictationIds]}),
       operation, session, ticketPermission,
       attachments: owner && !quiet ? this.draft?.files.map(({id,path}) => ({id,title:basename(path)})) : undefined,
       messages: messages.slice(-12).map(message => ({ id: message.id, role: message.role,
@@ -501,6 +521,32 @@ export class CompanionWindow {
     return phase === 'private' || phase === 'checking';
   }
 
+  // The renderer may append only receipts issued for this editor. Edits to
+  // nonempty text cannot turn a dictated draft back into a keyboard command.
+  private offerDictation(scope: Scope, text: string, id: string) {
+    this.check(scope, true);
+    const draft = this.draft;
+    if (!draft || draft.generation !== scope.generation || this.restricted(scope.owner) ||
+        !receiptIds([id]) || draft.dictationIds?.includes(id) || draft.offered?.has(id) ||
+        (draft.dictationIds?.length ?? 0) + (draft.offered?.size ?? 0) >= receiptLimit) throw expired();
+    if (draft.text.length + (draft.text ? 1 : 0) + voicePrefix.length + text.length > companionDraftLimit)
+      throw Error('草稿过长，请先缩短已有内容。');
+    (draft.offered ??= new Set()).add(id);
+  }
+
+  private editDraft(draft: Draft, text: string, ids?: string[]) {
+    if (!text.trim()) {
+      draft.dictationIds = undefined;
+      draft.offered = undefined;
+    } else {
+      const bound = [...(draft.dictationIds ?? []), ...(draft.offered ?? [])];
+      if (ids?.length && !sameReceipts(ids, bound)) throw expired();
+      draft.dictationIds = bound.length ? bound : undefined;
+      draft.offered = undefined;
+    }
+    draft.text = text;
+  }
+
   cancelDictation() {
     const action = this.dictation;
     this.dictation = undefined;
@@ -525,7 +571,12 @@ export class CompanionWindow {
       win.isFocused() && !this.restricted(scope.owner);
     try {
       const result = await this.options.dictate(action, valid);
-      return valid() ? result : {};
+      if (!valid()) return {};
+      if (result.text) {
+        if (!result.dictationId) throw expired();
+        this.offerDictation(scope, result.text, result.dictationId);
+      }
+      return result;
     } finally { if (this.dictation === action) this.dictation = undefined; }
   }
 
@@ -534,7 +585,8 @@ export class CompanionWindow {
   acceptDraft(owner: string, ticket: string) {
     const pending = this.transfer;
     if (!pending || pending.view.ticket !== ticket || pending.view.owner !== owner || this.owner !== owner ||
-        this.restricted(owner) || this.scope || this.draft?.text !== pending.view.text) throw expired();
+        this.restricted(owner) || this.scope || this.draft?.text !== pending.view.text ||
+        !sameReceipts(this.draft.dictationIds, pending.view.dictationIds)) throw expired();
     if (pending.ref) {
       this.resolve(owner, pending.ref, false);
       this.transferred = {owner, ref: pending.ref};
@@ -613,9 +665,10 @@ export class CompanionWindow {
     const draft = this.draft;
     const files = draft?.files.map(file => file.id) ?? [];
     const draftReference = draft?.reference;
+    const dictationIds = !voice && draft?.dictationIds ? [...draft.dictationIds] : undefined;
     const revision = this.privacyRevision;
     const sameDraft = () => draft && draft === this.draft && draft.generation === scope.generation && draft.text === text &&
-      draft.files.length === files.length && draft.files.every((file, index) => file.id === files[index]);
+      sameReceipts(draft.dictationIds, dictationIds) && draft.files.length === files.length && draft.files.every((file, index) => file.id === files[index]);
     const sameWindow = () => scope === this.scope && !scope.abort.signal.aborted && this.visibleOwner() === scope.owner;
     const current = () => sameWindow() && revision === this.privacyRevision && !this.restricted(scope.owner) &&
       (voice || (!!sameDraft() && this.reference === ref));
@@ -627,10 +680,11 @@ export class CompanionWindow {
         if (draft) draft.reference = undefined;
         this.invalidateChoices();
       }
-      if (!voice && draft) { draft.text = ''; draft.files = []; draft.reference = undefined; }
+      if (!voice && draft) { this.editDraft(draft, ''); draft.files = []; draft.reference = undefined; }
       if (visible) this.emit('pi:companionWindowChanged');
     };
-    const pending = this.options.send({ ownerId: scope.owner, requestId, text, voice, closing, context, attachments, reference }, current);
+    const pending = this.options.send({ ownerId: scope.owner, requestId, text, voice, closing, context, attachments, reference,
+      ...(dictationIds && {dictationIds:[...dictationIds]}) }, current);
     if (pending) return pending.then(sent);
     sent();
   }
@@ -660,7 +714,7 @@ export class CompanionWindow {
     const scope = this.scope;
     if (action.op === 'draft' && this.draft?.generation === action.generation && this.draft.owner === this.owner &&
         !this.restricted(this.draft.owner) && !this.transfer) {
-      this.draft.text = action.text;
+      this.editDraft(this.draft, action.text, action.dictationIds);
       return { view: this.view(false) };
     }
     if (!scope || scope.generation !== action.generation) throw expired();
@@ -775,7 +829,8 @@ export class CompanionWindow {
         const text = this.draft!.text, attachments = this.draft!.files.map(f => f.path);
         if (text || attachments.length || ref) {
           this.resolve(scope.owner, ref, false);
-          this.transfer = { ref, view: {ticket:randomUUID(), owner:scope.owner, text, attachments, reference:ref?.view} };
+          this.transfer = { ref, view: {ticket:randomUUID(), owner:scope.owner, text, attachments, reference:ref?.view,
+            ...(this.draft!.dictationIds && {dictationIds:[...this.draft!.dictationIds]})} };
         }
         this.close();
         this.options.openMain(this.transfer?.view);
@@ -787,7 +842,8 @@ export class CompanionWindow {
         this.replaceReference();
         break;
       case 'send':
-        if (!win.isFocused() || this.isVoiceActive || scope.sending || this.draft?.text !== action.text)
+        if (!win.isFocused() || this.isVoiceActive || scope.sending || this.draft?.text !== action.text ||
+            !sameReceipts(this.draft.dictationIds, action.dictationIds))
           throw Error('草稿已变化，请核对后发送。');
         if (action.referenceId !== this.reference?.view.id ||
             ((action.attachmentIds || this.reference?.kind !== 'file') &&
@@ -870,18 +926,28 @@ export class CompanionWindow {
         input = { ...keys, op: raw.op }; break;
       default: throw Error('无效的悬浮窗语音操作。');
     }
-    try { return await this.options.calls.command('overlay',input,{
-      visible: () => this.scope===scope && this.visibleOwner()===scope.owner,
-      focused: () => !win.isDestroyed() && win.isFocused(),
-      starting: () => {
-        if (!selection) return;
-        if (selection!==this.reference) throw expired();
-        this.resolve(scope.owner,selection,true);
-        this.voiceReference={owner:scope.owner,ref:selection};
-      },
-      emit: signal => this.emit('pi:companionWindowVoiceEvent',signal),
-    }); }
-    catch (error) {
+    try {
+      const result = await this.options.calls.command('overlay',input,{
+        visible: () => this.scope===scope && this.visibleOwner()===scope.owner,
+        focused: () => !win.isDestroyed() && win.isFocused(),
+        starting: () => {
+          if (!selection) return;
+          if (selection!==this.reference) throw expired();
+          this.resolve(scope.owner,selection,true);
+          this.voiceReference={owner:scope.owner,ref:selection};
+        },
+        emit: signal => this.emit('pi:companionWindowVoiceEvent',signal),
+      });
+      if (input.op === 'manual' && result.draft) {
+        this.check(scope, true);
+        if (!win.isFocused() || this.restricted(scope.owner)) throw expired();
+        const dictationId = this.options.registerDictation?.(scope.owner, result.draft);
+        if (!dictationId) throw expired();
+        this.offerDictation(scope, result.draft, dictationId);
+        return {...result, dictationId};
+      }
+      return result;
+    } catch (error) {
       if (input.op === 'start' && !this.voice.active) this.voiceReference = undefined;
       throw error;
     }

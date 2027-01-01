@@ -3,6 +3,7 @@ import { lstatSync, realpathSync } from 'node:fs';
 import { basename, dirname, extname, join, relative, sep } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { WorkspaceFiles, FileWriteNotApplied, versionedFileIdentity } from '../tools/files';
+import type { VoiceDispatch } from './voice-intent';
 import type { PiCatalog } from './catalog';
 import type { RunnerEffects } from './runner-effects';
 import { effectSpec, effectDigest } from './tool-effect-contract';
@@ -74,17 +75,32 @@ type TrashContext = {
 };
 type TrashCandidate = { row: CopyRow; current(): boolean; valid(): void };
 
-export function requestsAutomaticCopyCleanup(input: string) {
-  const text = input.normalize('NFKC').trim().replace(/^【语音转写】\s*/u, '').replace(/[\s。.!！]+$/u, '');
-  return /^(?:请你?|帮我|麻烦(?:你)?)?\s*(?:把|将)?(?:这份|这个|那个|唯一的)?(?:旧副本|之前的副本)(?:移到|移入|移进|移动到|放到|放入|放进)(?:本机)?废纸篓(?:吧)?$/u.test(text);
+/** A voice route describes the requested outcome, never an authorization or a file.
+ * Only the host can identify a unique eligible sibling and check its grants. */
+export function copyCleanupRequest(input: string, voice: boolean, plan?: VoiceDispatch): 'review' | 'trashSingle' | undefined {
+  if (!voice) return keyboardCopyCleanup(input);
+  if (!plan || plan.kind === 'query' || plan.route !== 'fileCopies') return;
+  const args = plan.args;
+  if (!args || Array.isArray(args) || Object.keys(args).length !== 1 || !Object.hasOwn(args, 'op')) return;
+  if (args.op === 'review' || args.op === 'trashSingle') return args.op;
 }
 
-export function requestsCopyCleanup(text: string) {
-  // This admits a local review only. No wording is itself an approval.
-  if (requestsAutomaticCopyCleanup(text)) return true;
-  if (/不|别|勿|暂缓|取消|永久|彻底|清空|能否|是否|怎么|如何|[?？]|原件|原文件|共享|最新/u.test(text)) return false;
-  return /清理/u.test(text) || (/移走|删掉|删除|移到.{0,3}废纸篓/u.test(text) &&
-    /旧|副本|早期|以前|上次/u.test(text));
+// The keyboard command syntax is not a fallback for missing voice decisions.
+function keyboardCopyCleanup(text: string) {
+  const bare = text.normalize('NFKC').trim().replace(/^【语音转写】\s*/u, '').replace(/[\s。.!！]+$/u, '');
+  if (/^(?:请你?|帮我|麻烦(?:你)?)?\s*(?:把|将)?(?:这份|这个|那个|唯一的)?(?:旧副本|之前的副本)(?:移到|移入|移进|移动到|放到|放入|放进)(?:本机)?废纸篓(?:吧)?$/u.test(bare))
+    return 'trashSingle' as const;
+  if (/不|别|勿|暂缓|取消|永久|彻底|清空|能否|是否|怎么|如何|[?？]|原件|原文件|共享|最新/u.test(text)) return;
+  if (/清理/u.test(text) || (/移走|删掉|删除|移到.{0,3}废纸篓/u.test(text) &&
+    /旧|副本|早期|以前|上次/u.test(text))) return 'review' as const;
+}
+
+// The receipt table is created lazily on the first save. A call must not
+// create it or depend on a previous file operation.
+export function hasOlderPersonalCopies(db: DatabaseSync, owner: string): boolean {
+  return !!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='pi_personal_copies'").get() &&
+    !!db.prepare(`SELECT 1 FROM pi_personal_copies WHERE owner=? AND state='saved'
+      GROUP BY workspace,original HAVING count(*)>1 LIMIT 1`).get(owner);
 }
 
 /** A receipt is evidence of a copy, never a grant. No directory enumeration or filename inference. */

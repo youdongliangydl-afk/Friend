@@ -103,6 +103,8 @@ export interface DeliveryRevision extends DeliveryPlan {
   source: DeliverySource;
   requirement: string;
   initialGoal?: string;
+  /** Never reclassify an archived voice transcript as a keyboard instruction. */
+  initialVoice?: true;
   /** Bound to the user's request, not to the worker's self-reported testing. */
   requiresProjectTests?: boolean;
   members: DeliveryMember[];

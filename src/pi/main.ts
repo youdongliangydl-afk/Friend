@@ -18,7 +18,7 @@ import { executionApprovals } from './execution-approval';
 import { runWorkGit } from './work-git';
 import { TerminalTransition } from './terminal-transition';
 import { CompanionService } from './companion-service';
-import { outgoingReviewIntent, outgoingSendIntent, outgoingStatusIntent } from './companion-outgoing-dialogue';
+import { outgoingReviewIntent, outgoingStatusIntent } from './companion-outgoing-dialogue';
 import { dialogueDrafts } from './companion-outgoing-cards';
 import { appearanceValues, desktopPrefs } from './preferences';
 import { CompanionWindow, type CompanionWindowItem } from './companion-window';
@@ -42,7 +42,11 @@ import { recentChats } from './secretary-sources';
 import { workVoicePending, workVoiceDecide, workVoiceRevoke } from './execution-approval';
 import type { VoiceActionTurn, VoiceOutgoing, VoiceApprovalHost } from './personal-voice-service';
 import { PersonalCallViews } from './personal-call-views';
-import { ticketIntent } from './freefall-ticket';
+import type { VoiceInterpreter } from './voice-intent';
+import { DictationOrigins } from './dictation-origin';
+import type { VoiceGoal } from './voice-goal';
+import { hasOlderPersonalCopies } from './personal-file-copies';
+import { createVoiceModel } from './voice-model-host';
 import { ContinuousAudio } from './continuous-audio';
 import { DoroVoiceService, nativeWindow } from './doro-native';
 import {
@@ -199,7 +203,42 @@ function audioVisible() {
   return !closing && !quitWait && !screenLocked && !!win && !win.isDestroyed() && !win.webContents.isDestroyed() &&
     win.isVisible() && !win.isMinimized();
 }
+// Read only the current surface's conversation. An approval is isolated
+// from all chat history, including model answers and quoted material.
+const interpretVoice: VoiceInterpreter = async input => {
+  const {ownerId, surface, signal} = input;
+  if (!host || closing || screenLocked || suspended || signal.aborted) return;
+  const session = host.catalog.sessions.get(ownerId);
+  if (!session || (surface === 'personal' && ownerId !== liveOwner())) return;
+  const context: string[] = [];
+  const unchanged = surface === 'personal' && !input.pending && !input.editing && !input.manual ?
+    companion.voiceContextCurrent(ownerId,input.boundInvitation,input.reference?.matterId) : undefined;
+  if (!input.pending && !input.editing && !input.manual && input.scope !== 'locate' &&
+      (surface === 'work' || host.companionModelAllowed(session,session.profileId,['apps']))) {
+    const recent = host.view(ownerId).messages.filter(m => (m.role === 'user' || m.role === 'assistant') &&
+        !m.running && !m.error && !m.tool && !m.taskOrigin && !m.priorWorkspace && !m.personalDelivery &&
+        !m.companionRef && !m.materials?.length && !!m.text.trim()).slice(-4);
+    for (const m of recent) context.push(m.role + ': ' + m.text.slice(0,240));
+    if (surface === 'personal') {
+      context.push(...companion.voiceContext(ownerId,input.boundInvitation));
+      const titles = coordinator.manager.list().filter(t => !t.takeover && ['running','waiting','review'].includes(t.status))
+        .slice(0,6).map(t => t.title.slice(0,80));
+      if (titles.length) context.push('当前任务名称 ' + JSON.stringify(titles));
+    }
+  }
+  const {boundInvitation: _bound, ...request} = input;
+  const fileCopies = surface === 'personal' && !input.pending && host.companionModelAllowed(session,session.profileId,['apps']) &&
+    hasOlderPersonalCopies(host.catalog.db,ownerId);
+  const result = await createVoiceModel(host)({...request, context, fileCopies});
+  if (!result || signal.aborted || closing || screenLocked || suspended) return;
+  if (unchanged && (result.kind === 'outgoingReview' || result.kind === 'outgoingCancel' ||
+      ('route' in result && (['watch','matter','invitation','outgoing','roster'].includes(result.route) ||
+        result.route === 'desktop' && result.args?.draft))) && !unchanged()) return;
+  return result;
+};
 const workCalls:WorkVoiceService = new WorkVoiceService({
+  interpret: interpretVoice,
+  queue:(id,requestId)=>host.catalog.queue(id).find(row=>row.id===requestId),
   available:()=>!overlay?.isDictating && audioVisible() && !!win?.isFocused() && !calls.active && !doroVoice.active && !privateOperation(),
   current:(id,workspace)=>{
     if (!audioVisible() || !coordinator || switching.has(id) || desktop.busy(id) ||
@@ -211,7 +250,7 @@ const workCalls:WorkVoiceService = new WorkVoiceService({
     const query=kind==='query';
     host.send({type:'send',id,requestId,mode:query?'followUp':'steer',text:voicePrefix+text},
       query ? '本轮为语音答疑，仅根据现有资料回答。不得修改要求、执行命令、写文件、控制电脑或使用外部服务。' :
-        '用户已核对本次语音调整。沿用原工作区和要求。修改、命令仍需本人逐次批准，不得扩大权限。');
+        '用户已核对本次语音调整。沿用原工作区、工具范围和审批策略，不得扩大权限。');
     suggestions.clear(id);
   },
   receipt:(id,request)=>readWorkVoiceReceipt(host,id,request),
@@ -252,11 +291,10 @@ const voiceApproval:VoiceApprovalHost={
   revoke:scope=>workVoiceRevoke(host,scope),
 };
 const voiceOutgoing:VoiceOutgoing={
-  intent:outgoingReviewIntent,
-  async review(owner,current,text){
+  async review(owner,current,send){
     const available=()=>current() && !screenLocked && !suspended && owner===liveOwner() && !privateOperation();
     if(!available())throw Error('通话状态已变化。');
-    const result=await companion.reviewOutgoing(owner,available,outgoingSendIntent(text));
+    const result=await companion.reviewOutgoing(owner,available,send);
     if(available())openFromMenu('assistant');
     return result;
   },
@@ -270,30 +308,31 @@ function currentPersonalCall(owner:string,requestId:string) {
 function announcePersonalCall(owner:string,callId:string,receiptId:string,text:string) {
   return calls.announce(owner,callId,receiptId,text);
 }
-const voiceActionTurn:VoiceActionTurn=async({ownerId,callId,requestId,text,reference,signal,valid,recheckValid,invitation})=>{
+const voiceActionTurn:VoiceActionTurn=async({ownerId,callId,requestId,text,reference,signal,valid,recheckValid,invitation,intent})=>{
   const current=()=>valid()&&personalActionAvailable(ownerId);
   if(!current())return '本轮已停止。';
-  const result=await companion.actionTurn(ownerId,text,requestId,current,reference.matterId,true,invitation);
-  if(!current())return '本轮已停止。';
-  if(result!==undefined||invitation||!ticketIntent(text))return result;
+  if (intent.kind === 'query' || intent.route !== 'ticket')
+    return companion.actionTurn(ownerId,text,requestId,current,reference.matterId,true,invitation,intent);
+  if (invitation) return '本轮已停止。';
   const unavailable='当前票务窗口不可查看。';
   if(hiddenTest||reference.matterId||reference.taskId||reference.fileRef)return unavailable;
   const binding=coordinator.manager.ticketVoiceBinding(ownerId);
   if(!binding)return unavailable;
   const sameRoute=()=>personalActionAvailable(ownerId)&&coordinator.manager.ticketVoiceBinding(ownerId)===binding;
   const ticketCurrent=()=>valid()&&sameRoute();
-  const ticket=await coordinator.manager.mac.ticketVoice({ownerId,callId,requestId,text,signal,valid:ticketCurrent,
+  const ticket=await coordinator.manager.mac.ticketVoice({ownerId,callId,requestId,text,intent,signal,valid:ticketCurrent,
     recheckValid:()=>recheckValid()&&sameRoute(),local:true,automatic:companion.automatic(ownerId)});
   return ticketCurrent()?ticket?.text??unavailable:'本轮已停止。';
 };
 const personalCalls = new PersonalCallViews({
+  interpret:interpretVoice,
   allowed: owner => !closing && !quitWait && !screenLocked && !suspended && !!coordinator && owner===liveOwner(),
   blocked: () => workCalls.active || doroVoice.active || !!overlay?.isDictating || privateOperation(),
   ended: () => overlay?.clearVoiceReference(),
   approval:voiceApproval, endVoiceDesktop, actionTurn:voiceActionTurn, outgoing:voiceOutgoing, allowSensitive:voiceAllowSensitive,
-  takeOver:(owner,text)=>{
+  takeOver:owner=>{
     const mac=coordinator.manager.mac;
-    const stopped = 'takeOverFreefall' in mac && typeof mac.takeOverFreefall==='function' && mac.takeOverFreefall(owner,text)===true;
+    const stopped = 'takeOverFreefall' in mac && typeof mac.takeOverFreefall==='function' && mac.takeOverFreefall(owner)===true;
     if (stopped) workDesk?.pauseWindow(owner);
     return stopped;
   },
@@ -303,7 +342,7 @@ const personalCalls = new PersonalCallViews({
   verifyInvitation:(owner,target)=>companion.verifyVoiceInvitation(owner,target),
   send: turn=>{
     const chip = overlay?.consumeVoiceContext(turn.ownerId);
-    companion.send(turn.ownerId,turn.requestId,turn.text,()=>coordinator.manager.voiceInput(turn),chip?{chip}:undefined);
+    companion.send(turn.ownerId,turn.requestId,turn.text,()=>coordinator.manager.voiceInput(turn),{voice:true,chip});
     suggestions.clear(turn.ownerId);
   },
 });
@@ -371,6 +410,70 @@ function privateOperation() {
 function personalActionAvailable(owner:string) {
   return owner===liveOwner()&&!closing&&!quitWait&&!suspended&&!screenLocked&&!privateOperation();
 }
+const dictations = new DictationOrigins(owner => {
+  if (!personalActionAvailable(owner)) return;
+  const s = host.catalog.sessions.get(owner);
+  if (!s || s.archived) return;
+  return JSON.stringify([owner,s.workspace,s.delegationRoot,s.profileId,s.model,s.effectEpoch]);
+});
+
+async function recordedDictation(action:import('./doro-mac-types').VoiceAction, valid:()=>boolean) {
+  const result=await doroVoice.change(action,valid);
+  if (!result.text || !valid()) return {};
+  const dictationId=dictations.issue(action.ownerId,result.text);
+  return dictationId ? {text:result.text,dictationId} : {};
+}
+
+type EditedVoice = Extract<Action,{type:'send'}>;
+function sendDictation(input:EditedVoice, current:()=>boolean, fromOverlay=false,
+                        chip?:import('./companion-window').CompanionWindowContext) {
+  const {id:owner,dictationIds,text,companionRef,materialToken}=input;
+  const plain = !chip && !input.conversationRefs && !materialToken && !input.replyTo && !input.supply &&
+    !input.taskId && !input.fileRef && !input.attachments?.length && !input.workExecution && !input.waitSummary && !input.deliveryEdit;
+  const goal = plain && !fromOverlay && !input.matterId && (!companionRef || companionRef.kind==='goal');
+  const goalCurrent = () => !companionRef || companionRef.kind!=='goal' ||
+    companion.goals.get(owner,companionRef.id)?.version===companionRef.version;
+  const restored = input.restoredDictation === true;
+  const sessionScope=host.catalog.sessions.get(owner);
+  const ready=()=>current() && goalCurrent() && !!sessionScope && host.catalog.sessions.get(owner)===sessionScope;
+  const submit=async(valid:()=>boolean)=>{
+    if (!valid()) throw Error('本次听写已失效。');
+    const requestId='voice-'+randomUUID();
+    const intent=await interpretVoice({surface:'personal',ownerId:owner,callId:requestId,
+      dictated:true,goalBound:goal ? !!companionRef : undefined,utterance:text,
+      reference:{matterId:input.matterId,taskId:input.taskId,fileRef:input.fileRef},
+      signal:AbortSignal.timeout(30_000)});
+    if (!valid() || !intent || (intent.kind!=='query' && intent.kind!=='task') || intent.finish)
+      throw Error('请核对本次听写。');
+    if (intent.kind==='task') {
+      if (intent.route==='goal') {
+        const voiceGoal=intent.args as VoiceGoal;
+        if (!goal || !voiceGoal || (voiceGoal.operation==='change')!==!!companionRef) throw Error('请核对当前目标。');
+        return {id:owner,voiceGoal};
+      }
+      if (restored && intent.route!=='agent' && !(intent.route==='outgoing' &&
+          (intent.args?.op==='draft' || intent.args?.op==='revise'))) throw Error('请核对本次听写。');
+      if ((!plain || companionRef) && intent.route!=='agent') throw Error('请核对当前引用。');
+      if (intent.route==='outgoing' && intent.args?.op==='direct' ||
+          intent.route==='invitation' && intent.args?.delivery==='send') throw Error('请核对收件人和内容。');
+      if (intent.route==='ticket') throw Error('请在语音通话中核对。');
+      if (plain && !companionRef) {
+        const result=await companion.actionTurn(owner,text,requestId,valid,input.matterId,true,undefined,intent);
+        if (result!==undefined) { suggestions.clear(owner); return {id:owner}; }
+      }
+    }
+    if (!valid()) throw Error('原对话已切换');
+    const {dictationIds:_ids,restoredDictation:_restored,...clean}=input;
+    companion.send(owner,requestId,text,()=>coordinator.manager.dictatedInput({...clean,requestId},intent),
+      {voice:true,chip,ref:companionRef,materialToken,allowPreference:false});
+    suggestions.clear(owner);
+    return {id:owner};
+  };
+  // A restored marker only narrows the path. It cannot restore a recording,
+  // a grant, a previous user's confirmation or the old call.
+  if (restored && !dictationIds) return submit(ready);
+  return dictations.submit(owner,dictationIds??[],ready,submit);
+}
 function endOverlay() {
   overlay?.close();
   if(companion && liveOwner())companion.outgoing.clearDraft(liveOwner()!);
@@ -390,6 +493,7 @@ function attachCompanion() {
   };
   companion=new CompanionService(host,coordinator.manager,{
     afterClear:owner=>{
+      dictations.clear();
       workDesk?.clear(owner);
       captures.forget(owner);draftAttachments.forget(owner);suggestions.clear(owner);host.curation?.forget(owner);
       overlay.clearDrafts();changed(owner);
@@ -466,12 +570,14 @@ function attachCompanion() {
     owner:liveOwner,preferences:()=>companion.prefs(),messages:id=>host.view(id).messages,
     appearance:()=>appearanceValues(desktopPrefs(settings.get())),
     send:(turn,scopeCurrent)=>{
+      // Both call views submit through PersonalCallViews. This bridge is
+      // reserved for the ordinary text composer, never an audio authority.
+      if (turn.voice) throw Error('通话已变化');
       const {ownerId,requestId,text,reference={},attachments}=turn;
       if(attachments?.some(p=>!host.selectionCurrent?.(ownerId,p)))throw Error('请重新选择已变化的文件。');
       const send=()=>{
         companion.send(ownerId,requestId,text,()=>{
-          if(turn.voice)coordinator.manager.voiceInput({...turn,reference});
-          else coordinator.manager.input({type:'send',id:ownerId,requestId,personalChat:true,text,attachments,mode:'followUp',...reference});
+          coordinator.manager.input({type:'send',id:ownerId,requestId,personalChat:true,text,attachments,mode:'followUp',...reference});
           suggestions.clear(ownerId);
         },{chip:turn.context,allowPreference:!turn.voice&&!attachments?.length&&!reference.matterId});
         // Sending is confirmed only in the owner's main conversation.
@@ -480,6 +586,9 @@ function attachCompanion() {
           openFromMenu('assistant');
       };
       const current=()=>personalActionAvailable(ownerId)&&scopeCurrent?.()!==false;
+      if (turn.dictationIds!==undefined)
+        return sendDictation({type:'send',id:ownerId,personalChat:true,text,attachments,mode:'followUp',
+          dictationIds:turn.dictationIds,...reference}, current,true,turn.context).then(()=>{});
       if(!turn.voice&&!turn.context&&!attachments?.length&&!reference.taskId&&!reference.fileRef&&current())
         return companion.actionTurn(ownerId,text,requestId,current,reference.matterId).then(result=>{
           if(result!==undefined){
@@ -554,7 +663,8 @@ function attachCompanion() {
         activity.phase === 'active' || activity.phase === 'confirm' ? 'freefallStop' : 'freefallDismiss');
       if (activity.phase === 'private' || activity.phase === 'checking') calls.close();
     },
-    dictate:(action, current)=>doroVoice.change(action, () => current() && !privateOperation()),
+    dictate:(action,current)=>recordedDictation(action,()=>current() && !privateOperation()),
+    registerDictation:(owner,text)=>dictations.issue(owner,text),
     pasteImage:(owner,data,mime)=>pastePicture(captures,draftAttachments,owner,data,mime),
     pickFiles:async(id,parent)=>{
       const token=host.draftMaterials.scope(host.catalog.get(id),true);
@@ -906,7 +1016,7 @@ function canReadAssignment(taskId: string, sessionId: string) {
 
 async function act(
   a: Action,
-): Promise<{ id?: string; message?: string; models?: string[]; text?: string; mcp?: McpServerStatus[]; review?: McpReview }> {
+): Promise<{ id?: string; voiceGoal?:VoiceGoal; message?: string; models?: string[]; text?: string; mcp?: McpServerStatus[]; review?: McpReview }> {
   if (!a || typeof a !== 'object') throw Error('无效的操作');
   if ('id' in a && typeof a.id === 'string' && a.type !== 'agentProfile' && host.catalog.sessions.has(a.id)) {
     const session = host.catalog.get(a.id);
@@ -1137,6 +1247,12 @@ async function act(
         const selected = overlayReference ? overlay.mainReference(owner,overlayReference) : undefined;
         const input = {...rest,requestId,...selected?.reference};
         const current=()=>personalActionAvailable(owner);
+        if (a.dictationIds!==undefined || a.restoredDictation===true) {
+          if (!a.personalChat) throw Error('本次听写已失效。');
+          const reply=await sendDictation(input,current,false,selected?.context);
+          if (overlayReference) overlay.releaseReference(owner,overlayReference);
+          return reply;
+        }
         if(a.personalChat&&!selected&&!a.conversationRefs&&!a.companionRef&&!a.materialToken&&!a.replyTo&&!a.supply&&
            !a.taskId&&!a.fileRef&&!a.attachments?.length&&!a.workExecution&&!a.waitSummary&&!a.deliveryEdit&&current()){
           const result=await companion.actionTurn(owner,a.text,requestId,current,a.matterId);
@@ -1690,14 +1806,20 @@ function register() {
     await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone');
   });
   on('workVoice', (a:import('./work-voice-contract').WorkVoiceRequest) => workCalls.command(a));
-  on('personalVoice', (a: import('./personal-voice-contract').VoiceActionRequest) => {
+  on('personalVoice', async (a: import('./personal-voice-contract').VoiceActionRequest) => {
     const parent = win;
-    return personalCalls.command('main',a,{
+    const result = await personalCalls.command('main',a,{
       visible:()=>!!parent && parent===win && !parent.isDestroyed() && !parent.webContents.isDestroyed() &&
         parent.isVisible() && !parent.isMinimized(),
       focused:()=>!!parent && !parent.isDestroyed() && parent.isFocused(),
       emit:event=>parent?.webContents.send('pi:personalVoiceEvent',event),
     });
+    if (a.op==='manual' && result.draft) {
+      const dictationId=dictations.issue(a.ownerId,result.draft);
+      if (!dictationId) throw Error('本次听写已失效。');
+      return {...result,dictationId};
+    }
+    return result;
   });
   on('workDictation', (a: import('./doro-mac-types').VoiceAction, workspace: string) => {
     if (a.action !== 'start') return doroVoice.change(a, () => false);
@@ -1710,7 +1832,7 @@ function register() {
     return doroVoice.change(a, () => current() === identity);
   });
   on('doroVoice', (a: import('./doro-mac-types').VoiceAction) =>
-    calls.active || workCalls.active || overlay?.isDictating ? Promise.reject(Error('请先结束语音通话。')) : doroVoice.change(
+    calls.active || workCalls.active || overlay?.isDictating ? Promise.reject(Error('请先结束语音通话。')) : recordedDictation(
       a,
       () =>
         audioVisible() && !!win?.isFocused() && !privateOperation() &&
@@ -2827,7 +2949,7 @@ async function setup() {
       companionChanged();
       return callMuted;
     });
-  powerMonitor.on('lock-screen',()=>{screenLocked=true;answerVisuals?.cancelAll();endOverlay();companion.invalidate();companionChanged();workCalls.close();calls.close('锁屏已结束通话');doroVoice.cancel()});
+  powerMonitor.on('lock-screen',()=>{screenLocked=true;dictations.clear();answerVisuals?.cancelAll();endOverlay();companion.invalidate();companionChanged();workCalls.close();calls.close('锁屏已结束通话');doroVoice.cancel()});
   powerMonitor.on('lock-screen', () => {
     executionApprovals.clear();
     host.invalidateExecutionApprovals();

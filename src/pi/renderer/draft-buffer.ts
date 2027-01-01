@@ -1,5 +1,6 @@
 import type { Bridge, DraftSave, DraftSnapshot, QueueItem, Session } from '../shared';
 import type { WorkExecutionLink } from '../personal-board-contract';
+import { DictationDraft } from './dictation-draft';
 
 export const draftToken = (value: string) => value.startsWith('friend-attachment:');
 
@@ -16,6 +17,7 @@ export function draftScope(session: Session, link?: WorkExecutionLink) {
 }
 
 export interface PendingDraft {
+  draftDictated?: true;
   text: string;
   revision: number;
   opId?: string;
@@ -32,13 +34,19 @@ export function pendingDraft(value: unknown): PendingDraft | undefined {
 
 /** Only a cache stamped by the exact in-flight operation can replace its unsaved prefix.
  * Do not search by content. Two different queued messages can have identical text. */
-export function mergeDraftCache(remote: DraftSnapshot, local?: PendingDraft) {
+function mergedDraft(remote: DraftSnapshot, local?: PendingDraft) {
   if (local && remote.revision === local.revision + 1) {
     if (local.opId && local.opId === remote.opId && remote.appendAt !== undefined)
-      return [local.text, remote.draft.slice(remote.appendAt)].filter(Boolean).join('\n\n');
-    if (local.writing && local.writing === remote.editId) return local.text;
+      return {text:[local.text, remote.draft.slice(remote.appendAt)].filter(Boolean).join('\n\n'),
+        dictated:local.draftDictated===true || remote.draftDictated===true};
+    if (local.writing && local.writing === remote.editId)return {text:local.text,dictated:local.draftDictated===true};
   }
-  return local?.revision === remote.revision ? local.text : remote.draft;
+  return local?.revision===remote.revision ? {text:local.text,dictated:local.draftDictated===true} :
+    {text:remote.draft,dictated:remote.draftDictated===true};
+}
+
+export function mergeDraftCache(remote: DraftSnapshot, local?: PendingDraft) {
+  return mergedDraft(remote,local).text;
 }
 
 export interface DraftNotice {
@@ -48,6 +56,7 @@ export interface DraftNotice {
 }
 
 type BufferEvents = {
+  dictations?: DictationDraft;
   cache: (local?: PendingDraft) => void;
   update: (text: string, state: DraftNotice, recovered?: DraftSnapshot) => void;
   error: (error: unknown) => void;
@@ -62,6 +71,7 @@ export class DraftBuffer {
   // Never include it in the persisted draft or a send/restore operation.
   selection?: { start: number; end: number; direction: 'forward' | 'backward' | 'none'; scrollTop: number };
   private remote: DraftSnapshot;
+  private readonly dictations:DictationDraft;
   private state: DraftNotice = {};
   private opId?: string;
   private timer?: ReturnType<typeof setTimeout>;
@@ -82,7 +92,10 @@ export class DraftBuffer {
     local?: PendingDraft,
   ) {
     this.remote = remote;
-    this.text = mergeDraftCache(remote, local);
+    this.dictations=events.dictations ?? new DictationDraft();
+    const merged=mergedDraft(remote,local);
+    this.text=merged.text;
+    if(merged.dictated && !this.dictations.active)this.dictations.flagRestored();
     this.apply(remote, this.text, remote.opId ? '已取回到草稿' : undefined);
   }
 
@@ -99,6 +112,7 @@ export class DraftBuffer {
           status: 'current',
           revision: session.draftRevision ?? 0,
           draft: session.draft ?? '',
+          draftDictated:session.draftDictated,
           editId: session.draftEditId,
           attachments: [],
           missing: 0,
@@ -106,9 +120,14 @@ export class DraftBuffer {
     return () => new DraftBuffer(bridge, session.id, events, link, current, local);
   }
 
+  private source() {
+    return this.dictations.active ? {draftDictated:true as const} : {};
+  }
+
   private cache() {
     this.events.cache({
       text: this.text,
+      ...this.source(),
       revision: this.remote.revision,
       opId: this.opId,
       writing: this.writing?.id,
@@ -120,7 +139,8 @@ export class DraftBuffer {
     if (text !== this.text) this.selection = undefined;
     this.text = text;
     this.retain = remote.opId ? { attachments: remote.attachments, quote: !!remote.replyTo } : undefined;
-    const dirty = text !== remote.draft;
+    this.dictations.edit(text);
+    const dirty = text !== remote.draft || this.dictations.active!==(remote.draftDictated===true);
     this.state = {
       message: dirty && message ? '已取回并合并刚输入的内容，请核对后再发送。' : message,
       missing: remote.missing,
@@ -137,6 +157,7 @@ export class DraftBuffer {
   }
 
   edit(text: string) {
+    this.dictations.edit(text);
     if (text !== this.text) this.selection = undefined;
     this.text = text;
     if (!this.opId) this.state = { missing: this.state.missing };
@@ -163,6 +184,7 @@ export class DraftBuffer {
   }
 
   private conflict(remote: DraftSnapshot) {
+    if(remote.draftDictated===true)this.dictations.flagRestored();
     const text =
       this.text === this.remote.draft
         ? remote.draft
@@ -184,6 +206,7 @@ export class DraftBuffer {
     const input: DraftSave = {
       revision: this.remote.revision,
       draft: this.text,
+      ...this.source(),
       editId: crypto.randomUUID(),
       retain: this.retain,
     };
@@ -206,7 +229,7 @@ export class DraftBuffer {
             this.events.update(this.text, this.state, result);
           }
         }
-        if (this.text === input.draft && !this.opId) this.events.cache();
+        if (this.text === input.draft && this.dictations.active===(input.draftDictated===true) && !this.opId) this.events.cache();
         else this.cache();
       })
       .finally(() => {
@@ -235,6 +258,7 @@ export class DraftBuffer {
         ...(item.status === 'queued' && { withdraw: true as const }),
         draftRevision: this.remote.revision,
         draft: this.text,
+        ...this.source(),
       };
       this.cache();
       const timeout = new Promise<never>((_, reject) => {
@@ -252,6 +276,7 @@ export class DraftBuffer {
       this.opId = undefined;
       if (result.status !== 'restored' || result.opId !== opId) return this.conflict(result);
       const merged = mergeDraftCache(result, { text: this.text, revision: input.draftRevision, opId });
+      if(result.draftDictated===true && !this.dictations.active)this.dictations.flagRestored();
       this.apply(result, merged, '已取回到草稿');
     } catch (error) {
       if (this.closed) return;

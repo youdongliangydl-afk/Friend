@@ -23,6 +23,7 @@ export function deskTimeline(owner: string, messages: Message[], replies: WorkDe
     const id = 'desk-' + createHash('sha256').update(JSON.stringify([owner,request])).digest('hex');
     const voice = voiceTurnId(request);
     additions.push({id: id + '-user', at, role: 'user', text: (voice ? voicePrefix : '') + text,
+      ...(voice && {voiceInput:true as const}),
       ...(speech && voice && {personalTurn:{kind:'user' as const,requestId:request}})});
     additions.push({id, at, role:'assistant', text: summary,
       ...(speech ? (complete(reply) ? {finalAnswer:true as const} : {}) : {workDesk:reply})});

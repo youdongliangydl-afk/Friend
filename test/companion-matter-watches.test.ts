@@ -373,3 +373,21 @@ test('P09 服务入口仅查这次不建立持续访问，资料范围持久化�
   await run({op:'data',action:'delete',kinds:['matters'],ticket:preview.dataPreview!.ticket});
   assert.deepEqual((await run({op:'view'})).watches,[]);
 });
+
+test('037 spoken watches never infer thresholds or venue drafting again from titles after saving', async t=>{
+  const f=await fixture(t);
+  const title='帮我盯着报名人数，超过15人提醒我，起草场地询问。';
+  const first=f.watches.act(owner,{...create,title},{});
+  assert.equal(first.condition,undefined);
+  assert.deepEqual(f.view().voice,{});
+  assert.equal(f.watches.act(owner,{...create,title}).id,first.id);
+  const typed=f.watches.act(owner,{...create,anchor:'typed',title});
+  assert.equal(typed.condition?.threshold,15);
+  const condition={kind:'attendeeCount' as const,operator:'atLeast' as const,threshold:12};
+  const spoken=f.watches.act(owner,{...create,anchor:'corrected',title,condition},{});
+  f.watches.record(owner,spoken,[{sample:{kind:'lark',title:'报名表',key:'example',text:'已报名 13 人',at:start},reply:false}],[]);
+  assert.equal(f.view().result?.drafts.length,0);
+  const prepare=f.watches.act(owner,{...create,anchor:'by-instruction',title:'这事也帮我问问',condition},{venueDraft:true});
+  f.watches.record(owner,prepare,[{sample:{kind:'lark',title:'报名表',key:'example',text:'已报名 13 人',at:start},reply:false}],[]);
+  assert.equal(f.view().result?.drafts.length,1);
+});

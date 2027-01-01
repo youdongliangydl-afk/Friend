@@ -9,7 +9,7 @@ import type { VoiceSignal } from '../src/pi/personal-voice-contract';
 import { PersonalVoiceService } from '../src/pi/personal-voice-service';
 import type { WorkVoiceEvent, WorkVoiceStatus } from '../src/pi/work-voice-contract';
 import { WorkVoiceService } from '../src/pi/work-voice-service';
-import { routeWorkVoice } from '../src/pi/work-voice-policy';
+import { voiceFixture } from './voice-model-fixture';
 import { VoiceCaption } from '../src/pi/renderer/VoiceCaption';
 import { captionParts, captionPhrases } from '../src/pi/renderer/voice-caption';
 import { adjustmentReview, expiredConsent, voiceQueueText } from '../src/pi/renderer/voice-review';
@@ -50,14 +50,18 @@ test('only an explicit, unique total from this source sheet is pinned verbatim',
 
 test('the voice adjustment owns its editor, retains verbatim scope and blocks ambiguous or sensitive edits',()=>{
   const text='保留原有图例，只调整柱形图的色彩。';
-  const model={review:{turnId:'r',text},posting:false} as WorkCall;
+  const model={review:{turnId:'r',text,highlights:['只调整柱形图的色彩']},posting:false} as WorkCall;
   const html=render(h(WorkAdjustment,{model,name:'图表'}));
   assert.match(html,/<mark>只调整柱形图的色彩<\/mark>/);
   assert.doesNotMatch(html,/原草稿和附件单独保留|未发送/);
   assert.match(html,/发送调整/);
   assert.equal(adjustmentReview(text).words.map(w=>w.text).join(''),text);
-  for(const value of ['','只改这里。','把那个改一下','删除文件','能不能调大字号？','请不要调整布局。'])
-    assert.equal(adjustmentReview(value).blocked,true,value);
+  for(const value of ['','验证码是 123456','x'.repeat(5001)])assert.equal(adjustmentReview(value).blocked,true,value);
+  for(const value of ['只改这里。','把那个改一下','删除文件','能不能调大字号？','请不要调整布局。']){
+    const rejected={...model,review:{turnId:'r',text:value,blocked:true}} as WorkCall;
+    assert.match(render(h(WorkAdjustment,{model:rejected,name:'图表'})),/disabled="">发送调整/);
+  }
+  assert.equal(adjustmentReview(text,['不在原文']).words.some(w=>w.emphasis),false);
   assert.equal(adjustmentReview(text).blocked,false);
   assert.equal(expiredConsent('steer',{status:'idle'}),true);
   assert.equal(expiredConsent('steer',{status:'running'}),false);
@@ -85,7 +89,8 @@ test('long personal interim text shows the newest words, retains previous segmen
   const keys={ownerId:randomUUID(),token:randomUUID()};
   const events:VoiceSignal[]=[];
   const sent:string[]=[];
-  const service=new PersonalVoiceService({allowed:()=>true,startAllowed:()=>true,device:device.open,
+  const model=voiceFixture();
+  const service=new PersonalVoiceService({interpret:model.interpret,allowed:()=>true,startAllowed:()=>true,device:device.open,
     emit:event=>events.push(event),messages:()=>[],send:data=>sent.push(data.text)},100);
   await service.command({...keys,op:'start'});
   device.say('请整理计划第一部分');
@@ -97,6 +102,7 @@ test('long personal interim text shows the newest words, retains previous segmen
   service.close();
   await wait(120);
   assert.deepEqual(sent,[]);
+  assert.deepEqual(model.inputs,[]);
 });
 
 function lab(){
@@ -107,10 +113,11 @@ function lab(){
   const read:string[]=[];
   const binding={identity:'local',busy:true,run:'current',transcript:'current'};
   let status:WorkVoiceStatus='unknown';
-  const service=new WorkVoiceService({current:()=>binding,available:()=>true,device:device.open,
+  const model=voiceFixture();
+  const service=new WorkVoiceService({interpret:model.interpret,current:()=>binding,available:()=>true,device:device.open,
     emit:event=>events.push(event),send:(_owner,id)=>sent.push(id),
     receipt:(_owner,id)=>{read.push(id);return {status,reply:'不得读出'}}},10);
-  return {service,binding,events,device,sent,read,target,mark:(s:WorkVoiceStatus)=>{status=s}};
+  return {model,service,binding,events,device,sent,read,target,mark:(s:WorkVoiceStatus)=>{status=s}};
 }
 
 test('an expired one-shot never opens the device and no short answer starts its own capture',async()=>{
@@ -123,26 +130,32 @@ test('an expired one-shot never opens the device and no short answer starts its 
 });
 
 test('voice choice cues are read-only and never turn a button preview into a click or an edit',async()=>{
-  const {service,events,device,sent,target}=lab();
+  const {model,service,events,device,sent,target}=lab();
   const checkId=randomUUID();
   await service.command({...target,op:'select',checkId});
   await service.command({...target,op:'start',scope:'conversation',checkId});
-  for(const phrase of ['把这里放大','看代码','看按钮','看区域'])device.say(phrase);
+  model.push({kind:'locate',ambiguous:true},{kind:'locate',ambiguous:false,location:{view:'code'}},
+    {kind:'locate',ambiguous:false,location:{view:'region'}},{kind:'locate',ambiguous:false,location:{view:'region'}});
+  for(const phrase of ['把这里放大','看代码','看按钮','看区域']){device.say(phrase);await wait(25)}
   const locations=events.filter(e=>e.type==='locate');
   assert.equal(locations.length,4);
   assert.ok(locations.every(e=>e.checkId===checkId));
-  assert.deepEqual(locations.map(e=>e.ambiguous),[true,false,false,false]);
-  assert.equal(routeWorkVoice('把按钮放大','conversation').kind,'review');
-  assert.equal(routeWorkVoice('请点击按钮','conversation').kind,'blocked');
+  assert.deepEqual(locations.map(e=>e.target.view),['choose','code','region','region']);
   await service.command({...target,op:'select'});
-  device.say('看按钮');
+  model.push({kind:'locate',ambiguous:false,location:{view:'region'}},{kind:'blocked'},{kind:'review'});
+  device.say('看按钮');await wait(25);
+  device.say('请点击按钮');await wait(25);
+  assert.equal(events.filter(e=>e.type==='review').length,0);
+  device.say('把按钮放大');await wait(25);
+  assert.equal(events.filter(e=>e.type==='review').length,1);
   assert.deepEqual(sent,[]);
   assert.equal(events.filter(e=>e.type==='locate').length,4);
   service.close();
 });
 
 test('a delayed receipt can be checked by the exact original handles without reopening capture, speaking or resending',async()=>{
-  const {service,binding,events,device,sent,read,target,mark}=lab();
+  const {model,service,binding,events,device,sent,read,target,mark}=lab();
+  model.push({kind:'review'});
   await service.command({...target,op:'select'});
   await service.command({...target,op:'start',scope:'steer'});
   device.say('请调整列表行距');

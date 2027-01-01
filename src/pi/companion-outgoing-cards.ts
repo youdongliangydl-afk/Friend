@@ -1,4 +1,6 @@
 import type { Message } from './shared';
+import { voiceTurnId } from './personal-voice-contract';
+import type { VoiceDraft } from './companion-outgoing-voice';
 import {
   companionOutgoingBodyLimit, companionOutgoingSubjectLimit, outgoingEmail, outgoingReplyEligible,
   type CompanionOutgoingDraft, type CompanionOutgoingReceipt, type CompanionOutgoingView, type SavedOutgoingDraft,
@@ -37,6 +39,19 @@ export function draftFromReply(user: string, reply: string): CompanionOutgoingDr
   if (!user.trim() || !body || discussion.test(user) || (!request.test(user) && !(heading && (specific.test(user) || outgoingDraftTurn(user))))) return;
   // A combined action report must never become part of the message body.
   if (!heading && (unrelated.test(user) || (outgoingDraftTurn(user) && !localDraftOnly(user)))) return;
+  return extractDraft(body, heading, user);
+}
+
+// Parse the existing assistant reply envelope only. No words in that reply can
+// select the channel or destination of a voice draft.
+export function voiceDraftFromReply(plan: VoiceDraft, reply: Message) {
+  if (!outgoingReplyEligible(reply) || !plan.channel) return;
+  const body = reply.text.trim();
+  const heading = marker.exec(body);
+  if (heading) return extractDraft(body, heading, '', plan);
+}
+
+function extractDraft(body: string, heading: RegExpExecArray | null, user: string, voice?: VoiceDraft): CompanionOutgoingDraft | undefined {
   if (heading) body = body.slice(heading.index + heading[0].length).trim();
   let subject = '';
   for (let index = 0; index < 2; index++) {
@@ -48,6 +63,8 @@ export function draftFromReply(user: string, reply: string): CompanionOutgoingDr
   body = body.replace(bodyLine, '').trim();
   if (!body || body.length > companionOutgoingBodyLimit || subject.length > companionOutgoingSubjectLimit ||
       (!heading && !subject && /无法(?:写|起草)|请(?:先)?提供|还需要|已经?发送|已发出|请问.{0,20}(?:收件人|内容|写给谁)/u.test(body))) return;
+  if (voice) return voice.channel === 'lark' ? { kind: 'lark', to: '', body } :
+    { kind: 'mail', to: voice.email ?? '', subject, body };
   if (/飞书|\b(?:lark|feishu)\b/iu.test(user) || heading?.[1].startsWith('飞书'))
     return { kind: 'lark', to: '', body };
   // Do not guess an address from names, the model's reply, multiple addresses or quoted text.
@@ -75,6 +92,7 @@ export function outgoingMarkedRevision(instruction: string, reply: Message) {
 export function dialogueDrafts(messages: readonly Message[], outgoing: CompanionOutgoingView) {
   const cards = new Map<string, OutgoingCardData>();
   const saved = new Map(outgoing.drafts?.map(item => [item.anchor, item]));
+  const revisions = new Map(outgoing.drafts?.flatMap(item => item.voiceRevisionId ? [[item.voiceRevisionId, item.anchor] as const] : []));
   const discarded = new Set(outgoing.discardedCorrections);
   const receipts = new Map(outgoing.receipts.map(item => [item.id, item]));
   function add(id: string, at: number, draft?: CompanionOutgoingDraft) {
@@ -90,6 +108,7 @@ export function dialogueDrafts(messages: readonly Message[], outgoing: Companion
     return card;
   }
 
+  let voice = false;
   let prompt: Message | undefined;
   let active: OutgoingCardData | undefined;
   let target: OutgoingCardData | undefined;
@@ -97,7 +116,8 @@ export function dialogueDrafts(messages: readonly Message[], outgoing: Companion
     if (item.role === 'user') {
       prompt = item.personalTurn?.kind === 'coordination' || item.taskOrigin || item.priorWorkspace ||
         item.running || item.error || item.truncated || item.automaticChoice ? undefined : item;
-      target = active && prompt && !item.replyTo && !item.companionRef && !item.materials?.length &&
+      voice = !!item.voiceInput || voiceTurnId(item.personalTurn?.requestId);
+      target = !voice && active && prompt && !item.replyTo && !item.companionRef && !item.materials?.length &&
         outgoingDraftTurn(item.text) === 'revise' ? active : undefined;
       active = undefined;
       continue;
@@ -111,6 +131,19 @@ export function dialogueDrafts(messages: readonly Message[], outgoing: Companion
     if (discarded.has(item.id)) {
       active = target;
       prompt = target = undefined;
+      continue;
+    }
+    if (voice) {
+      // Voice cards and revisions are bound by the host to a consumed turn.
+      // In particular, an unrelated answer with a draft-like heading is inert.
+      const anchor = revisions.get(item.id);
+      active = anchor ? cards.get(anchor) : add(item.id, item.at);
+      if (active && !anchor) {
+        const heading = marker.exec(item.text.trim());
+        if (heading?.index) active.introduction = item.text.trim().slice(0, heading.index).trim();
+      }
+      prompt = target = undefined;
+      voice = false;
       continue;
     }
     const draft = prompt ? draftFromReply(prompt.text, item.text) : undefined;
@@ -134,7 +167,7 @@ export function dialogueDrafts(messages: readonly Message[], outgoing: Companion
     } else {
       active = add(item.id, item.at, draft);
       if (active && prompt) {
-        active.addressee = addressedTo(prompt.text) ?? active.addressee;
+        if (!active.saved?.voiceRevisionId) active.addressee = addressedTo(prompt.text) ?? active.addressee;
         if (active.addressee && draft?.kind === 'lark') active.requiresVerifiedRecipient = true;
         if (noOutgoingEntryCode(prompt.text)) active.noEntryCode = true;
         if (heading?.index) active.introduction = item.text.trim().slice(0, heading.index).trim();

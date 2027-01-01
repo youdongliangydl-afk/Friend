@@ -7,6 +7,7 @@ import type { Message, Session, Snapshot } from './shared';
 import type { WorkCheckResult } from './work-check-contract';
 import { trustedWorkTest } from './work-check-evidence';
 import { inspectWorkChecks } from './work-check-service';
+import { voiceLookup } from './work-desk-voice';
 import type { WorkDeskInput, WorkDeskRow } from './work-desk-contract';
 import { workLookupResultText, type WorkLookupAction, type WorkLookupCard, type WorkLookupTarget } from './work-lookup-contract';
 
@@ -90,6 +91,13 @@ function watchRequest(text: string, now: number): { until: number; subject: stri
   return { until, subject: match[4].trim() };
 }
 
+function keyboardLookup(text: string, now: number) {
+  const watch = watchRequest(text, now);
+  if (watch) return watch;
+  const subject = querySubject(text);
+  if (subject !== undefined) return {subject, until: undefined};
+}
+
 function matchesSubject(target: WorkLookupTarget, subject: string) {
   const name = meaningful(subject);
   const project = meaningful(target.project);
@@ -147,16 +155,16 @@ export class WorkLookup {
     }
   }
 
-  input(input: WorkDeskInput): boolean {
-    const watch = watchRequest(input.text, this.now());
-    const subject = watch ? undefined : querySubject(input.text);
-    if (!watch && subject === undefined) return false;
+  input({voiceArgs, ...input}: WorkDeskInput): boolean {
+    const intent = input.voice ? voiceLookup(voiceArgs, this.now()) : keyboardLookup(input.text, this.now());
+    if (!intent) return false;
     const authority = this.authority(input.owner);
     if (!authority) return false;
     if (this.get(input.owner, input.request)) return true;
-    if (watch) return this.offerWatch(input, watch, authority);
+    const {subject, until} = intent;
+    if (until !== undefined) return this.offerWatch(input, {subject, until}, authority);
     this.save({ owner: input.owner, request: input.request, at: input.at, text: input.text,
-      subject, state: this.options(authority, subject ?? '') });
+      subject, state: this.options(authority, subject) });
     return true;
   }
 
@@ -410,7 +418,7 @@ export class WorkLookup {
   private offerWatch(input: WorkDeskInput, watch: { until: number; subject: string }, authority: Authority) {
     const prior = this.records(input.owner).find(row => row.at < input.at && row.subject !== undefined);
     const subject = meaningful(watch.subject);
-    const explicitlyTesting = ['手机布局', '这项测试', '当前测试', '本次测试'].includes(subject) ||
+    const explicitlyTesting = input.voice || ['手机布局', '这项测试', '当前测试', '本次测试'].includes(subject) ||
       /(?:检查|测试)$/u.test(subject);
     if (!prior || this.now() - prior.at > recentQuestionLifetime) {
       if (!explicitlyTesting) return false;
@@ -424,8 +432,8 @@ export class WorkLookup {
       return true;
     }
     const { candidate, evidence, check } = state;
-    const thisCheck = ['这项', '这项测试', '这版', '新版'].includes(subject) ||
-      (subject === '手机布局' && !!check?.measurement);
+    const thisCheck = !input.voice && (['这项', '这项测试', '这版', '新版'].includes(subject) ||
+      (subject === '手机布局' && !!check?.measurement));
     if (!thisCheck && !matchesSubject(candidate.target, subject)) {
       if (!explicitlyTesting) return false;
       this.save({ ...input, state: noMatch() });

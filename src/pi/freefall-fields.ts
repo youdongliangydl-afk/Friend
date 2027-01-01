@@ -6,7 +6,7 @@ export type FieldWrite = Pair & { id: string; role: string; x: number; y: number
 
 const changed = '目标字段、焦点或内容已变化。请核实已有内容，未核实前不要再填写。';
 const normalize = (text: string) => text.normalize('NFKC').trim().toLowerCase();
-const protectedField = /密码|口令|验证码|密钥|信用卡|银行卡|支付|转账|登录|授权|提交|发送|删除|password|passcode|card number|token|send|submit/iu;
+export const protectedField = /密码|口令|验证码|密钥|信用卡|银行卡|支付|转账|登录|授权|提交|发送|删除|password|passcode|card number|token|send|submit/iu;
 
 /** A bounded list of named fields. The host can resolve references to
  * verified values before this step. Never infer a field from screen text. */

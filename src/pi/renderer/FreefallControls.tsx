@@ -2,7 +2,6 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from '../../renderer/Icons';
 import type { FreefallActivity, FreefallSession, MacSettingAction } from '../doro-mac-types';
-import { stopDesktopIntent } from '../freefall-intent';
 import { canViewOnce, DesktopScope, permissionDeadline, usePermissionExpired } from './DesktopScope';
 import { FreefallPermission } from './FreefallPermission';
 import type { Message } from '../shared';
@@ -263,8 +262,8 @@ export function FreefallControls({ ownerId, activity, messages, call }: Props) {
         <circle cx="10" cy="10" r="8"/><rect x="7" y="7" width="6" height="6" rx="1"/>
       </svg>}{label}
     </button>;
-  const caption = call?.active && call.state?.mode === 'transcribing' ? call.state.subtitle?.trim() : undefined;
-  const fragment = phase === 'active' && caption && stopDesktopIntent(caption) ? caption.replace(/[。！!]$/u, '') : '';
+  // Keep stop within reach during speech. A partial caption never decides who controls the desktop.
+  const fragment = phase === 'active' && call?.active && call.state?.mode === 'transcribing';
   const cancel = viewing ? 'perceptionDeny' : 'freefallStop';
   const stop = viewing ? (phase === 'confirm' ? button('拒绝', cancel) : button('停止感知', 'perceptionStop'))
     : button(phase === 'confirm' ? '取消' : fragment ? '立即停止' : '停止操作', 'freefallStop');

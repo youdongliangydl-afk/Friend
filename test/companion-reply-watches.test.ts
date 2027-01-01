@@ -282,3 +282,21 @@ test('a revoked watch cannot disclose current reply text or give the sender an i
   assert.equal(f.view().state, 'paused');
   assert.equal(f.replies.inquiry(owner, old.inquiryAnchor!), undefined);
 });
+
+test('037 structured reply watch resolves a real receipt and peer; a pronoun string is not authority', async t=>{
+  const f=await fixture(t);
+  f.auto();
+  f.submission.subject='超过八人提醒我，拟一份场地询问。';
+  const offer=(reference:string|null)=>f.replies.offerScope(owner,{reference,deadline:end},[],emptyOutgoing,'receipt');
+  assert.equal(offer('这次邀约'),false);
+  assert.equal(offer('林晓'),false);
+  f.setAccepted(false);
+  assert.equal(offer(null),false);
+  f.setAccepted(true);
+  assert.equal(offer('小林'),true);
+  assert.equal(f.watches.list(owner)[0].condition,undefined);
+  assert.equal(offer(null),false);
+  assert.deepEqual(f.scans,[true]);
+  assert.equal(f.view().deadline,end);
+  assert.equal(f.externalSends(),0);
+});

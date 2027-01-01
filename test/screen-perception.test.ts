@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
 import test from 'node:test';
+import type { VoiceDesktopPlan } from '../src/pi/freefall-voice';
 import { ScreenPerception, isPerceptionIntent, isPerceptionRequest } from '../src/pi/screen-perception';
 import type { FreefallActivity } from '../src/pi/doro-mac-types';
 import { defaultMacPolicy } from '../src/pi/doro-mac-policy';
@@ -23,8 +24,9 @@ function fixture(screenPerception = true) {
     if (activity) events.push(activity);
   });
   const model = { id: 'route', label: '本机 · 合成模型', valid: () => state.grant, images: true };
+  const voicePlan:VoiceDesktopPlan = {reading:true,launch:false,steps:[{kind:'read',action:'查看窗口'}]};
   const data = {
-    owner: 'owner', request: 'read', entryId: 'entry', text: '看看当前窗口的价格说明', voice: true,
+    owner: 'owner', request: 'read', entryId: 'entry', text: '看看当前窗口的价格说明', voice: true, voicePlan,
     valid: () => state.valid, signal: controller.signal, model, policy: () => policy,
     notifyPrivate: () => { calls.push({ action: 'mute', args: {} }); },
     native: async (action: string, args: Fields): Promise<Fields> => {
@@ -83,6 +85,7 @@ test('范围逐级选择，预授免弹窗，局部原样裁剪，读图回执�
   const f = fixture();
   await f.ready();
   f.data.text = '比较屏幕上两个窗口的价格说明';
+  f.data.voicePlan.region = 'screen';
   for (const scope of ['region', 'window', 'screen']) {
     const args = scope === 'region' ? { scope, region } : { scope };
     const reply = await f.capture(args);
@@ -216,7 +219,8 @@ test('同模型追问绑定同窗局部并读取新画面，不回传外围控�
   await f.ready();
   assert.equal(await f.dispatch(await f.capture()), true);
   f.service.end('read');
-  const text = f.service.followup('owner', 'again', '这次呢？', 'route');
+  f.data.voicePlan.followup = true;
+  const text = f.service.followup('owner', 'again', '这次呢？', 'route', f.data.voicePlan);
   assert.ok(text);
   Object.assign(f.data, { request: 'again', entryId: 'again-entry', text });
   const info = await f.ready();
@@ -243,7 +247,8 @@ test('单次授权再问同一局部仍要本人确认，拒绝时不获取第�
   f.service.answer('owner', f.activity()!.token, 'perceptionAllow');
   assert.equal(await f.dispatch(await first), true);
   f.service.end('read');
-  const text = f.service.followup('owner', 'again', '现在呢', 'route');
+  f.data.voicePlan.followup = true;
+  const text = f.service.followup('owner', 'again', '现在呢', 'route', f.data.voicePlan);
   assert.ok(text);
   Object.assign(f.data, { request: 'again', entryId: 'again-entry', text });
   await f.ready();
@@ -267,7 +272,8 @@ test('模型范围只准局部时省略控件原文，不接受越界像素，�
     } else {
       f.service.end('read');
       if (cause === 'expired') f.state.time += 120_001;
-      const text = f.service.followup('owner', 'another', '这次呢', cause === 'route' ? 'different' : 'route');
+      f.data.voicePlan.followup = true;
+      const text = f.service.followup('owner', 'another', '这次呢', cause === 'route' ? 'different' : 'route',f.data.voicePlan);
       if (cause === 'revoke') {
         assert.ok(text);
         f.service.stop('owner');
@@ -280,9 +286,10 @@ test('模型范围只准局部时省略控件原文，不接受越界像素，�
 });
 
 test('直接授权尊重本人限定的页脚、页眉和窗口范围，不能扩大到外围', async () => {
-  for (const [text, y] of [['只看当前窗口页脚', 0], ['只看当前窗口页眉', 460]] as const) {
+  for (const [text, y, position] of [['只看当前窗口页脚', 0, 'bottom'], ['只看当前窗口页眉', 460, 'top']] as const) {
     const f = fixture();
     f.data.text = text;
+    f.data.voicePlan.region = position;
     await f.ready();
     await assert.rejects(f.capture({ scope: 'region', region: { ...region, y } }), /超出本人指定/);
     assert.equal(f.calls.some(c => ['inspect', 'screenshot'].includes(c.action)), false);

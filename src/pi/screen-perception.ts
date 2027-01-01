@@ -1,3 +1,5 @@
+import { matchesVoiceApp } from './freefall';
+import type { VoiceDesktopPlan } from './freefall-voice';
 import { randomUUID } from 'node:crypto';
 import { checkMacAction, parsePerceptionTarget, type MacPolicy, type PerceptionTarget } from './doro-mac-policy';
 import type { FreefallActivity } from './doro-mac-types';
@@ -26,6 +28,7 @@ interface ReadOptions {
   entryId: string;
   text: string;
   voice: boolean;
+  voicePlan?: VoiceDesktopPlan;
   name: string;
   args: Fields;
   signal: AbortSignal;
@@ -101,7 +104,8 @@ function sameWindow(reply: Fields, target: Target) {
   return reply.pid === target.pid && reply.window === target.window && reply.bundleId === target.bundleId;
 }
 
-function regionOnly(text: string) {
+function regionOnly(text: string, plan?: VoiceDesktopPlan) {
+  if (plan) return !!plan.region && plan.region !== 'screen';
   return /(?:仅|只)(?:需|可以|能|允许|要)?(?:看|读|截|检查|核对|识别).{0,30}(?:局部|一[块部分行]|区域|页[脚眉]|[上下左右底顶](?:方|面|半|角|部))|(?:不要|别)(?:看|截)(?:全屏|整窗)/u.test(text);
 }
 
@@ -110,7 +114,7 @@ function inside(allowed: PerceptionTarget['region'], region: PerceptionTarget['r
     region.x + region.width <= allowed.x + allowed.width && region.y + region.height <= allowed.y + allowed.height);
 }
 
-function checkedCapture(args: Fields, target: Target, direct: boolean, text: string) {
+function checkedCapture(args: Fields, target: Target, direct: boolean, text: string, plan?: VoiceDesktopPlan) {
   const capture = parsePerceptionTarget(args);
   if (target.pid !== capture.pid || target.window !== capture.window) throw Error(changed);
   const bounds = sizeOf(target.bounds);
@@ -118,17 +122,17 @@ function checkedCapture(args: Fields, target: Target, direct: boolean, text: str
   if (region) {
     if (region.x + region.width > bounds.width || region.y + region.height > bounds.height)
       throw Error('局部超出了目标窗口，请用窗口内的逻辑坐标。');
-    if ((!direct || regionOnly(text)) && region.width * region.height > bounds.width * bounds.height / 2)
+    if ((!direct || regionOnly(text,plan)) && region.width * region.height > bounds.width * bounds.height / 2)
       throw Error('局部过大。请缩小到所需内容，最多取窗口面积的一半。');
-    if (regionOnly(text) && ((/页脚|下半|底部/u.test(text) && region.y < bounds.height / 2) ||
-        (/页眉|上半|顶部/u.test(text) && region.y + region.height > bounds.height / 2) ||
-        (/左半/u.test(text) && region.x + region.width > bounds.width / 2) ||
-        (/右半/u.test(text) && region.x < bounds.width / 2)))
+    if (regionOnly(text,plan) && (((plan ? plan.region === 'bottom' : /页脚|下半|底部/u.test(text)) && region.y < bounds.height / 2) ||
+        ((plan ? plan.region === 'top' : /页眉|上半|顶部/u.test(text)) && region.y + region.height > bounds.height / 2) ||
+        ((plan ? plan.region === 'left' : /左半/u.test(text)) && region.x + region.width > bounds.width / 2) ||
+        ((plan ? plan.region === 'right' : /右半/u.test(text)) && region.x < bounds.width / 2)))
       throw Error('该局部超出本人指定的位置，未读取画面。');
-  } else if (!direct || regionOnly(text)) {
+  } else if (!direct || regionOnly(text,plan)) {
     throw Error('仅可申请明确的局部。请按已核对的窗口尺寸提供 scope=region 和 region，不能截取整窗或屏幕。');
-  } else if (capture.scope === 'screen' && /(?:只|仅).{0,20}窗口|(?:当前|这个|该)窗口/u.test(text) &&
-      !/整个屏幕|跨窗|所有窗口|两个窗口|同时对比/u.test(text)) {
+  } else if (capture.scope === 'screen' && (plan ? plan.region !== 'screen' : /(?:只|仅).{0,20}窗口|(?:当前|这个|该)窗口/u.test(text) &&
+      !/整个屏幕|跨窗|所有窗口|两个窗口|同时对比/u.test(text))) {
     throw Error('本人限定了窗口，不可改看屏幕。');
   }
   return { ...capture, scope: capture.scope ?? 'window' as const };
@@ -169,18 +173,18 @@ export class ScreenPerception {
 
   // Keep only a short-lived identity and geometry for a read-again utterance.
   // No frame, OCR, control values or one-time permission survive the turn.
-  followup(owner: string, request: string, text: string, route: string) {
+  followup(owner: string, request: string, text: string, route: string, plan?: VoiceDesktopPlan) {
     const anchor = this.anchors.get(owner);
     if (!anchor) return;
     const words = text.replace(/^【语音转写】/u, '').trim();
     if (!request || this.closed.has(request) || anchor.modelId !== route || anchor.expires <= this.now() ||
-        !/^(?:那|那么)?(?:这次|现在|这回|刚才那[一块处页]+|同一(?:处|页|位置)|再看(?:看|一次|一下)|重新核对)(?:呢|怎么样|有变化吗|变了吗)?[？?。！!]*$/u.test(words)) {
+        (plan ? !plan.reading || !plan.followup : !/^(?:那|那么)?(?:这次|现在|这回|刚才那[一块处页]+|同一(?:处|页|位置)|再看(?:看|一次|一下)|重新核对)(?:呢|怎么样|有变化吗|变了吗)?[？?。！!]*$/u.test(words))) {
       this.forget(owner);
       return;
     }
     if (anchor.request && anchor.request !== request) this.closeRequest(anchor.request);
     anchor.request = request;
-    return '查看当前窗口，重新核对上次查看的范围。' + words;
+    return plan ? text : '查看当前窗口，重新核对上次查看的范围。' + words;
   }
 
   private closeRequest(request: string) {
@@ -208,6 +212,7 @@ export class ScreenPerception {
     if (followup) this.anchors.delete(owner);
     else this.forget(owner);
     if (prior) this.cancel(prior);
+    if (input.voicePlan?.reading && input.voicePlan.followup && !followup) throw Error(changed);
     if (followup && (followup.expires <= this.now() || followup.modelId !== model.id)) {
       this.closeRequest(request);
       throw Error(changed);
@@ -347,7 +352,7 @@ export class ScreenPerception {
       token: randomUUID(), requestId: input.request, entryId: input.entryId, voice: input.voice,
       app: target.app || target.bundleId, title: target.title, bundle: target.bundleId, phase: once ? 'confirm' : 'active',
       expiresAt: turn.started + duration, perceptionOnly: true, perception: scope,
-      scopeLabel: !capture && (!turn.direct || input.model?.region || turn.anchor?.region || regionOnly(input.text)) ? '仅核对窗口尺寸' : scopeLabel(scope, box),
+      scopeLabel: !capture && (!turn.direct || input.model?.region || turn.anchor?.region || regionOnly(input.text,input.voicePlan)) ? '仅核对窗口尺寸' : scopeLabel(scope, box),
       modelLabel: input.model!.label,
       ...(box && { perceptionRegion: { ...box, windowWidth: target.bounds!.width, windowHeight: target.bounds!.height } }),
     };
@@ -369,7 +374,7 @@ export class ScreenPerception {
     if (!input.entryId || !owner || !input.request || !input.valid() || input.signal.aborted) throw Error(stopped);
     if (!model?.id || !model.label || !model.valid() || (name === 'mac_screenshot' && !model.images)) throw Error(unavailable);
     if (name !== 'mac_inspect' && name !== 'mac_screenshot') throw Error('屏幕感知只允许读取。');
-    if (!snapshot && !isPerceptionRequest(input.text, name, args)) throw Error('请本人明确本次查看目标。');
+    if ((input.voice && !input.voicePlan) || (!snapshot && !(input.voicePlan ? input.voicePlan.reading : isPerceptionRequest(input.text, name, args)))) throw Error('请本人明确本次查看目标。');
     const turn = this.begin(input, model);
     const abort = () => this.cancel(turn);
     input.signal.addEventListener('abort', abort, { once: true });
@@ -386,11 +391,14 @@ export class ScreenPerception {
         const target = await this.target(turn, input, turn.anchor?.target ?? snapshot ?? turn.target);
         if ((rest.window !== undefined && rest.window !== target.window) ||
             (input.bundleId && input.bundleId !== target.bundleId)) throw Error(changed);
+        if (input.voicePlan?.app && !matchesVoiceApp(input.voicePlan.app,target.bundleId,target.app ?? target.bundleId)) throw Error(changed);
+        if (input.voicePlan?.title && (typeof target.title !== 'string' ||
+            !target.title.normalize('NFKC').split(/\s+[-–—·|]\s+/u).includes(input.voicePlan.title.normalize('NFKC')))) throw Error(changed);
         turn.target = target;
         await this.present(turn, input, target);
         const { pid, window, bounds } = target;
         const permitted = input.model?.region ?? turn.anchor?.region;
-        if (turn.direct && !permitted && !regionOnly(input.text)) {
+        if (turn.direct && !permitted && !regionOnly(input.text,input.voicePlan)) {
           const info = await this.call(turn, input, 'inspect', { pid, window, bundleId: target.bundleId, singleWindow: true });
           if (!sameWindow(info, target) || !Array.isArray(info.elements)) throw Error(changed);
           const elements = info.elements.map(({ label, role, value, x, y }) => ({ label, role, value, x, y }));
@@ -402,7 +410,7 @@ export class ScreenPerception {
       } else {
         const target = snapshot ?? turn.target;
         if (!target) throw Error('请先用 mac_inspect 核对当前目标，不要猜测窗口。');
-        const capture = checkedCapture(args, target, turn.direct, input.text);
+        const capture = checkedCapture(args, target, turn.direct, input.text, input.voicePlan);
         if (!inside(turn.anchor?.region, capture.region) ||
             (turn.anchor && turn.anchor.scope !== 'screen' && capture.scope === 'screen'))
           throw Error('追问仅限上次核对范围，不读取外围。请本人明确新范围。');
@@ -450,7 +458,7 @@ export class ScreenPerception {
       this.check(turn, input);
       const target = turn.target;
       if (target && !input.snapshot && (input.name === 'mac_screenshot' || (turn.direct && !turn.anchor?.region &&
-          !input.model?.region && !regionOnly(input.text)))) {
+          !input.model?.region && !regionOnly(input.text,input.voicePlan)))) {
         const capture = input.name === 'mac_screenshot' ? parsePerceptionTarget(input.args) : undefined;
         this.anchors.set(owner, { target: { ...target, title: undefined }, modelId: route,
           scope: capture?.scope, region: capture?.region, expires: this.now() + duration });

@@ -1,3 +1,4 @@
+import { voiceFixture } from './voice-model-fixture';
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import test, { type TestContext } from 'node:test';
@@ -20,7 +21,9 @@ function fixture(t:TestContext, approval=false) {
   let audio!:(event:ContinuousAudioEvent)=>void;
   const count={created:0,muted:0,resumed:0,closed:0,ended:0};
   const sent:string[]=[],spoken:string[]=[],messages:Message[]=[];
+  const model=voiceFixture();
   const calls=new PersonalCallViews({
+    interpret:model.interpret,
     allowed:id=>!locked&&id===owner,
     blocked:()=>work,
     ended:()=>count.ended++,
@@ -66,7 +69,7 @@ function fixture(t:TestContext, approval=false) {
       state:()=>signals.findLast(event=>event.type==='state'),
     };
   }
-  return {calls,count,sent,view,decisions,prompts,applied,spoken,messages,revise:(replace=false)=>{
+  return {calls,model,count,sent,view,decisions,prompts,applied,spoken,messages,revise:(replace=false)=>{
       pending={...pending!,version:'v12',count:12,...(replace&&{pendingId:'second-review',actionId:'second-action'})};
     },input:(event:ContinuousAudioEvent)=>audio(event),
     work:(value:boolean)=>{work=value;},
@@ -283,12 +286,13 @@ test('036-V a spoken navigation is delivered to one visible view',async t=>{
   await main.observe();
   await overlay.observe();
   await overlay.start();
-  f.input({type:'final',id:'page-main',text:'打开第二页。'});
+  f.model.push({kind:'navigate',target:{kind:'page',page:2}},{kind:'navigate',target:{kind:'page',page:3}});
+  f.input({type:'final',id:'page-main',text:'打开第二页。'});await wait(25);
   assert.equal(main.signals.filter(e=>e.type==='navigate').length,1);
   assert.equal(overlay.signals.filter(e=>e.type==='navigate').length,0);
   main.hide();
   await main.detach();
-  f.input({type:'final',id:'page-overlay',text:'打开第三页。'});
+  f.input({type:'final',id:'page-overlay',text:'打开第三页。'});await wait(25);
   assert.equal(main.signals.filter(e=>e.type==='navigate').length,1);
   assert.equal(overlay.signals.filter(e=>e.type==='navigate').length,1);
   assert.equal(f.count.created,1);
@@ -350,6 +354,7 @@ for(const first of ['overlay','main'] as const){
       played();
       const approve=tail==='允许'||tail==='旧按钮';
       f.input({type:'speech'});
+      f.model.push(approve?{kind:'approve'}:tail==='只删上个月的'?{kind:'revise',route:'agent'}:{kind:'deny'});
       final(approve?'允许。':tail==='只删上个月的'?'只删上个月的。':'不同意。');
       await advance(720);
       assert.deepEqual(f.decisions,[approve]);
@@ -361,6 +366,7 @@ for(const first of ['overlay','main'] as const){
   for(const trigger of ['旧按钮','轮询','定稿结算','另一笔'] as const){
     test('036-V '+first+' stale spoken refusal cannot revoke a replacement · '+trigger,async t=>{
       const {f,origin,other,advance,final,latest,original:old}=await pendingDecision(t,first);
+      f.model.push({kind:'deny'});
       final('不同意。');
       await advance(trigger==='轮询'?10:719);
       f.revise(trigger==='另一笔');
@@ -390,6 +396,7 @@ for(const first of ['overlay','main'] as const){
       if(!cancel)assert.deepEqual(await other.decide(original.id),{approvalBusy:true});
       assert.equal(other.state()?.mode,'transcribing');
       assert.deepEqual(f.decisions,[]);
+      f.model.push(outcome==='不允许'?{kind:'deny'}:outcome==='改口'?{kind:'revise',route:'agent'}:{kind:'approve'});
       final(spoken+'。');
       await advance(719);
       assert.deepEqual(f.decisions,[]);

@@ -12,7 +12,7 @@ export type CompanionWindowReference = CompanionWindowChoice & {
 };
 export type CompanionWindowMessage = { id: string; role: 'user' | 'assistant'; text: string; running?: boolean };
 export type OverlayDraft = {
-  ticket: string; owner: string; text: string; attachments: string[]; reference?: CompanionWindowReference;
+  ticket: string; owner: string; text: string; attachments: string[]; dictationIds?: string[]; reference?: CompanionWindowReference;
 };
 export type OverlayOperation = Pick<FreefallActivity,
   'phase'|'token'|'app'|'title'|'action'|'uncertain'|'reason'|'expiresAt'|'voice'|
@@ -26,6 +26,7 @@ export type CompanionWindowView = {
   shortcut: string;
   appearance?: ReturnType<typeof appearanceValues>;
   draft: string;
+  dictationIds?: string[];
   messages: CompanionWindowMessage[];
   reference?: CompanionWindowReference;
   attachments?: CompanionWindowChoice[];
@@ -36,8 +37,8 @@ export type CompanionWindowView = {
 
 export type OverlayLayout = 'editor' | 'call' | 'voice' | 'compact';
 export type CompanionWindowCommand = { op: 'view' } | ({ generation: number } & (
-  | { op: 'draft'; text: string }
-  | { op: 'send'; text: string; referenceId?: string; attachmentIds?: string[] }
+  | { op: 'draft'; text: string; dictationIds?: string[] }
+  | { op: 'send'; text: string; dictationIds?: string[]; referenceId?: string; attachmentIds?: string[] }
   | { op: 'resize'; height: number; layout: OverlayLayout }
   | { op: 'stopOperation' | 'reviewOperation' | 'allowPerception' | 'revokeSession' | 'revokeTicketPermission' | 'dismissTicket'; token: string }
   | { op: 'allowOperation'; token: string; rememberTicket?: true }
@@ -58,7 +59,7 @@ export interface CompanionWindowBridge {
   command(request: CompanionWindowCommand): Promise<CompanionWindowReply>;
   onChange(listener: () => void): () => void;
   personalVoice(request: CompanionWindowVoiceCommand): Promise<VoiceControlsResult>;
-  dictate(request: VoiceAction & { generation: number }): Promise<{ text?: string }>;
+  dictate(request: VoiceAction & { generation: number }): Promise<{ text?: string; dictationId?: string }>;
   voiceEvent(listener: (event: VoiceSignal) => void): () => void;
 }
 

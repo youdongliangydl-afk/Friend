@@ -408,7 +408,13 @@ test('an explicit mail address goes to the existing confirmation route and delet
   equal(f.writes.size, 0);
 });
 
-test('real outgoing store revalidates and confirms once, then uses its accepted receipt for a separate correction', async () => {
+const inviteTool = {
+  op: 'create', day: '2027-01-02', activity: '看展', recipient: '小周', channel: 'lark',
+  leadMinutes: 30, mail: true, calendar: true, omitCode: true, delivery: 'send',
+};
+const current = () => true;
+
+for (const voice of [false, true]) test(`real outgoing store revalidates and confirms once, then uses its accepted receipt for a separate correction (${voice ? 'voice' : 'text'})`, async t => {
   const f = fixture();
   const sender = { identity: 'fixture-user', sender: 'ou_fixture_sender', label: '周小小' };
   const scope = 'oc_fixture_friend';
@@ -439,7 +445,9 @@ test('real outgoing store revalidates and confirms once, then uses its accepted 
   });
   service = new PersonalInvitationService(f.db, f.dep, outgoing);
 
-  const prepared = await service.actionTurn(owner, 'turn-1', request);
+  t.after(() => f.db.close());
+  const prepared = voice ? await service.voiceTurn(owner, 'turn-1', inviteTool, current)
+    : await service.actionTurn(owner, 'turn-1', request);
   ok(prepared);
   const draft = outgoing.view(owner).drafts?.find(item => item.anchor === prepared.anchor);
   ok(draft);
@@ -459,7 +467,9 @@ test('real outgoing store revalidates and confirms once, then uses its accepted 
   equal(writes.length, 1);
   equal(outgoing.linkedSubmission(owner, prepared.anchor), 'accepted');
 
-  const corrected = await service.actionTurn(owner, 'turn-2', '改成西门');
+  const move = { op: 'update', location: '西门' };
+  const corrected = voice ? await service.voiceTurn(owner, 'turn-2', move, current)
+    : await service.actionTurn(owner, 'turn-2', '改成西门');
   ok(corrected?.outgoingAnchor);
   const newer = outgoing.view(owner).drafts?.find(item => item.anchor === corrected.outgoingAnchor);
   ok(newer);
@@ -478,10 +488,13 @@ test('real outgoing store revalidates and confirms once, then uses its accepted 
   equal(writes.length, 1);
   equal(service.linkedCurrent(owner, newer.anchor), false);
 
-  const retry = await service.actionTurn(owner, 'turn-3', '改成西门');
+  if (voice) await rejects(service.voiceTurn(owner, 'stale-discarded', move, current, corrected), /已变化/u);
+  const retry = voice ? await service.voiceTurn(owner, 'turn-3', move, current)
+    : await service.actionTurn(owner, 'turn-3', '改成西门');
   ok(retry?.outgoingAnchor);
   ok(retry.outgoingAnchor !== newer.anchor);
-  const different = await service.actionTurn(owner, 'turn-4', '收件人改成小王');
+  const different = voice ? await service.voiceTurn(owner, 'turn-4', { op: 'update', recipient: '小王' }, current)
+    : await service.actionTurn(owner, 'turn-4', '收件人改成小王');
   ok(different?.outgoingAnchor);
   const independent = outgoing.view(owner).drafts?.find(item => item.anchor === different.outgoingAnchor);
   ok(independent);
@@ -490,4 +503,173 @@ test('real outgoing store revalidates and confirms once, then uses its accepted 
   equal(independent.recipient, undefined);
   equal(outgoing.linkedSubmission(owner, prepared.anchor), 'accepted');
   equal(writes.length, 1);
+});
+
+test('037 structured invitation uses bound evidence and an explicit availability answer can complete the same send once', async t => {
+  const f = fixture();
+  t.after(() => f.db.close());
+  f.dep.automatic = () => true;
+  f.config.calendar = 'fail';
+  const pending = await f.service.voiceTurn(owner, 'start', inviteTool, current);
+  ok(pending);
+  equal(pending.status, 'needs_input');
+  equal(pending.location, '东馆南门');
+  equal(pending.meetingAt, local(13, 30));
+  equal(pending.admissionAt, local(14, 0));
+  equal(f.writes.size, 0);
+  deepEqual(f.reads.map(read => read.kind), ['mail', 'calendar']);
+  const answer = { op: 'update', available: true };
+  const done = await f.service.voiceTurn(owner, 'answer', answer, current, pending);
+  ok(done);
+  equal(done.summary, '飞书已接收。');
+  equal(done.id, pending.id);
+  equal(f.rules.get(done.anchor)?.noEntryCode, true);
+  equal(f.rules.get(done.anchor)?.requiresVerifiedRecipient, true);
+  ok(!f.writes.get(done.anchor)?.body.includes('AX7P91'));
+  await f.service.voiceTurn(owner, 'answer', answer, current, pending);
+  deepEqual(f.automaticSends, [pending.anchor]);
+  await rejects(f.service.voiceTurn(owner, 'older', answer, current, pending), /已变化/u);
+  const correction = await f.service.voiceTurn(owner, 'new-slot', { op: 'update', time: '13:43', available: true }, current, done);
+  ok(correction?.outgoingAnchor);
+  deepEqual(f.correction, [[done.anchor, correction.outgoingAnchor]]);
+  equal(correction.meetingAt, local(13, 43));
+  deepEqual(f.automaticSends, [pending.anchor]);
+});
+
+test('037 voice cannot provide a binding, fabricate evidence, combine actions or turn invalid values into defaults', async t => {
+  const f = fixture();
+  t.after(() => f.db.close());
+  f.dep.automatic = () => true;
+  for (const payload of [undefined, request, {}, { op: 'update' }, { op: 'hold', delivery: 'send' },
+    { ...inviteTool, text: request }, { ...inviteTool, version: 3 }, { ...inviteTool, id: 'forged' },
+    { ...inviteTool, day: '2027-02-29' }, { ...inviteTool, day: '2026-01-01' }, { ...inviteTool, time: '13:42' },
+    { ...inviteTool, location: '入口\n抄送' }, { ...inviteTool, leadMinutes: 0 }, { ...inviteTool, calendar: 'false' },
+    { op: 'create', delivery: 'send' }, { op: 'create', time: '26:00' }, { op: 'create', time: '13:60' },
+    { op: 'create', channel: 'mail', email: 'two@example.test,other@example.test' },
+    { op: 'create', recipient: '两位、同事' }, { op: 'create', available: true },
+    { op: 'create', recipient: '小周', channel: 'lark', email: 'other@example.test' }]) {
+    await rejects(f.service.voiceTurn(owner, 'bad', payload, current));
+  }
+  equal(f.service.view(owner).length, 0);
+  deepEqual(f.reads, []);
+  const draft = await f.service.voiceTurn(owner, 'draft', { ...inviteTool, delivery: 'draft' }, current);
+  ok(draft);
+  await rejects(f.service.voiceTurn(owner, 'other', inviteTool, current, draft));
+  await rejects(f.service.voiceTurn(owner, 'wrong', { op: 'update', admission: '11:30' }, current, draft));
+  await rejects(f.service.voiceTurn(owner, 'suggestion', { op: 'update', acceptSuggestion: true }, current, draft));
+  await rejects(f.service.voiceTurn('other', 'bad-owner', { op: 'hold' }, current, draft));
+  await rejects(f.service.voiceTurn(owner, 'expired', { op: 'hold' }, () => false, draft));
+  deepEqual(f.service.get(owner, draft.id), draft);
+  deepEqual(f.automaticSends, []);
+});
+
+test('037 held drafts, source refusal, a new destination and draft-only never inherit a pending voice send', async t => {
+  for (const update of [{ delivery: 'draft', available: true }, { recipient: '林桥', available: true },
+    { calendar: false }, { time: '13:41', available: true }, { location: '东侧入口', available: true }, { op: 'hold' }, { email: 'user@EXAMPLE.TEST', available: true }]) {
+    const f = fixture();
+    t.after(() => f.db.close());
+    f.dep.automatic = () => true;
+    f.config.calendar = 'fail';
+    const pending = await f.service.voiceTurn(owner, 'pending', inviteTool, current);
+    ok(pending);
+    const result = await f.service.voiceTurn(owner, 'answer', { op: 'update', ...update }, current, pending);
+    ok(result);
+    if (update.op === 'hold') {
+      equal(result.status, 'held');
+      await f.service.voiceTurn(owner, 'resume', { op: 'resume' }, current, result);
+      await f.service.voiceTurn(owner, 'again', { op: 'update', available: true }, current);
+    } else equal(result.status, 'review');
+    if (update.calendar === false) {
+      equal(f.reads.length, 2);
+      ok(result.evidence.every(e => e.kind !== 'calendar'));
+    }
+    if (update.email) equal(f.writes.get(result.anchor)?.to, 'user@example.test');
+    deepEqual(f.automaticSends, []);
+  }
+});
+
+test('037 voice selects only the suggested interval and a conflicting calendar cannot be overridden by availability', async t => {
+  const f = fixture();
+  t.after(() => f.db.close());
+  f.config.busy = [{ start: local(13, 0), end: local(13, 40) }];
+  const conflict = await f.service.voiceTurn(owner, 'start', inviteTool, current);
+  ok(conflict);
+  equal(conflict.issues.find(i => i.kind === 'time_conflict')?.proposedAt, local(13, 45));
+  const answered = await f.service.voiceTurn(owner, 'answer', { op: 'update', available: true }, current, conflict);
+  ok(answered);
+  equal(answered.status, 'needs_input');
+  equal(f.writes.size, 0);
+  const fixed = await f.service.voiceTurn(owner, 'accept', { op: 'update', acceptSuggestion: true }, current, answered);
+  ok(fixed);
+  equal(fixed.status, 'review');
+  equal(fixed.meetingAt, local(13, 45));
+  equal(f.reads.at(-1)?.calendar?.start, fixed.meetingAt);
+  equal(f.reads.at(-1)?.calendar?.end, fixed.admissionAt);
+  deepEqual(f.automaticSends, []);
+  const restored = await f.service.voiceTurn(owner, 'restore', { op: 'restore' }, current, fixed);
+  equal(restored?.meetingAt, local(13, 30));
+  equal(restored?.status, 'needs_input');
+});
+
+test('037 voice rechecks a changed source grant, stale target and invalidated turn before publishing', async t => {
+  const f = fixture();
+  t.after(() => f.db.close());
+  f.dep.automatic = () => true;
+  const draft = await f.service.voiceTurn(owner, 'start', { ...inviteTool, delivery: 'draft' }, current);
+  ok(draft);
+  f.config.source.mail = undefined;
+  await rejects(f.service.voiceTurn(owner, 'old-mail', { op: 'update', location: '大街' }, current, draft));
+  const trimmed = f.service.get(owner, draft.id);
+  ok(trimmed);
+  equal(trimmed.admissionAt, undefined);
+  equal(trimmed.status, 'needs_input');
+  f.config.source.mail = f.source('mail', 2);
+  let active = true;
+  f.wait(async () => { active = false; });
+  await rejects(f.service.voiceTurn(owner, 'interrupt', { op: 'update', time: '13:35' }, () => active, trimmed));
+  deepEqual(f.service.get(owner, draft.id), trimmed);
+  f.service.forgetCurrent(owner);
+  await rejects(f.service.voiceTurn(owner, 'unbound', { op: 'update', time: '13:35' }, current));
+  deepEqual(f.automaticSends, []);
+});
+
+test('037 voice cannot dismiss a verified cancellation or modify a submission with unknown status', async t => {
+  const f = fixture();
+  t.after(() => f.db.close());
+  const booking = { ...reservation, text: reservation.text + '\n预约编号：A123456' };
+  f.config.mail = [booking, { ...booking, key: 'cancelled', at: now, title: '美术馆展览预约取消通知',
+    text: '1月2日的预约已取消。\n预约编号：A123456' }];
+  const cancelled = await f.service.voiceTurn(owner, 'start', inviteTool, current);
+  ok(cancelled);
+  equal(cancelled.issues[0].kind, 'reservation_cancelled');
+  await rejects(f.service.voiceTurn(owner, 'override', { op: 'update', unrelatedCancellation: true }, current, cancelled));
+  equal(f.writes.size, 0);
+  f.config.mail = [booking];
+  const next = await f.service.voiceTurn(owner, 'other', { ...inviteTool, delivery: 'draft' }, current);
+  ok(next);
+  f.status.set(next.anchor, 'unknown');
+  const updated = await f.service.voiceTurn(owner, 'change', { op: 'update', time: '13:42' }, current, next);
+  match(updated?.summary ?? '', /先核对上一版/u);
+  equal(f.service.get(owner, next.id)?.meetingAt, local(13, 30));
+  deepEqual(f.correction, []);
+  deepEqual(f.automaticSends, []);
+});
+
+test('037 privacy-only voice edit preserves the prior slot for restore and never reopens the source', async t => {
+  const f = fixture();
+  t.after(() => f.db.close());
+  const { omitCode: _omitted, ...original } = inviteTool;
+  const start = await f.service.voiceTurn(owner, 'start', { ...original, delivery: 'draft' }, current);
+  ok(start);
+  const changed = await f.service.voiceTurn(owner, 'change', { op: 'update', time: '13:45' }, current, start);
+  ok(changed);
+  const count = f.reads.length;
+  const privateDraft = await f.service.voiceTurn(owner, 'privacy', { op: 'update', omitCode: true }, current, changed);
+  ok(privateDraft);
+  equal(f.reads.length, count);
+  equal(f.rules.get(start.anchor)?.noEntryCode, true);
+  const restored = await f.service.voiceTurn(owner, 'restore', { op: 'restore' }, current, privateDraft);
+  equal(restored?.meetingAt, start.meetingAt);
+  deepEqual(restored?.privacy, ['omit_access_code']);
+  deepEqual(f.automaticSends, []);
 });

@@ -153,9 +153,9 @@ export function WorkIssueFocus({
   const evidence = checkEvidence(view, row);
   const { problem, changed, truncated, locations, region, regionLocation, comparison } = evidence;
   const [target, choose] = useState<IssueLocation | 'region' | undefined>(() =>
-    /示意|截图|预览|局部图|按钮|区域/.test(locate.text) && !locate.ambiguous
+    locate.target.view === 'region'
       ? 'region'
-      : dictatedLocation(locate.text, locations, locate.ambiguous),
+      : dictatedLocation(locate.target, locations),
   );
   const point = target === 'region' ? regionLocation : target;
   const source = useMemo(

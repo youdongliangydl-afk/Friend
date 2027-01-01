@@ -12,7 +12,7 @@ function inRequest(input: string, name: string) {
     (/[a-z0-9_]$/.test(key) ? '(?![a-z0-9_])' : ''), 'u').test(source);
 }
 
-export function contractItems(value: unknown, input?: string): string[] | undefined {
+export function contractItems(value: unknown, input?: string, voice?: {development?:string[]}): string[] | undefined {
   if (value === undefined) return;
   const guidance = '请逐项引用本人原文中的功能名，每个可独立改向和验收的功能各列一个交付项。';
   if (!input || !Array.isArray(value) || !value.length || value.length > 12)
@@ -26,6 +26,16 @@ export function contractItems(value: unknown, input?: string): string[] | undefi
     return item;
   });
   const keys = items.map(formatKey);
+  if (voice) {
+    // Preserve the exact independently extracted contract. The second
+    // model cannot omit, merge, substitute or add a deliverable.
+    const expected = voice.development;
+    const formats = keys.filter(key=>Object.hasOwn(extensions,key));
+    if (!expected || items.length!==expected.length || items.some(item=>!expected.includes(item)) ||
+        items.some(item=>mergesExportFormats(item,Object.keys(extensions))) ||
+        formats.length!==outputKinds(formats).size) throw Error(guidance);
+    return items;
+  }
   for (const formats of requestedExportGroups(input)) {
     // The same suffixes (e.g. Word and DOCX) are one acceptance check. Only
     // names in this export request can satisfy it, never incidental file names.

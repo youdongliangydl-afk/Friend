@@ -5,6 +5,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import test, { type TestContext } from 'node:test';
 import type { nativeWindow } from '../src/pi/doro-native';
 import { ComputerStopUnknown, stopComputerInput } from '../src/pi/computer-launch';
+import type { VoiceDispatch } from '../src/pi/voice-intent';
 import { desktopIntent, freefallRevision, namedApplication, stopDesktopIntent } from '../src/pi/freefall';
 import { desktopPlan, matchesDesktopStep } from '../src/pi/freefall-plan';
 import { fixture } from './evolution-fixture';
@@ -15,7 +16,9 @@ const utterance = '请在文本编辑里输入松林夜航。';
 const insert = { ...target, action: 'type', text: '松林夜航' };
 const tick = () => wait(0);
 
-async function controlled(t: TestContext, text = utterance, voice = true, targetApp = app) {
+async function controlled(t: TestContext, text = utterance, voice = true, targetApp = app,
+                          intent:VoiceDispatch = {kind:'task',route:'desktop',args:{operation:'operate',app:'文本编辑',
+                            steps:[{kind:'type',input:insert.text}]}}) {
   const f = fixture(t);
   const ownerId = f.owner.id;
   const mac = f.manager.mac;
@@ -93,7 +96,7 @@ async function controlled(t: TestContext, text = utterance, voice = true, target
   await mac.settings({ ownerId, action: 'save', patch: { control: 'interact', foreground: true } });
   calls.length = 0;
   if (voice) {
-    f.manager.voiceInput({ ownerId, requestId: 'voice-' + randomUUID(), text: '【语音转写】' + text, reference: {}, closing: false });
+    f.manager.voiceInput({ ownerId, requestId: 'voice-' + randomUUID(), text: '【语音转写】' + text, reference: {}, closing: false, intent });
     f.consume(ownerId);
   } else f.user(text);
   const run = async (name: string, args: Record<string, unknown> = {}) => {
@@ -161,7 +164,7 @@ test('P01 ordinary speech, local navigation, hypotheticals, quotes, questions an
     '只有打开窗口才能输入', '“在文本编辑里输入日记”', '不是让你输入', '他让我打开文本编辑', '我刚刚打开了文本编辑',
     '不用操作电脑', '我来接手', '打开原表', '看看进度', '你能不能输入这个', '刚才的输入是什么', '你好'])
     assert.equal(desktopIntent(text), false, text);
-  const f = await controlled(t, '怎么在文本编辑里输入备忘？');
+  const f = await controlled(t, '怎么在文本编辑里输入备忘？', true, app, {kind:'query'});
   await assert.rejects(f.inspect());
   assert.deepEqual(f.calls, []);
   assert.equal(f.activity(), undefined);
@@ -183,7 +186,8 @@ test('P01 text intended for typing cannot name a different target application or
   assert.equal(namedApplication(text, app.bundleId, app.name), false);
   assert.equal(namedApplication('请在备忘录里输入文本编辑。', app.bundleId, app.name), false);
   assert.equal(namedApplication('请在文本编辑里输入「备忘录」。', app.bundleId, app.name), true);
-  const f = await controlled(t, text);
+  const f = await controlled(t, text, true, app, {kind:'task',route:'desktop',args:{operation:'operate',app:'备忘录',
+    steps:[{kind:'type',input:'文本编辑'}]}});
   await assert.rejects(f.inspect());
   assert.equal(f.calls.includes('freefallTarget'), false);
   assert.equal(f.activity(), undefined);

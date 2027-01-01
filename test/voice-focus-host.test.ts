@@ -100,6 +100,7 @@ test('W02 real host queue retains prior draft and attachments. Only the exact co
   let audio!:(event:ContinuousAudioEvent)=>void;
   let admissionFailure:unknown;
   const voice=new WorkVoiceService({
+    interpret:async()=>({kind:'review'}),
     current:(id,where)=>workVoiceBinding(host,id,where),available:()=>true,emit:event=>events.push(event),
     device:cb=>{audio=cb;return {async start(){},close(){},async finish(){},speak(){},stopSpeaking(){},mute(){},async resume(){}}},
     send:(id,requestId,text)=>{try{host.send({id,requestId,type:'send',text,mode:'steer'})}catch(e){admissionFailure=e;throw e}},

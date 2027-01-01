@@ -3,7 +3,7 @@ import type { SourceSample } from './companion-contract';
 import { compact, digest } from './companion-opportunities';
 import { fileCurrent } from './companion-sources-local';
 import { incomingLarkMessages, larkReplyAuthor } from './companion-sources-lark';
-import { buildRosterDraft, selectRosterDraft, type PastedRosterReply, type RosterDecision, type RosterDraft } from './companion-roster-draft';
+import { buildRosterDraft, rosterFromEvidence, selectRosterDraft, type PastedRosterReply, type RosterDecision, type RosterDraft } from './companion-roster-draft';
 import type { WatchFact } from './companion-watch-results';
 
 export type RosterOnceView = { id: string; version: number; at: number; expires: number; roster: RosterDraft };
@@ -94,21 +94,36 @@ export class PersonalRosterOnce {
 
   turn(owner: string, requestId: string, text: string, input: Inputs): RosterOnceView | undefined {
     const turn = parseTurn(text);
-    if (!turn || !owner || !requestId || requestId.length > 180 || !input.current()) return;
+    if (!turn) return;
+    return this.prepare(owner,requestId,text,input,turn);
+  }
+
+  voiceTurn(owner:string, requestId:string, topic:string, text:string, input: Inputs) {
+    // Only the original evidence is eligible. Never treat generated parameters
+    // as a table, receipt, reply or authoritative list of people.
+    const lines=text.normalize('NFC').trim().split(/\r?\n/u).slice(1);
+    return this.prepare(owner,requestId,text,input,{directive:topic,lines},true);
+  }
+
+  private prepare(owner:string,requestId:string,text:string,input:Inputs,
+    turn:{directive:string;lines:string[]},voice=false) {
+    if (!owner || !requestId || requestId.length > 180 || !input.current()) return;
     const at = this.now();
     const samples = input.samples ?? [];
     if (samples.length > 8) return;
     const valid = input.samples ? () => input.evidenceCurrent?.() !== false &&
       samples.every(sample => (sample.validUntil ?? Infinity) > this.now() && fileCurrent(sample)?.() !== false) : () => true;
     if (!valid()) return;
-    const inputHash = digest(text, samples.map(({ kind, key, title, text }) => [kind, key, title, text]));
+    const inputHash = digest(voice,turn.directive,text, samples.map(({ kind, key, title, text }) => [kind, key, title, text]));
     const prior = this.list(owner).find(item => this.rows.get(item.id)?.requestId === requestId);
     if (prior) {
       if (this.rows.get(prior.id)?.inputHash !== inputHash) throw changed();
       return prior;
     }
     const pasted = pastedFacts(turn.lines, turn.directive, requestId, at);
-    const roster = buildRosterDraft(turn.directive, [...pasted.sources, ...sourceFacts(samples, at)], at, pasted.replies, true);
+    const facts = [...pasted.sources, ...sourceFacts(samples, at)];
+    const roster = voice ? rosterFromEvidence(turn.directive, facts, at, pasted.replies, true)
+      : buildRosterDraft(turn.directive, facts, at, pasted.replies, true);
     if (!roster || !input.current() || !valid()) return;
     const expires = Math.min(at + retention, input.usableUntil ?? Infinity,
       ...samples.map(sample => sample.validUntil ?? Infinity));

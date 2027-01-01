@@ -193,6 +193,13 @@ export class CompanionReplyWatches {
   offer(owner: string, text: string, messages: readonly Message[], outgoing: CompanionOutgoingView, receiptId?: string) {
     const intent = replyDelegation(text);
     if (!intent) return false;
+    return this.offerScope(owner, {reference:exactReference.test(intent.reference) ? null : intent.reference,
+      deadline:replyDeadline(intent.ending,this.now())}, messages, outgoing, receiptId);
+  }
+
+  offerScope(owner:string, scope:{reference:string|null;deadline?:number}, messages:readonly Message[], outgoing:CompanionOutgoingView, receiptId?:string) {
+    const {reference,deadline} = scope;
+    if (deadline!==undefined && (!Number.isSafeInteger(deadline) || deadline<=this.now())) return false;
     const card = receiptId ? undefined : dialogueDrafts(messages, outgoing).active;
     const id = receiptId ?? card?.receipt?.id;
     const sent = id && this.opt.submission(owner, id);
@@ -202,12 +209,11 @@ export class CompanionReplyWatches {
     if (!verified) return false;
     const { contact, source } = verified;
     const labels = [contact?.name, contact?.display, sent.recipientLabel, card?.addressee, sent.kind === 'mail' ? sent.to : undefined];
-    if (!exactReference.test(intent.reference) && !labels.some(label => label && matchName(label, intent.reference))) return false;
+    if (reference!==null && !labels.some(label => label && matchName(label, reference))) return false;
     const appointment = replyAppointment(sent.body, sent.at);
     if (!appointment && !/邀约|邀请|约你|约[你您]|见面|碰面|一起/u.test((sent.subject ?? '') + sent.body)) return false;
     if (appointment && this.appointmentEnds(appointment) <= this.now()) return false;
     const row = this.rows(owner).find(item => item.receiptId === id);
-    const deadline = replyDeadline(intent.ending, this.now());
     if (row) {
       if (row.status !== 'offer') return false;
       if (row.deadline !== deadline) { row.deadline = deadline; this.save(owner, row); }

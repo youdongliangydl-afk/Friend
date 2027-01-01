@@ -207,10 +207,11 @@ export function applyMeetingSupplement(draft: MeetingDraft, input: string, now: 
   return next;
 }
 
-type MeetingRequestText = { title: string; created: number; supplemented?: string[] };
+type MeetingRequestText = { voice?: {meeting?: MeetingDraft;useLark?:boolean}; title: string; created: number; supplemented?: string[] };
 
 export function meetingDraft(request: MeetingRequestText): MeetingDraft {
-  const parsed = parseMeetingRequest(request.title, request.created) ?? {
+  const parsed: MeetingDraft = request.voice ? request.voice.meeting ?? {count:2,parties:[]} :
+    parseMeetingRequest(request.title, request.created) ?? {
     ...schedule(normalizeMeetingText(request.title), request.created), count: 2, parties: [],
   };
   return (request.supplemented ?? []).reduce((draft, text) => applyMeetingSupplement(draft, text, request.created), parsed);
@@ -221,8 +222,9 @@ export function delegatedMeetingScope(request: MeetingRequestText, contacts: rea
   const draft = meetingDraft(request);
   const { subject, day, deadline, duration } = draft;
   if (!subject || !day || !duration || !deadline || deadline <= now || draft.parties.length !== draft.count ||
+      (request.voice ? request.voice.useLark !== true :
       !/(?:跟进到|截止到?|截至|收齐到|等到|直到)/u.test(`${request.title}\n${request.supplemented?.join('\n') ?? ''}`) ||
-      /(?:不用|不查|不读|不要(?:看|读|查|用))飞书|(?:仅|只)(?:看|用|查|读)/u.test(request.title)) return;
+      /(?:不用|不查|不读|不要(?:看|读|查|用))飞书|(?:仅|只)(?:看|用|查|读)/u.test(request.title))) return;
   const parties: MeetingPartyInput[] = [];
   const names = new Set<string>();
   const peers = new Set<string>();
@@ -232,7 +234,7 @@ export function delegatedMeetingScope(request: MeetingRequestText, contacts: rea
     const matches = contacts.filter(contact => contact.name.normalize('NFKC').trim().toLowerCase() === name);
     if (matches.length !== 1) return;
     const [contact] = matches;
-    if (peers.has(contact.sender) || !eligible.some(target => target.kind === 'lark' && target.object === contact.target.object)) return;
+    if (request.voice && !contact.direct || peers.has(contact.sender) || !eligible.some(target => target.kind === 'lark' && target.object === contact.target.object)) return;
     names.add(name);
     peers.add(contact.sender);
     parties.push({ ...party, target: { ...contact.target, filter: subject }, sender: contact.sender });

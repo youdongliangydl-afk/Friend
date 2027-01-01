@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {structuredQuoteInput, type StructuredQuoteInput} from './desktop-dialogue-work';
 import {analyzeQuote, reviseQuoteBudget, type QuoteBookIssue, type QuoteCalculation} from './quote-book';
 import {recoverQuoteWorkbook, writeQuoteWorkbook, type QuoteWorkbookResult} from './quote-book-file';
+import {voiceQuote} from './work-desk-voice';
 import type {WorkDeskInput, WorkDeskRow} from './work-desk-contract';
 import type {WorkQuoteAction, WorkQuoteCard} from './work-quote-contract';
 import type {QuoteSource, QuoteWindow, QuoteWindowPage, WorkQuoteHost} from './work-quote-host';
@@ -205,10 +206,10 @@ export class WorkQuote {
     }
   }
 
-  input(input: WorkDeskInput) {
+  input({voiceArgs, ...input}: WorkDeskInput) {
     if (!this.active(input.owner)) return false;
     if (this.get(input.owner, input.request)) return true;
-    const parsed = structuredQuoteInput(input.text);
+    const parsed = input.voice ? voiceQuote(voiceArgs) : structuredQuoteInput(input.text);
     if (!parsed) return false;
     const previous = parsed.kind === 'revise' ? this.latest(input.owner) : undefined;
     if (parsed.kind === 'revise' && (!previous || previous.phase !== 'ready' ||

@@ -10,6 +10,10 @@ import { needsWatchCondition, watchCondition, watchConditionAnswer, watchEnd, ty
 import { parseMeetingRequest } from './personal-meeting-draft';
 
 export type WatchRequest = {
+  voice?: {
+    version?: number; meeting?: import('./personal-meeting-draft').MeetingDraft; useLark?: boolean;
+    topic?: string; roster?: true; venueDraft?: true; source?: 'files'|'calendar'|'mail'|'browser'|'larkChat'|'larkDoc';
+  };
   owner: string; title: string; anchor: string; created: number; deadline?: number;
   meeting?: true; condition?: WatchCondition; askCondition?: true; supplemented?: string[];
 };
@@ -60,7 +64,12 @@ export function watchOptions(view: CompanionView): WatchTarget[] {
   });
 }
 
-export function suggestedWatchTargets(choices: WatchTarget[], title: string) {
+export function suggestedWatchTargets(choices: WatchTarget[], title: string, voice?: WatchRequest['voice']) {
+  if (voice) {
+    const named = choices.filter(target => !voice.source || target.kind === voice.source ||
+      target.kind === 'lark' && (target.object.startsWith('oc_') ? 'larkChat' : 'larkDoc') === voice.source);
+    return named.length === 1 ? [{...named[0], ...(voice.topic && {filter:voice.topic})}] : [];
+  }
   const restricted = /(?:仅|只)(?:看|读|查|关注)(?:刚才|已|之前)?(?:授权的)?(本地文件|飞书文档|飞书会话|邮件|日历|网页)/u.exec(title)?.[1];
   const kind = restricted && ({
     本地文件: ['files'], 飞书文档: ['lark'], 飞书会话: ['lark'],

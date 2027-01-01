@@ -1,3 +1,4 @@
+import type { VoiceDispatch } from './voice-intent';
 import { randomInt, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { FreefallActivity, FreefallTicketActivity, FreefallTicketPermission, MacSettingAction } from './doro-mac-types';
@@ -18,13 +19,14 @@ export interface TicketVoiceTurn {
   callId: string;
   requestId: string;
   text: string;
+  intent: VoiceDispatch;
   local: boolean;
   automatic?: boolean;
   signal: AbortSignal;
   valid: () => boolean;
   recheckValid?: () => boolean;
 }
-type Intent = { text: string; time?: string; day?: string; thisTicket: boolean };
+type Intent = { title?: string; time?: string; day?: string; thisTicket: boolean };
 type Row = { key: string; title: string; session: string; canOpen: boolean };
 type Target = TicketProvider & { pid: number; window: string; app: string; title: string };
 type Monitor = { marker: number; controller: AbortController };
@@ -33,27 +35,48 @@ type Permission = {
   monitor: Monitor; timer: ReturnType<typeof setTimeout>;
 };
 type Scope = {
-  turn: TicketVoiceTurn; token: string; controller: AbortController;
+  intent: Intent; turn: TicketVoiceTurn; token: string; controller: AbortController;
   target?: Target; row?: Row; monitor?: Monitor; expiresAt: number; opened: boolean;
   posting?: boolean; stopReason?: string;
   timer?: ReturnType<typeof setTimeout>;
   choose?: (choice: string) => void; approve?: (remember: boolean) => void;
   choices?: Map<string, Row>;
 };
-type Retry = { turn: TicketVoiceTurn; target: Target; row?: Row };
-type Visible = { owner: string; callId: string; view: FreefallActivity; retry?: Retry };
+type Retry = { turn: TicketVoiceTurn; intent: Intent; target: Target; row?: Row };
+type Visible = {
+  owner: string; callId: string; view: FreefallActivity; retry?: Retry;
+  observed?: {target:Target; row:Row};
+};
 type PermissionNotice = { owner: string; callId: string; view: FreefallTicketPermission; until: number };
 
-export function ticketIntent(raw: string): Intent | undefined {
-  const text = raw.replace(/^【语音转写】/u, '').normalize('NFKC').trim()
-    .replace(/「查看详情」|“查看详情”|"查看详情"/gu, '查看详情');
-  if (!text || text.length > 120 || /[\n\r“”「」『』"；;]|不要|不用|别|不想|假[设如]|如果|例如|说过|他说|她说|引用|翻译|教程|付款|支付|购买|买票|订票|改签|退票|取消|发给|转给|发送|密码|票码|二维码/u.test(text)) return;
-  const ask = /(?:从哪(?:个)?(?:门|入口)进|哪(?:个|里)门?进场|入场口(?:在哪|是哪里)|入场入口|从哪里进[场门]?|怎么进场|查看详情|查(?:看)?(?:一下)?(?:这张|我的)?票(?:的)?详情|查(?:一下)?入场口)/u;
-  if (!ask.test(text) || !/票|预约|看展|展览|演出|场次|入场口|入场入口/u.test(text)) return;
-  const time = text.match(/(?:[01]?\d|2[0-3])[:：][0-5]\d/u)?.[0].replace(/^([0-9]):/u, '0$1:');
-  const day = text.match(/(?:周|星期)[一二三四五六日天]|\d{1,2}月\d{1,2}[日号]/u)?.[0]
-    .replace(/^星期/u, '周').replace(/天$/u, '日').replace(/号$/u, '日');
-  return { text, time, day, thisTicket: /这张|刚才那张|同一张/u.test(text) };
+export function ticketIntent(source: string, dispatch?: VoiceDispatch): Intent | undefined {
+  if (!source.trim() || source.length > 8000 || !dispatch || dispatch.kind === 'query' || dispatch.route !== 'ticket') return;
+  const args = dispatch.args ?? {};
+  if (typeof args !== 'object' || Array.isArray(args) ||
+      Object.keys(args).some(key => !['title','day','time','thisTicket'].includes(key))) return;
+  const {title,time,thisTicket} = args;
+  const day = typeof args.day === 'string' ? canonicalDay(args.day) : args.day;
+  if ((title !== undefined && (!safeField(title) || !source.includes(title))) ||
+      (day !== undefined && (typeof day !== 'string' || !/^(?:周[一二三四五六日]|(?:[1-9]|1[0-2])月(?:[1-9]|[12]\d|3[01])日)$/u.test(day))) ||
+      (time !== undefined && (typeof time !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/u.test(time))) ||
+      (thisTicket !== undefined && typeof thisTicket !== 'boolean')) return;
+  const normalized = canonicalDay(source);
+  if (day && !dayValues(normalized).includes(day)) return;
+  const times = clockValues(normalized);
+  if (time && times.length && !times.includes(time)) return;
+  return {title,day,time,thisTicket:thisTicket === true};
+}
+
+// Compare only explicit calendar and clock values. Do not infer a request
+// from an application, a ticket name or a phrase in the transcript.
+function canonicalDay(text: string) {
+  return text.normalize('NFKC').replaceAll('星期','周').replaceAll('周天','周日').replaceAll('号','日');
+}
+function dayValues(text: string): string[] {
+  return text.match(/周[一二三四五六日]|(?<!\d)\d{1,2}月\d{1,2}日/gu) ?? [];
+}
+function clockValues(text: string) {
+  return (text.match(/(?<!\d)(?:[01]?\d|2[0-3]):[0-5]\d(?!\d)/gu) ?? []).map(t => t.padStart(5,'0'));
 }
 
 function safeField(value: unknown, size = 80): value is string {
@@ -68,22 +91,18 @@ function rowOf(value: unknown): Row | undefined {
   return { key: row.key, title: row.title, session: row.session, canOpen: row.canOpen };
 }
 
-function ticketSelection(rows: Row[], intent: Intent, granted?: Row) {
+function ticketSelection(rows: Row[], intent: Intent, previous?: Row) {
   const options = rows.filter(row => {
-    const session = row.session.normalize('NFKC').replace(/星期/u, '周').replace(/天/u, '日').replace(/号/u, '日');
-    const clock = session.match(/(?:[01]?\d|2[0-3]):[0-5]\d/u)?.[0].replace(/^([0-9]):/u, '0$1:');
-    return (!intent.day || session.includes(intent.day)) &&
-      (!intent.time || clock === intent.time);
+    const session = canonicalDay(row.session);
+    return (!intent.day || dayValues(session).includes(intent.day)) &&
+      (!intent.time || clockValues(session)[0] === intent.time);
   });
-  const titleMatches = options.filter(row => intent.text.includes(row.title));
-  if (titleMatches.length) return titleMatches;
-  if (intent.thisTicket && granted) return options.filter(row => row.key === granted.key);
-  return options;
+  return options.filter(row => (!intent.title || intent.title === row.title) &&
+    (!intent.thisTicket || !previous || sameTicket(row,previous)));
 }
 
 function namesTicket(intent: Intent, row: Row) {
-  if (intent.thisTicket || intent.text.includes(row.title)) return true;
-  return !!intent.day && /(?:看展|展览).{0,4}[,，]/u.test(intent.text) && /展/u.test(row.title);
+  return intent.thisTicket || intent.title === row.title || !!intent.day;
 }
 
 function sameTarget(a: Target, b: Target) {
@@ -151,7 +170,8 @@ export class FreefallTicket {
         phase, voice: true, perception: 'controls', expiresAt, action: label, reason, ticket,
         ...(uncertain && { uncertain: true }),
         ...(confirm && { allowOnce: true, modelLabel: '本机模型', scopeLabel: row ? `${row.session} · 场次和入口` : '场次和入口' }) },
-      ...(stage === 'handedBack' && !uncertain && { retry: { turn, target, row } }),
+      ...(stage === 'complete' && row && {observed:{target,row}}),
+      ...(stage === 'handedBack' && !uncertain && { retry: { turn, target, row, intent: scope.intent } }),
     };
     this.changed(turn.ownerId);
   }
@@ -242,9 +262,7 @@ export class FreefallTicket {
       const retry = shown.retry;
       const valid = retry?.turn.recheckValid;
       if (!retry || !valid?.() || !this.allowed(owner) || scope) throw Error(closed);
-      const intent = ticketIntent(retry.turn.text);
-      if (!intent) throw Error(closed);
-      void this.run({ ...retry.turn, valid, signal: new AbortController().signal }, intent, retry);
+      void this.run({ ...retry.turn, valid, signal: new AbortController().signal }, retry.intent, retry);
       return true;
     }
     if (!scope || scope.token !== a.token || !this.current(scope)) throw Error(closed);
@@ -266,7 +284,7 @@ export class FreefallTicket {
   }
 
   async voice(turn: TicketVoiceTurn) {
-    const intent = ticketIntent(turn.text);
+    const intent = ticketIntent(turn.text,turn.intent);
     if (!intent || !turn.local || !this.providers.length) return;
     if (!turn.callId || !turn.requestId || !turn.valid() || turn.signal.aborted || !this.allowed(turn.ownerId)) return;
     if (this.lastCall !== turn.callId) {
@@ -359,8 +377,10 @@ export class FreefallTicket {
   }
 
   private async run(turn: TicketVoiceTurn, intent: Intent, retry?: Retry): Promise<{ text: string } | undefined> {
-    const scope: Scope = { turn, target: retry?.target, token: randomUUID(), controller: new AbortController(),
+    const scope: Scope = { intent, turn, target: retry?.target, token: randomUUID(), controller: new AbortController(),
       expiresAt: this.now() + duration, opened: false };
+    // The prior receipt can only narrow a follow-up. It never grants access.
+    const observed = this.last?.owner === turn.ownerId && this.last.callId === turn.callId ? this.last.observed : undefined;
     this.scope = scope;
     this.last = undefined;
     const abort = () => {
@@ -403,8 +423,9 @@ export class FreefallTicket {
         if (this.grant === grant) this.forget(grant, 'windowChanged');
         grant = undefined;
       }
+      const prior = grant?.row ?? (observed && sameTarget(observed.target,source.target) ? observed.row : undefined);
       const matches = retry?.row ? source.rows.filter(row => sameTicket(row, retry.row!)) :
-        ticketSelection(source.rows, intent, grant?.row);
+        intent.thisTicket && this.requests.size > 1 && !prior ? [] : ticketSelection(source.rows,intent,prior);
       if (!matches.length) throw Error('票夹里没有找到这场预约。');
       let selected = matches[0];
       if (matches.length > 1) {

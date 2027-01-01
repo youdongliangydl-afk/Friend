@@ -6,7 +6,7 @@ import { sources, sourceLabels, type CompanionAlert, type CompanionPrefs, type C
 import type { CompanionEvents, WorkOrigin } from './companion-events';
 import type { CompanionWatches } from './companion-watches';
 import { isReplyWatchAnchor } from './companion-reply-intent';
-import { buildRosterDraft } from './companion-roster-draft';
+import { watchRosterDraft } from './companion-roster-draft';
 import { watchFacts, watchOpportunity, watchSnapshot, type MeetingRead, type WatchFact } from './companion-watch-results';
 import type { CompanionGoals, GoalClaim } from './companion-goals';
 import type { Preparations } from './companion-preparations';
@@ -271,7 +271,7 @@ export class CompanionScheduler {
         if (samples.some(sample=>fileCurrent(sample)?.()===false)) throw superseded();
         if (this.opt.preparations.reconcileRecommendationSources(owner,samples,item.id)) this.opt.changed();
         const keys=watchSnapshot(facts);
-        if (item.condition || item.roster || buildRosterDraft(item.title,facts,this.now())) {
+        if (item.condition || item.roster || watchRosterDraft(item,facts,this.now())) {
           attempts++;
           watches.record(owner,item,facts,keys);
           continue;

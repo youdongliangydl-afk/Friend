@@ -34,8 +34,8 @@ async function fixture(t: import('node:test').TestContext, overrides: Partial<Wo
   return {service, host, db, opened, directory};
 }
 
-function input(service: WorkQuote, text: string, id = request, at = 100, voice = false) {
-  return service.input({owner, request: id, at, text, voice});
+function input(service: WorkQuote, text: string, id = request, at = 100, voiceArgs?: Record<string, unknown>) {
+  return service.input({owner, request: id, at, text, voice: !!voiceArgs, voiceArgs});
 }
 
 async function card<S extends WorkQuoteCard['state']>(service: WorkQuote, state: S, id = request) {
@@ -63,7 +63,9 @@ test('captures only explicit current quote tasks and preserves 029 generic reque
 
 test('W17 and W20 use actual workbooks, isolate revisions, and reject duplicate turns', async t => {
   const {service, opened, directory} = await fixture(t);
-  assert.equal(input(service, instruction + '\n' + quoteText, request, 100, true), true);
+  assert.equal(input(service, instruction + '\n' + quoteText, request, 100, {
+    op:'quote', source:'dictated', budget:'三千元', rows:quoteText.split('\n'),
+  }), true);
   assert.equal(input(service, instruction + '\n别的项目 999 元'), true);
   const first = await card(service, 'ready');
   assert.deepEqual([first.totalCents, first.remainingCents], [288_000, 12_000]);
@@ -457,4 +459,46 @@ test('W24 gates open and watch on exact current workbook content', async t => {
   assert.equal(service.watchVersion(owner, request), undefined);
   service.clear(owner);
   assert.deepEqual(new WorkQuote(host).rows(owner), []);
+});
+
+test('037 voice quote rejects mixed sources, implicit permission, and missing model arguments before reads', async t => {
+  const {service} = await fixture(t, {
+    sources: () => assert.fail('unexpected file lookup'),
+    quoteWindow: () => assert.fail('unexpected window lookup'),
+  });
+  const fields = {op:'quote', budget:'199元'};
+  for (const voiceArgs of [undefined, {...fields, source:'files', title:'../报价'},
+       {...fields, source:'window', rows:['甲 10元']}, {...fields, source:'window', grant:true},
+       {...fields, source:'dictated', rows:[]}, {...fields, source:'dictated', rows:['甲 10元', '']},
+       {...fields, source:'dictated', rows:['甲 10元'], title:'乙'}, {op:'confirmRoute'}]) {
+    assert.equal(service.input({owner, text:windowInstruction, at:100, request, voice:true, voiceArgs}), false);
+  }
+  assert.equal(service.rows(owner).length, 0);
+});
+
+test('037 model-selected voice source stays bound, and a revised budget creates a new verified workbook', async t => {
+  let reads = 0;
+  const {service, directory} = await fixture(t, {
+    sources: () => assert.fail('window request must not search files'),
+    quoteWindow: () => { reads++; return undefined; },
+  });
+  const fields = {op:'quote', budget:'720元'};
+  assert.equal(input(service, '按眼前这份来。', 'screen', 5, {...fields, source:'window'}), true);
+  await card(service, 'paused', 'screen');
+  assert.equal(reads, 1);
+  const transcript = '车费二百一，餐费三百，可用的是七百二十块。帮我做成表看看能省多少。';
+  assert.equal(input(service, transcript, request, 10, {
+    ...fields, source:'dictated', rows:['车费 210元', '餐费 300元'],
+  }), true);
+  const first = await card(service, 'ready');
+  assert.equal(first.remainingCents, 21000);
+  assert.equal(service.rows(owner).find(row => row.request === request)?.text, transcript);
+  const revise = {op:'reviseBudget', budget:'600元'};
+  assert.equal(input(service, '上限再收紧到六百，重算一遍。', 'next', 12, revise), true);
+  const next = await card(service, 'ready', 'next');
+  assert.equal(next.previous?.version, first.file.version);
+  assert.equal(next.remainingCents, 9000);
+  assert.equal(input(service, '改为六百元。', 'late', 600013, revise), false);
+  assert.equal((await readdir(directory)).filter(file => file.endsWith('.xlsx')).length, 2);
+  assert.equal(reads, 1);
 });

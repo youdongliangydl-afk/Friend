@@ -103,7 +103,7 @@ const DeliverySession = createContext<{
 }>({ id: '', workspace: '', canRetryCheckpoint: false });
 export type Act = (
   action: Action,
-) => Promise<{ id?: string; message?: string; models?: string[]; text?: string }>;
+) => Promise<{ id?: string; message?: string; models?: string[]; text?: string; voiceGoal?:import('../voice-goal').VoiceGoal }>;
 export function formatTime(at: number) {
   if (!at) return '';
   const date = new Date(at);

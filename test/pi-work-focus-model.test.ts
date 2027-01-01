@@ -112,12 +112,15 @@ test('no read target for an older run, a changed workspace, or invented location
   }
 });
 test('ambiguous speech or multiple candidate locations leave the choice to the user', () => {
-  assert.equal(dictatedLocation('定位到出错行', [point], false), point);
-  assert.equal(dictatedLocation('看看这里', [point], true), undefined);
-  assert.equal(dictatedLocation('定位到第 2 行', [point], false), undefined);
-  assert.equal(dictatedLocation('定位到 src/form.ts', [point], false), undefined);
-  assert.equal(dictatedLocation('定位到出错行', [point, { ...point, line: 10 }], false), undefined);
-  assert.equal(dictatedLocation('定位到出错行', [], false), undefined);
+  const code = {view:'code'} as const;
+  assert.equal(dictatedLocation(code, [point]), point);
+  assert.equal(dictatedLocation({view:'choose'}, [point]), undefined);
+  assert.equal(dictatedLocation({view:'region'}, [point]), undefined);
+  assert.equal(dictatedLocation({...code,line:2}, [point]), undefined);
+  assert.equal(dictatedLocation({...code,path:'src/form.ts'}, [point]), undefined);
+  assert.equal(dictatedLocation({...code,line:point.line,path:point.path}, [point]),point);
+  assert.equal(dictatedLocation(code, [point, { ...point, line: 10 }]), undefined);
+  assert.equal(dictatedLocation(code, []), undefined);
 });
 test('a viewport refers only to a path and line from that diagnostic', () => {
   const region = { viewport: { width: 420, height: 740 }, rect: { x: 56, y: 34, width: 32, height: 32 } };

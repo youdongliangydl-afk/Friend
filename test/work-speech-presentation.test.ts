@@ -83,13 +83,13 @@ test('expired dictation leaves one dismissible notice and the editable draft, wi
 });
 
 test('one-shot review owns the original instruction and its scope without a duplicate call or primary button',()=>{
-  const review={turnId:'r',text:'保留原色，只改变字号'};
+  const review={turnId:'r',text:'保留原色，只改变字号',highlights:['只改变字号']};
   const voice=model({call:{...call,scope:'steer'},review,signal:{...signal,mode:'waiting'},receipt:undefined});
   const html=compose(voice);
   assert.match(html,/语音调整.*界面 \/ 调节页面布局.*保留原色，<mark>只改变字号<\/mark>.*编辑.*放弃口述.*发送调整/s);
   assert.doesNotMatch(html,/未发送|草稿和附件单独保留|wf-call|wf-level|pi-send-button|pi-stop-button|挂断/);
-  assert.match(compose({...voice,call}),/语音调整.*暂停接收新口述.*静音.*挂断/s);
-  assert.match(compose({...voice,review:{...review,text:'只改这里。'}}),/明确调整范围.*disabled=""[^>]*>发送调整/s);
+  assert.match(compose({...voice,call}),/语音调整.*正在听.*静音.*挂断/s);
+  assert.match(compose({...voice,review:{...review,text:'只改这里。',blocked:true}}),/明确调整范围.*disabled=""[^>]*>发送调整/s);
 });
 
 test('the queue and its matching active microphone appear once together and status follows real events',()=>{

@@ -12,6 +12,7 @@ import { desktopPrefs } from '../preferences';
 import { applyAppearance } from './Appearance';
 import { FriendMark } from './FriendMark';
 import { DoroVoice } from './DoroVoice';
+import { DictationDraft } from './dictation-draft';
 import { OverlayReference } from './OverlayReference';
 import { voicePrefix } from '../personal-voice-contract';
 import { VoiceCaption } from './VoiceCaption';
@@ -154,6 +155,7 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
   const latest = useRef(emptyView);
   const [draft, setDraft] = useState('');
   const draftValue = useRef('');
+  const [dictations] = useState(()=>new DictationDraft());
   const draftWrite = useRef<Promise<unknown>>(Promise.resolve());
   const [error, setError] = useState('');
   const [removed, setRemoved] = useState('');
@@ -212,6 +214,7 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
       setMode(undefined);
       setDetails(false);
       setPrivatePause(false);
+      dictations.restore(next.draft,next.dictationIds);
       draftValue.current = next.draft;
       setDraft(next.draft);
       draftWrite.current = Promise.resolve();
@@ -230,6 +233,7 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
     }
     const wasPrivate = latest.current.operation?.phase === 'private' || latest.current.operation?.phase === 'checking';
     if (wasPrivate && next.operation?.phase !== 'private' && next.operation?.phase !== 'checking') {
+      dictations.restore(next.draft,next.dictationIds);
       draftValue.current = next.draft;
       setDraft(next.draft);
     }
@@ -382,7 +386,8 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
     const generation = latest.current.generation;
     draftValue.current = text;
     setDraft(text);
-    const write = bridge.command({ op: 'draft', generation, text });
+    dictations.edit(text);
+    const write = bridge.command({ op: 'draft', generation, text, ...dictations.snapshot() });
     draftWrite.current = write;
     void write.catch(error => { if (latest.current.generation === generation && latest.current.open) setError(displayError(error)); });
   }
@@ -390,6 +395,7 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
   async function send() {
     const { generation, reference } = latest.current;
     const text = draftValue.current;
+    const source = dictations.snapshot();
     const attachmentIds = latest.current.attachments?.map(file => file.id) ?? [];
     if (sending || dictating || picking || (!text.trim() && !attachmentIds.length)) return;
     setSending(true);
@@ -398,11 +404,12 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
       await draftWrite.current;
       if (generation !== latest.current.generation || !latest.current.open) return;
       const before = new Set(latest.current.messages.map(m => m.id));
-      const result = await request({ op: 'send', text, attachmentIds, ...(reference && { referenceId: reference.id }) });
+      const result = await request({ op: 'send', text, ...source, attachmentIds, ...(reference && { referenceId: reference.id }) });
       if (generation === latest.current.generation && draftValue.current === text) {
         setRemoved('');
         setMode(undefined);
         setHistoryBefore(before);
+        dictations.restore(result.view.draft,result.view.dictationIds);
         draftValue.current = result.view.draft;
         setDraft(result.view.draft);
       }
@@ -495,7 +502,7 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
     try {
       const result = await bridge.personalVoice({ ...identity, op });
       if (op === 'manual' && result.draft && call.current === identity) {
-        receiveTranscript(result.draft);
+        receiveTranscript(result.draft,result.dictationId);
       }
     } catch (error) { if (call.current === identity) setError(displayError(error)); }
   }
@@ -509,9 +516,10 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
     catch (error) { if (call.current === identity) approvalError(displayError(error)); throw error; }
   }
 
-  function receiveTranscript(text: string) {
+  function receiveTranscript(text: string,dictationId?:string) {
     const body = [draftValue.current, voicePrefix + text].filter(Boolean).join('\n');
     if (body.length > companionDraftLimit) { setError('草稿过长，请先缩短已有内容。'); return; }
+    if(dictationId)dictations.append(dictationId);
     saveDraft(body);
     setMode(undefined);
   }

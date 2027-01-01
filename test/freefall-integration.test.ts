@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { after, test, type TestContext } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
 import { fixture } from './evolution-fixture';
+import { voiceFixture } from './voice-model-fixture';
+import type { VoiceIntent } from '../src/pi/voice-intent';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { FreefallControls } from '../src/pi/renderer/FreefallControls';
@@ -54,7 +56,7 @@ const bundleId = 'com.apple.calculator';
 const target = { window: 'fixture-window', pid: 911 };
 const click = { ...target, action: 'click', x: 25, y: 35 };
 
-async function isolated(t: TestContext, options: { text?: string; voice?: boolean; disabled?: boolean } = {}) {
+async function isolated(t: TestContext, options: { text?: string; voice?: boolean; disabled?: boolean; intent?: VoiceIntent } = {}) {
   const f = fixture(t);
   const ownerId = f.owner.id;
   const mac = f.manager.mac;
@@ -117,6 +119,8 @@ async function isolated(t: TestContext, options: { text?: string; voice?: boolea
   calls.length = 0;
   const text = options.text ?? user;
   let push: ((e: ContinuousAudioEvent) => void) | undefined;
+  const model = voiceFixture(options.intent ?? {kind:'task', route:'desktop',
+    args:{operation:'operate',app:'计算器',steps:[{kind:'click',input:'3'}]}});
   if (options.voice) {
     const service = new PersonalVoiceService({
       device: emit => {
@@ -124,6 +128,9 @@ async function isolated(t: TestContext, options: { text?: string; voice?: boolea
         return { start: async () => {}, resume: async () => {}, mute() {}, close() {}, finish: async () => {}, speak() {}, stopSpeaking() {} };
       },
       emit() {}, allowed: id => id === ownerId, startAllowed: () => true,
+      interpret: model.interpret, actionTurn: async () => undefined,
+      takeOver: owner => mac.takeOverFreefall(owner),
+      endVoiceDesktop: (owner, requests, callId, stopOnly) => f.manager.endVoiceDesktop(owner, requests, callId, stopOnly),
       send(turn) { f.manager.voiceInput(turn); }, messages: () => [],
     }, 15);
     await service.command({ ownerId, token: randomUUID(), op: 'start' });
@@ -132,10 +139,12 @@ async function isolated(t: TestContext, options: { text?: string; voice?: boolea
     push!({ type: 'partial', text });
     await wait(25);
     assert.equal(f.sent.length, 0);
+    assert.equal(model.inputs.length, 0);
     assert.deepEqual(calls, []);
     push!({ type: 'final', id: 'voice-final', text });
     push!({ type: 'final', id: 'voice-final', text });
     await wait(45);
+    assert.deepEqual(model.inputs.map(i => [i.ownerId, i.utterance]), [[ownerId, text]]);
     assert.equal(f.sent.length, 1);
     f.consume(ownerId);
   } else f.user(text);
@@ -167,7 +176,7 @@ async function isolated(t: TestContext, options: { text?: string; voice?: boolea
     await run('mac_inspect', {});
     return grant.token;
   };
-  return { ...f, ownerId, mac, run, start, calls, state, activity, push, interrupt: () => interrupt?.() };
+  return { ...f, ownerId, mac, run, start, calls, state, activity, push, model, interrupt: () => interrupt?.() };
 }
 
 for (const voice of [false, true]) test((voice ? 'final Chinese voice' : 'typed request') +
@@ -204,6 +213,27 @@ test('ordinary questions, quotations, scope changes and internal navigation neve
   const h = await isolated(t, { text: '他说明天在计算器中点击数字3。' });
   await assert.rejects(h.run('mac_inspect', { bundleId }));
   assert.equal(h.activity(), undefined);
+  assert.deepEqual(h.calls, []);
+});
+
+// The same literal order is actionable only with a matching model tool and
+// grounded arguments. Neither the words alone nor an invented key can act.
+for (const [reason, intent] of [
+  ['query', {kind:'query'}],
+  ['missing operation', {kind:'task',route:'desktop'}],
+  ['invented key', {kind:'task',route:'desktop',args:{operation:'operate',app:'计算器',steps:[{kind:'click',input:'8'}]}}],
+] as const)
+test('a literal desktop order cannot grant foreground access with ' + reason, async t => {
+  const h = await isolated(t, {voice:true, text:user, intent});
+  const read = h.run('mac_inspect', {bundleId});
+  void read.catch(() => {});
+  await wait(0);
+  assert.equal(h.activity(), undefined);
+  assert.deepEqual(h.calls, []);
+  await assert.rejects(read);
+  await assert.rejects(h.run('mac_input', click));
+  assert.equal(h.activity(), undefined);
+  assert.equal(h.state.posts, 0);
   assert.deepEqual(h.calls, []);
 });
 
@@ -278,11 +308,14 @@ for (const failure of ['window', 'permission', 'sensitive', 'wrong-button', 'dry
 test('the current user can cancel by speech without granting a new operation', async t => {
   const h = await isolated(t, { voice: true });
   await h.start();
+  h.model.push({kind:'interrupt'},{kind:'takeover'});
   h.push!({ type: 'final', id: 'interrupt', text: '停止朗读。' });
   await wait(30);
   assert.equal(h.activity()?.phase, 'active');
   h.push!({ type: 'final', id: 'stop', text: '停止电脑操作。' });
   await wait(55);
+  assert.deepEqual(h.model.inputs.map(i=>i.utterance),[user,'停止朗读。','停止电脑操作。']);
+  assert.equal(h.sent.length,1);
   assert.equal(h.activity(), undefined);
   assert.equal(h.state.posts, 0);
 });

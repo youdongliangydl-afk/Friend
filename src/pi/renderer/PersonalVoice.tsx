@@ -18,7 +18,7 @@ type Options={
   scope:()=>VoiceReference;
   scopeKey?:string;
   reader:RefObject<DeliveryReaderHandle|null>;
-  toDraft:(text:string)=>boolean;
+  toDraft:(text:string,dictationId?:string)=>boolean;
   settings:()=>void;
 };
 type Keys={ownerId:string;token:string;observer:string};
@@ -60,7 +60,8 @@ export function usePersonalVoice(opts:Options) {
   const reference=()=>invitationCall.current||(omitted.current&&omitted.current===latest.current.scopeKey) ? {} : joinedReference.current ?? latest.current.scope();
   const level=useRef(0);
   const [startAt,setStartAt]=useState(0);
-  const [retry,retryText]=useState('');
+  const [retryDraft,setRetry]=useState<VoiceControlsResult>();
+  const retry=retryDraft?.draft ?? '';
   const scope=(base=reference())=>{
     if(invitationCall.current||!reader || (base.fileRef && base.taskId===reader.taskId &&
         base.fileRef.path===reader.file?.path && base.fileRef.version===reader.file.version))return base;
@@ -76,7 +77,7 @@ export function usePersonalVoice(opts:Options) {
   useLayoutEffect(()=>{
     const owner=opts.owner;
     setSettled(undefined);
-    set(undefined);setApproval(undefined);setManual('');fail('');setFocus(false);setNotice(false);setInvitation(undefined);setReader(undefined);retryText('');omitted.current=undefined;
+    set(undefined);setApproval(undefined);setManual('');fail('');setFocus(false);setNotice(false);setInvitation(undefined);setReader(undefined);setRetry(undefined);omitted.current=undefined;
     if(!owner||!window.friendPi.voiceEvent)return;
     let nativeVisible:boolean|undefined;
     const observe=()=>{
@@ -128,7 +129,7 @@ export function usePersonalVoice(opts:Options) {
           break;
         case 'manual':
           setManual(e.text ?? '');
-          if (!e.text) { retryText(''); pendingNav.current = ''; }
+          if (!e.text) { setRetry(undefined); pendingNav.current = ''; }
           setFocus(false);
           break;
         case 'accepted':break;
@@ -228,10 +229,10 @@ export function usePersonalVoice(opts:Options) {
   }
   async function draft(){
     const owner=latest.current.owner;
-    const result=retry|| (await call('manual')).draft;
-    if(result&&owner===latest.current.owner){
-      if(latest.current.toDraft(result)){retryText('');fail('')}
-      else{retryText(result);fail('原草稿和附件已保留，请先处理原稿。')}
+    const result=retryDraft??await call('manual');
+    if(result.draft&&owner===latest.current.owner){
+      if(latest.current.toDraft(result.draft,result.dictationId)){setRetry(undefined);fail('')}
+      else{setRetry(result);fail('原草稿和附件已保留，请先处理原稿。')}
     }
   }
   const opening=lookup && lookup.ticket===pendingNav.current ? {
@@ -264,7 +265,7 @@ export function usePersonalVoice(opts:Options) {
       latest.current.reader.current?.close();
       setInvitation(target);setNotice(true);
     },
-    dismiss:()=>{fail('');retryText('');setNotice(false);setInvitation(undefined);if(!active)set(undefined)},
+    dismiss:()=>{fail('');setRetry(undefined);setNotice(false);setInvitation(undefined);if(!active)set(undefined)},
     reader,setReader,settings:opts.settings};
 }
 export type CallModel=ReturnType<typeof usePersonalVoice>;

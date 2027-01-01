@@ -30,13 +30,13 @@ function cells(line: string) {
     .map(cell => cell.trim().replace(/^"|"$/gu, ''));
 }
 
-function registration(title: string, text: string, request: string) {
+function registration(title: string, text: string, request: string, exact=false) {
   if (text.endsWith('…') || !/报名|名单|roster|registr/iu.test(title)) return;
   const lines = text.normalize('NFKC').split('\n').map(line => line.trim()).filter(Boolean);
   const topic = lines.map(line => /^(?:活动|事项|主题|event)\s*[:：]\s*(.{2,80})$/iu.exec(line)?.[1])
     .find(Boolean) ?? title.normalize('NFKC').replace(/\.(?:csv|tsv|txt|md|xlsx)$/iu, '')
       .replace(/[\s_-]*(?:报名表|报名名单|报名|出席名单|名单)$/u, '').trim();
-  if (topic.length < 2 || !compact(request).includes(compact(topic))) return;
+  if (topic.length < 2 || (exact ? compact(request)!==compact(topic) : !compact(request).includes(compact(topic)))) return;
   const headerIndex = lines.findIndex(line => cells(line).some(cell => nameCell.test(cell)));
   if (headerIndex < 0) return;
   const header = cells(lines[headerIndex]);
@@ -72,9 +72,20 @@ export function buildRosterDraft(request: string, facts: readonly WatchFact[], a
   pasted: readonly PastedRosterReply[] = [], once = false): RosterDraft | undefined {
   if (!/报名|名单/u.test(request) || !once && !/场地|座位|人数|候补|上限|容量/u.test(request) ||
       /(?:不要|不用|不必|别)(?:再)?(?:准备|整理|生成|做)(?:报名|出席)?名单/u.test(request)) return;
+  return rosterFromEvidence(request, facts, at, pasted);
+}
+
+export function watchRosterDraft(item: Pick<import('./companion-contract').MatterWatch,'title'|'voice'>,
+  facts: readonly WatchFact[], at: number) {
+  if (!item.voice) return buildRosterDraft(item.title,facts,at);
+  if (item.voice.rosterTopic) return rosterFromEvidence(item.voice.rosterTopic,facts,at,[],true);
+}
+
+export function rosterFromEvidence(request:string, facts:readonly WatchFact[], at:number,
+  pasted:readonly PastedRosterReply[], exact=false): RosterDraft | undefined {
   const originals = facts.flatMap(({ sample, reply }) => {
     if (reply || !['files', 'lark'].includes(sample.kind)) return [];
-    const list = registration(sample.title, sample.text, request);
+    const list = registration(sample.title, sample.text, request, exact);
     return list ? [{ list, sample }] : [];
   });
   if (originals.length !== 1) return;

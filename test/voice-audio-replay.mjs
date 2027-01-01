@@ -1,6 +1,6 @@
 // Run explicitly with node --import tsx test/voice-audio-replay.mjs <synthetic-wav-dir>.
 // Optional --synthesize creates a new directory using file-only macOS speech.
-// No Electron, physical audio, profile discovery, model installation or tool execution.
+// Offline intent fixture only. No Electron, physical audio, profile discovery, model installation or tool execution.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -13,9 +13,10 @@ import { PassThrough } from 'node:stream';
 import { setTimeout as wait } from 'node:timers/promises';
 import { ContinuousAudio } from '../src/pi/continuous-audio.ts';
 import { SpeechEndpoint } from '../src/pi/continuous-audio-endpoint.ts';
-import { desktopSplit } from '../src/pi/freefall-arithmetic.ts';
-import { desktopIntent, stopDesktopIntent } from '../src/pi/freefall-intent.ts';
+import { voiceFixture } from './voice-model-fixture.ts';
+import { voiceDesktopPlan } from '../src/pi/freefall-voice.ts';
 import { PersonalVoiceService } from '../src/pi/personal-voice-service.ts';
+import { voicePrefix } from '../src/pi/personal-voice-contract.ts';
 import { openVoiceModels } from '../src/pi/sensevoice.ts';
 import { voiceAssetsInstalled } from '../src/pi/voice-assets.ts';
 
@@ -68,7 +69,7 @@ function pcm(wav) {
 
 const report = {
   revision: execFileSync('git', ['rev-parse', 'HEAD'], {encoding:'utf8'}).trim(),
-  mode: 'offline synthetic audio, local ASR, recorded requests only', confidence: null,
+  mode: 'offline synthetic audio, local ASR, simulated intent tool, recorded requests only', confidence: null,
   node: process.version, sherpa: createRequire(import.meta.url)('sherpa-onnx-node/package.json').version,
   assets, sampleRate: 16000, language: 'zh-CN', inputs: {}, cases: [],
 };
@@ -97,7 +98,8 @@ class Pipe extends EventEmitter {
   kill(signal) { this.signalCode = signal; }
   event(value) { this.stdout.write(JSON.stringify(value) + '\n'); }
 }
-async function replay(name, parts, playback = false) {
+async function replay(name, parts, simulatedIntent, playback = false) {
+  const model = voiceFixture(simulatedIntent);
   const keys = {ownerId: randomUUID(), token: randomUUID()};
   const mic = new Pipe(), decoder = new Pipe();
   const events = [], turns = [], segments = [];
@@ -125,9 +127,16 @@ async function replay(name, parts, playback = false) {
       emit(event);
       if (event.type === 'final') emit(event); // duplicate service callback
     }, {openDecoder: () => decoder, openDevice: () => mic}),
-    takeOver: (_, text) => stopDesktopIntent(text),
-    send: ({requestId, text}) => {
-      turns.push({requestId, text, desktopIntent: desktopIntent(text), groups: desktopSplit(text)});
+    interpret: input => {
+      log('intentFixture', {type: 'interpret', utterance: input.utterance, segments: input.segments});
+      return model.interpret(input);
+    },
+    actionTurn: async () => undefined,
+    send: ({requestId, text, intent}) => {
+      // No desktop is opened. Only the correction case has a simulated prior total.
+      const previous = intent.args?.followup ? {bundle:'com.apple.calculator',previous:120,total:120} : {};
+      const plan = voiceDesktopPlan(text.slice(voicePrefix.length), intent, previous);
+      turns.push({requestId, text, intent, plan});
       log('host', {type: 'request', requestId});
     },
     emit: ({type, mode, label, requestId}) => log('service', {type, mode, label, requestId}),
@@ -161,7 +170,8 @@ async function replay(name, parts, playback = false) {
     await wait(830); // keep the production service's default settle window
     assert(voice.active);
     const result = {name, pcmSha256: hash(data), playback, segments, events: [...events], turns,
-      requestCount: turns.length, intentCount: turns.filter(turn => turn.desktopIntent).length};
+      requestCount: turns.length, intentCount: turns.filter(turn => turn.plan).length,
+      interpretationCount: model.inputs.length, simulatedIntent};
     report.cases.push(result);
     return result;
   } finally { voice.close(); }
@@ -170,31 +180,44 @@ async function replay(name, parts, playback = false) {
 const finals = (c, stage) => c.events.filter(e => e.stage === stage && e.type === 'final');
 const check = (c, ok, expectation) => {
   c.expectation = expectation;
-  const firstFinal = c.events.findIndex(e => e.stage === 'filtered' && e.type === 'final');
+  const lastFinal = c.events.findLastIndex(e => e.stage === 'filtered' && e.type === 'final');
   const submission = c.events.findIndex(e => e.type === 'request');
-  c.passed = !!ok && (submission < 0 || (firstFinal >= 0 && submission > firstFinal));
+  const decisions = c.events.filter(e => e.type === 'interpret');
+  const speech = finals(c, 'filtered').map(e => e.text.trim());
+  const intact = !speech.length ? !decisions.length : decisions.length === 1 &&
+    c.events.indexOf(decisions[0]) > lastFinal &&
+    JSON.stringify(decisions[0].segments) === JSON.stringify(speech) &&
+    decisions[0].utterance === speech.join('，');
+  c.passed = !!ok && intact && (submission < 0 || (lastFinal >= 0 && submission > c.events.indexOf(decisions[0])));
   if (!c.passed) process.exitCode = 1;
 };
 const silent = await replay('V01-silence', ['silence']);
 check(silent, !silent.turns.length && !finals(silent, 'recognizer').length, '静音无定稿或请求');
-const click = await replay('V01-click', [100, 'initial', 2000]);
+const click = await replay('V01-click', [100, 'initial', 2000],
+  {kind:'task',route:'desktop',args:{operation:'operate',app:'计算器',steps:[{kind:'click',input:'3'}]}});
 check(click, finals(click, 'recognizer').length === 1 && finals(click, 'filtered').length === 1 &&
-  click.turns.length === 1 && click.turns[0].desktopIntent &&
+  click.turns.length === 1 && click.turns[0].intent.route === 'desktop' &&
+  click.turns[0].plan?.steps.length === 1 && click.turns[0].plan.steps[0].input === '3' &&
   /^【语音转写】在计算器点击数字\s*[三3][。.]?$/u.test(click.turns[0].text),
   '重复结束事件只提交一次点击数字三的意图');
-const corrected = await replay('V02-correction', [100, 'half', 420, 'correction', 2000]);
+const corrected = await replay('V02-correction', [100, 'half', 420, 'correction', 2000],
+  {kind:'task',route:'desktop',args:{operation:'calculate',followup:true,
+    calculation:{left:'total',operator:'÷',right:4,share:'组'}}});
 check(corrected, corrected.events.some(e => e.type === 'partial' && /[三3]组/u.test(e.text)) &&
   finals(corrected, 'recognizer').length === 1 && corrected.turns.length === 1 &&
-  corrected.turns[0].groups === 4 && !/[三3]组/u.test(corrected.turns[0].text), '半句不提交，整句只分四组');
-const echo = await replay('V02-echo', [100, 'echo', 2000], true);
+  /[三3]组.*[四4]组/u.test(finals(corrected,'filtered')[0]?.text ?? '') &&
+  corrected.turns[0].text === '【语音转写】' + finals(corrected,'filtered')[0].text &&
+  corrected.turns[0].plan?.calculation?.right === 4 && corrected.turns[0].plan.calculation.expected === 30,
+  '原话完整保留，半句不提交，模拟模型的分摊意图仅传递一次');
+const echo = await replay('V02-echo', [100, 'echo', 2000], undefined, true);
 check(echo, finals(echo, 'recognizer').length === 1 && !finals(echo, 'filtered').length &&
   !echo.turns.length && echo.events.some(e => e.type === 'stopPlayback'), '播报回声已识别，过滤后无请求');
-const interruption = await replay('V02-interrupt', [100, 'interrupt', 2000], true);
+const interruption = await replay('V02-interrupt', [100, 'interrupt', 2000], {kind:'interrupt'}, true);
 check(interruption, finals(interruption, 'filtered').length === 1 &&
   finals(interruption, 'filtered')[0].text.includes(prompts.interrupt) && !interruption.turns.length &&
   interruption.events.some(e => e.type === 'stopPlayback'), '本人插话停播，未提交任务');
 for (const [suffix, gap] of [['cancel', 420], ['forbid', 420], ['cancel', 1600]]) {
-  const cancelled = await replay('V02-' + suffix + '-' + gap, [100, 'initial', gap, suffix, 2000]);
+  const cancelled = await replay('V02-' + suffix + '-' + gap, [100, 'initial', gap, suffix, 2000], {kind:'discard'});
   const heard = finals(cancelled, 'filtered');
   check(cancelled, heard.length === (gap === 420 ? 1 : 2) && /数字\s*[三3]/u.test(heard[0].text) &&
     heard.at(-1).text.includes(prompts[suffix]) &&

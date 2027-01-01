@@ -3,6 +3,8 @@ import { lstatSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
 import { trackedFileIsClean } from './project-followup-git';
 import { projectReplyMode } from './project-inputs';
+import { voiceTurnId } from './personal-voice-contract';
+import type { voiceProject } from './voice-project';
 import { projectVersion } from '../tools/project-integration';
 import { active } from './catalog';
 import { parseVerification } from './verification-receipt';
@@ -165,7 +167,11 @@ function matchingPriorityStage<T extends Pick<ArchivedDeliveryFile, 'path' | 'sh
 
 function scope(row: DeliveryRevision): DeliveryScope {
   return { deliveryId: row.id, version: row.version, requirement: row.requirement,
-    requiresProjectTests: row.requiresProjectTests ?? projectTestRequirement(row.initialGoal ?? row.requirement) };
+    requiresProjectTests: row.requiresProjectTests ?? (row.initialVoice ? true : projectTestRequirement(row.initialGoal ?? row.requirement)) };
+}
+function typedRequirements(row:DeliveryRevision) {
+  return [row.initialVoice ? undefined : row.initialGoal,
+    voiceTurnId(row.source.requestId) ? undefined : row.source.text].filter((text):text is string=>!!text);
 }
 function problem(error: unknown) {
   return error instanceof Error ? error.message.slice(0, 280) : '无法核对执行结果';
@@ -361,7 +367,9 @@ export class DeliveryWorkflow {
     return {text,context};
   }
   register(id: string, owner: string, requestId: string, entryId: string, input: string,
-        original: string[], builder: Assignment, checker: Assignment) {
+        original: string[], builder: Assignment, checker: Assignment, voice?:ReturnType<typeof voiceProject>) {
+    if (voiceTurnId(requestId) && (!voice?.development || voice.mode==='reply'))
+      throw Error('请明确列出本轮用户要求的交付项。');
     if (builder.matterId !== checker.matterId || builder.sessionId === checker.sessionId ||
         builder.workspace !== checker.workspace || builder.delegationId !== requestId || checker.delegationId !== requestId)
       throw Error('开发与独立测试必须属于本轮同一事项和同一项目。');
@@ -371,7 +379,8 @@ export class DeliveryWorkflow {
       original, required: original, priority: [], excluded: [],
       source: { requestId, sessionId: owner, entryId, at, mode: 'followUp', kind: 'initial', text: ownerText(input) },
       requirement: ownerText(input), initialGoal: ownerText(input),
-      requiresProjectTests: projectTestRequirement(input),
+      ...(voice && {initialVoice:true}),
+      requiresProjectTests: voice ? voice.tests ?? true : projectTestRequirement(input),
       members: [target(builder, 'build'),target(checker, 'check')],
       archived: [], retained: [], staged: [], issues: [], repairs: 0,
     };
@@ -584,7 +593,8 @@ export class DeliveryWorkflow {
       at: this.host.now(), order, text: direct.edit ? text : ownerText(text)}, t);
   }
   /** A Personal rework has to name an existing task and have a *new* live user turn. */
-  rework(t: Assignment, requestId: string, entryId: string, text: string, personalBrief?: string) {
+  rework(t: Assignment, requestId: string, entryId: string, text: string, personalBrief?: string,
+         voice?:ReturnType<typeof voiceProject>) {
     const row = this.row(t);
     const pi = this.host.pi;
     if (!row || !this.editable(row) || !entryId || !text.trim() || this.journal.seen(row.id,requestId) ||
@@ -592,14 +602,17 @@ export class DeliveryWorkflow {
         pi.currentRequestId(row.owner) !== requestId || pi.currentUserEntryId(row.owner) !== entryId ||
         pi.currentInput(row.owner) !== text || pi.projectQuestionSource(row.owner,requestId,entryId)?.text !== text)
       throw Error('返工必须关联原始交付，且不能重复提交。');
-    const change = classifyDeliveryChange(text, row.original, row.required) ??
-      (this.canReturn(row) ? namedReturn(text,row.original) : undefined);
-    if (!change && !explicitRework(text))
+    const instruction = voice?.change;
+    const change = voiceTurnId(requestId) ? instruction && {kind:instruction.kind,items:instruction.items ?? [...row.required]} :
+      classifyDeliveryChange(text, row.original, row.required) ?? (this.canReturn(row) ? namedReturn(text,row.original) : undefined);
+    if (voiceTurnId(requestId) ? !instruction || voice?.mode==='reply' ||
+        (instruction.kind==='rework' && instruction.items && !this.canReturn(row)) :
+        !change && !explicitRework(text))
       throw Error('未确认当前版本返工要求。普通追问仅查看交付记录。');
     this.revise(row, change ?? { kind:'rework', items:[...row.required] },
       { requestId, sessionId:row.owner, entryId, mode:'steer', at:this.host.now(),
         kind:change?.kind ?? 'rework', order:this.journal.order(requestId), text:ownerText(text),
-        ...(personalBrief && {personalBrief}) });
+        ...(personalBrief && {personalBrief}) },undefined,undefined,voice?.tests);
   }
   /** A direct Personal panel action uses the archived file association, never
    * a model-chosen item list or a guessed format. No fake chat turn is recorded. */
@@ -689,7 +702,7 @@ export class DeliveryWorkflow {
     if (shared.length) next.hold = fileConflict(shared,'返工项与已验收项使用同一文件。请决定如何保留原件并单独修订。');
   }
   private revise(row: DeliveryRevision, change: DeliveryChange, source: DeliverySource, origin?: Assignment,
-      rework?: DeliveryRework) {
+      rework?: DeliveryRework, voiceTests?:boolean) {
     if (row.stopped || this.journal.get(row.id) !== row) return;
     const plan = planRevision(row.original, row.required, change);
     const members = row.members.map((old) => {
@@ -711,7 +724,9 @@ export class DeliveryWorkflow {
       id:row.id, owner:row.owner, matter:row.matter, original:row.original, members,
       version:row.version+1, delegationId: source.requestId, updated: source.at,
       source, ...plan, lockedPaths:row.lockedPaths, separateFrom:row.separateFrom, initialGoal:row.initialGoal, requirement: describePlan(plan) + (change.kind === 'rework' ? ' ' + source.text : ''),
+      ...(row.initialVoice && {initialVoice:true}),
       requiresProjectTests: rework ? scope(row).requiresProjectTests :
+        voiceTurnId(source.requestId) ? voiceTests ?? scope(row).requiresProjectTests ?? true :
         projectTestRequirement(source.text) ?? scope(row).requiresProjectTests,
       archived: [], retained: [...row.retained], staged: [], issues: [], repairs: 0,
     };
@@ -924,7 +939,7 @@ export class DeliveryWorkflow {
     if (!row.hold || !holds(row).every(isPathScoped) || row.stopped || row.candidate || row.archived.length ||
         member.role !== 'build' || member.state !== 'adopted' || !member.entryId || member.candidateKey ||
         t.replyOnly || t.inputWait || !active(this.host.pi.catalog.get(t.sessionId))) return false;
-    if ([row.initialGoal,row.source.text].some(text => projectReplyMode(text ?? '') === 'reply')) return false;
+    if (typedRequirements(row).some(text => projectReplyMode(text) === 'reply')) return false;
     const entryId = this.host.pi.currentUserEntryId(t.sessionId);
     const authored = entryId && this.host.pi.view(t.sessionId).messages.find(message =>
       message.id === entryId && message.role === 'user' && !message.taskOrigin && !message.priorWorkspace &&
@@ -1008,8 +1023,7 @@ export class DeliveryWorkflow {
     // Their archived bytes and workspace files are left intact. Never silently drop a file
     // explicitly included in this submission or change the scope of an earlier final product.
     const replaced = new Set<string>();
-    const support = (path: string) => deliverySupportFile(path,row.excluded,
-      [row.initialGoal,row.source.text].filter(Boolean).join('，'));
+    const support = (path: string) => deliverySupportFile(path,row.excluded,typedRequirements(row).join('，'));
     for (const [path, previous] of indexed) {
       if (unchanged.some(file => file.path === path) || files.some((file) => file.path === path) || support(path) ||
           previous.items.some((item) => matchesRequestedFormat(item,path))) continue;

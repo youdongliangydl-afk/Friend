@@ -61,6 +61,7 @@ export interface LinkedOutgoingRules {
 }
 
 export interface SavedOutgoingDraft {
+  voiceRevisionId?: string;
   anchor: string;
   version: number;
   updated: number;

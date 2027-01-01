@@ -9,11 +9,12 @@ import { createElement as h } from 'react';
 import { renderToStaticMarkup as render } from 'react-dom/server';
 import { PiHost } from '../src/pi/host';
 import { PersonalDecisionService } from '../src/pi/personal-decision-service';
-import { PersonalFileCopies, requestsAutomaticCopyCleanup, requestsCopyCleanup } from '../src/pi/personal-file-copies';
+import { copyCleanupRequest, hasOlderPersonalCopies, PersonalFileCopies } from '../src/pi/personal-file-copies';
 import { DecisionCards } from '../src/pi/renderer/PersonalDecisionList';
 import { PersonalFileApproval } from '../src/pi/renderer/PersonalFileApproval';
 import { RunnerEffects } from '../src/pi/runner-effects';
 import type { Pending, Settings } from '../src/pi/shared';
+import type { VoiceDispatch } from '../src/pi/voice-intent';
 import { effectReceipt } from '../src/pi/tool-effect-contract';
 import { createPiTools, type PiToolReceipt } from '../src/pi/tools';
 
@@ -161,9 +162,9 @@ test('source replacement with identical bytes, revoked create, and path restrict
 
 test('only recorded older siblings can be chosen, never the original, the latest copy or an arbitrary filename',async t => {
   const { file,save,offer,service,pending,choose,owner,moved,root } = fixture(t);
-  assert.equal(requestsCopyCleanup('请清理旧副本'),true);
+  assert.equal(copyCleanupRequest('请清理旧副本',false),'review');
   for (const text of ['不要清理旧副本','清理旧副本了吗？','删除原文件','永久删除副本','删除共享副本'])
-    assert.equal(requestsCopyCleanup(text),false);
+    assert.equal(copyCleanupRequest(text,false),undefined);
   const unrelated = file+'.旧副本';
   writeFileSync(unrelated,'其他文件');
   const old = await save('1');
@@ -238,12 +239,12 @@ test('authorized single-copy cleanup moves one recorded older file and refuses r
 
 test('automatic cleanup requires a direct, reversible instruction for the older copy', () => {
   for (const phrase of ['请把旧副本移到废纸篓。', '这个旧副本放进废纸篓吧', '【语音转写】把这份旧副本移到本机废纸篓']) {
-    assert.equal(requestsAutomaticCopyCleanup(phrase), true, phrase);
-    assert.equal(requestsCopyCleanup(phrase), true, phrase);
+    assert.equal(copyCleanupRequest(phrase, false), 'trashSingle', phrase);
+    assert.equal(copyCleanupRequest(phrase, true), undefined, phrase);
   }
   for (const phrase of ['请清理旧副本', '他让我把旧副本移到废纸篓', '可以把旧副本移到废纸篓吗？',
     '不要把旧副本移到废纸篓', '把重要文件和旧副本移到废纸篓', '把旧副本永久删除']) {
-    assert.equal(requestsAutomaticCopyCleanup(phrase), false, phrase);
+    assert.notEqual(copyCleanupRequest(phrase, false), 'trashSingle', phrase);
   }
 });
 
@@ -265,7 +266,7 @@ test('cleanup keeps strict or ambiguous decisions and checks authorization again
   assert.deepEqual(moved,[]);
 });
 
-test('the real Personal manager accepts cleanup from an explicit current message only and rechecks the source grant', async t => {
+async function savedCopies(t: TestContext) {
   const { fixture: evolution } = await import('./evolution-fixture');
   const f = evolution(t);
   const {host, manager, workspace, owner} = f;
@@ -306,6 +307,12 @@ test('the real Personal manager accepts cleanup from an explicit current message
     assert.equal(((await done).details as PiToolReceipt).status,'superseded');
     f.finish(session.id,'已保存副本。');
   }
+  return {...f, original, paths, moved};
+}
+
+test('the real Personal manager accepts cleanup from an explicit current message only and rechecks the source grant', async t => {
+  const f = await savedCopies(t);
+  const {host, manager, workspace, owner, original, paths, moved} = f;
   const instruction = '请清理旧副本。';
   f.user(instruction);
   await assert.rejects(f.call('personal_review_copies',{instruction:'清理'}));
@@ -398,4 +405,74 @@ test('Personal publication leaves create-only batches on the original gate and r
     await new Promise(r => setImmediate(r));
   }
   assert.deepEqual(outgoing,[{type:'answer',id:'batch',value:true}]);
+});
+
+test('037 old-copy cleanup never infers a voice request or an authorization from phrasing', () => {
+  const direct = '请把旧副本移到废纸篓。';
+  const command = {kind:'task', route:'fileCopies'} as const;
+  assert.equal(copyCleanupRequest(direct, false), 'trashSingle');
+  assert.equal(copyCleanupRequest(direct, true), undefined);
+  assert.equal(copyCleanupRequest(direct, true, {kind:'query'}), undefined);
+  assert.equal(copyCleanupRequest(direct, true, {kind:'task', route:'agent', args:{op:'trashSingle'}}), undefined);
+  for (const args of [{}, {op:'purge'}, {op:'trashSingle', path:'例.csv'}, {op:'trashSingle', grant:true}])
+    assert.equal(copyCleanupRequest(direct, true, {...command, args}), undefined);
+  assert.equal(copyCleanupRequest(direct, true, {...command, args:{op:'review'}}), 'review');
+  assert.equal(copyCleanupRequest('前回你留的那份，挪去本机能恢复的垃圾箱吧。', true,
+    {...command, kind:'revise', args:{op:'trashSingle'}}), 'trashSingle');
+});
+
+test('037 only an active, bound voice request can move the single recorded older copy once', async t => {
+  const f = await savedCopies(t);
+  const {host, manager, owner, original, paths, moved} = f;
+  const call = randomUUID();
+  manager.currentVoiceCall = id => id === owner.id ? call : undefined;
+  const spoken = (utterance: string, intent: VoiceDispatch) => {
+    const requestId = 'voice-' + randomUUID();
+    const text = '【语音转写】' + utterance;
+    manager.voiceInput({ownerId:owner.id, requestId, text, closing:false, reference:{}, intent});
+    assert.equal(f.consume(owner.id).id, requestId);
+    return () => f.call('personal_review_copies', {instruction:text});
+  };
+  const plan = {kind:'task', route:'fileCopies', args:{op:'trashSingle'}} as const;
+  const exact = '请把旧副本移到废纸篓。';
+  const rejected = spoken(exact, {kind:'task', route:'agent'});
+  await assert.rejects(rejected());
+  assert.deepEqual(moved, []);
+  f.finish();
+  const request = '你上次替我另存的那份旧的，扔进本机能恢复的垃圾箱，新的留着。';
+  const strict = spoken(request, plan);
+  await assert.rejects(f.call('personal_review_copies', {instruction:request}));
+  assert.deepEqual(await strict(), {status:'waitingForUser', count:1});
+  const ticket = f.pending().find(d => d.kind === 'trash')!;
+  assert.equal(ticket.choices[0].label, paths[0]);
+  await f.decisions.resolve(owner.id, ticket.id, ticket.token, {kind:'reject'});
+  f.finish();
+  owner.permission = 'allPermissions';
+  const source = host.catalog.get([...f.records.values()][0].sessionId);
+  source.permission = 'allPermissions';
+  const review = spoken(exact, {...plan, args:{op:'review'}});
+  assert.deepEqual(await review(), {status:'waitingForUser', count:1});
+  const waiting = f.pending().find(d => d.kind === 'trash')!;
+  await f.decisions.resolve(owner.id, waiting.id, waiting.token, {kind:'reject'});
+  assert.deepEqual(moved, []);
+  f.finish();
+  const submit = spoken(request, plan);
+  const result = await submit();
+  assert.ok(result && typeof result === 'object' && 'status' in result && result.status === 'moved');
+  await assert.rejects(submit());
+  f.finish();
+  assert.deepEqual(moved, [paths[0]]);
+  assert.deepEqual([original, paths[1], join(f.base,'模拟废纸篓')].map(read), ['原始版','第二次修订','第一次修订']);
+});
+
+test('037 a fresh call needs no copy table and exposes cleanup only for the owner with older receipts', async t => {
+  const {host, owner, save, s} = fixture(t);
+  const db = host.catalog.db;
+  assert.equal(hasOlderPersonalCopies(db, owner.id), false);
+  assert.equal(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='pi_personal_copies'").get(), undefined);
+  await save('一');
+  assert.equal(hasOlderPersonalCopies(db, owner.id), false);
+  await save('二');
+  assert.equal(hasOlderPersonalCopies(db, owner.id), true);
+  assert.equal(hasOlderPersonalCopies(db, s.id), false);
 });

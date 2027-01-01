@@ -99,7 +99,8 @@ function Participant({ party, index, binding, editing, checked, update, remove }
 
 export function MeetingProposal({ view, run, request, close, settings }: Props) {
   const { act, pending, error } = useWatchAction({ view, run });
-  const draft = useMemo(() => meetingDraft(request), [request.title, request.created, request.supplemented]);
+  const fields = JSON.stringify([request.supplemented, request.voice?.meeting, request.voice?.useLark]);
+  const draft = useMemo(() => meetingDraft(request), [request.title, request.created, fields]);
   const previous = useRef(draft);
   const [form, setForm] = useState(() => initialForm(draft));
   const [editing, edit] = useState(false);
@@ -111,7 +112,18 @@ export function MeetingProposal({ view, run, request, close, settings }: Props) 
     if (previous.current === draft) return;
     const old = previous.current;
     previous.current = draft;
-    setForm(current => mergeSupplement(current, old, draft));
+    setForm(current => {
+      const merged=mergeSupplement(current,old,draft);
+      if (!request.voice?.meeting || old.count===draft.count && old.parties.length===draft.parties.length &&
+          old.parties.every((p,i)=>p.name===draft.parties[i].name)) return merged;
+      // A correction replaces the participant list. Do not retain a removed
+      // recipient, or transfer a manually selected source to someone else.
+      const parties=initialForm(draft).parties.map(person=>{
+        const prior=current.parties.find(p=>p.name && contactName(p.name)===contactName(person.name));
+        return {...prior,...person};
+      });
+      return {...merged,parties};
+    });
     setReview(undefined);
     setPreview(undefined);
   }, [draft]);
@@ -120,7 +132,7 @@ export function MeetingProposal({ view, run, request, close, settings }: Props) 
   const today = goalDateField(now).slice(0, 10);
   const deadline = Date.parse(time);
   const granted = watchOptions(view);
-  const manualOnly = /(?:只(?:用|按|看|读)(?:我|手动)?(?:粘贴|贴的|邮箱)|(?:不用|不读|不查|不要(?:看|读|查|用))飞书|全部手动粘贴)/u.test(request.title);
+  const manualOnly = request.voice ? request.voice.useLark === false : /(?:只(?:用|按|看|读)(?:我|手动)?(?:粘贴|贴的|邮箱)|(?:不用|不读|不查|不要(?:看|读|查|用))飞书|全部手动粘贴)/u.test(request.title);
   const sources = manualOnly ? [] : granted.filter(target => target.kind === 'lark' && target.object.startsWith('oc_'));
   const contacts = (view.contactChoices ?? []).filter(contact => sources.some(target => sameTarget(target, contact.target)));
   const bindings = parties.map(party => contactResolution(party, contacts));
@@ -165,7 +177,7 @@ export function MeetingProposal({ view, run, request, close, settings }: Props) 
     }
     if (!ready || pending || deadline <= Date.now()) return;
     if (!reviewing && !direct) return setReview(reviewKey);
-    void act({ op: 'watchCreate', title, anchor: request.anchor, meeting, targets, deadline }, next => {
+    void act({ op: 'watchCreate', title, anchor: request.anchor, proposalVersion: request.voice?.version, meeting, targets, deadline }, next => {
       if (!next.watches?.some(w => w.anchor === request.anchor && w.meeting)) throw Error('未找到这次安排，请重新核对。');
       close();
     });

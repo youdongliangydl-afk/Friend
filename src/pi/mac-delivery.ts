@@ -3,6 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { inquiryOnly } from './delivery-change';
 import type { PersonalBoardActivity } from './personal-board-contract';
 import type { Message } from './shared';
+import type { VoiceDispatch } from './voice-intent';
 
 export type MacDeliveryBinding = { ownerId: string; requestId: string; matterId?: string; taskId?: string };
 type Envelope = { recipient: string; subject: string; body: string };
@@ -107,16 +108,34 @@ function keys(args: Record<string, unknown>, allowed: string[]) {
       Object.keys(args).some(key => !allowed.includes(key))) throw Error('本地代办参数无效。');
 }
 
+function localAddress(recipient: unknown): recipient is string {
+  return typeof recipient === 'string' && recipient.length <= 254 &&
+    /^[a-z\d][a-z\d._+-]{0,63}@[a-z\d](?:[a-z\d.-]*[a-z\d])?\.invalid$/i.test(recipient) &&
+    !recipient.includes('..');
+}
+
 function envelope(args: Record<string, unknown>): Envelope {
   keys(args, ['recipient', 'subject', 'body']);
   const { recipient, subject, body } = args;
-  if (typeof recipient !== 'string' || recipient.length > 254 ||
-      !/^[a-z\d][a-z\d._+-]{0,63}@[a-z\d](?:[a-z\d.-]*[a-z\d])?\.invalid$/i.test(recipient) ||
-      recipient.includes('..')) throw Error('请提供 .invalid 结尾的模拟收件地址。');
+  if (!localAddress(recipient)) throw Error('请提供 .invalid 结尾的模拟收件地址。');
   if (typeof subject !== 'string' || !subject.trim() || subject.length > 200 || /[\x00-\x1f\x7f]/.test(subject) ||
       typeof body !== 'string' || !body.trim() || body.length > 4000 || /[\x00-\x08\x0b-\x1f\x7f]/.test(body))
     throw Error('请提供不超过 200 字的主题和不超过 4000 字的正文。');
   return { recipient: recipient.toLowerCase(), subject, body };
+}
+
+// The model chooses between drafting and simulation. The local-only tool
+// must still target the one address actually supplied in the current turn.
+export function voiceDeliveryIntent(input: string | undefined, dispatch: VoiceDispatch | undefined,
+  recipient?: unknown): DeliveryIntent | undefined {
+  if (!input || !dispatch || dispatch.kind === 'query' || dispatch.route !== 'localDelivery' || !dispatch.args) return;
+  const { op, recipient: target } = dispatch.args;
+  if ((op !== 'simulate' && op !== 'draft') || !localAddress(target) ||
+      Object.keys(dispatch.args).some(key => key !== 'op' && key !== 'recipient') ||
+      (recipient !== undefined && (!localAddress(recipient) || recipient.toLowerCase() !== target.toLowerCase()))) return;
+  const addresses = input.replace(/```[\s\S]*?(?:```|$)/gu, '').replace(/^\s*>.*$/gmu, '')
+    .match(/[a-z\d.!#$%&'*+/=?^_`{|}~-]+@[a-z\d.\-]+/gi);
+  if (addresses?.length === 1 && addresses[0].replace(/\.$/, '').toLowerCase() === target.toLowerCase()) return op;
 }
 
 export function deliveryIntent(input: string | undefined, recipient?: unknown): DeliveryIntent | undefined {

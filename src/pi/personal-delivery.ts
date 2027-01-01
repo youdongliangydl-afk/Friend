@@ -1,3 +1,4 @@
+import { voiceTurnId } from './personal-voice-contract';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { DeliverySource } from './delivery';
@@ -339,6 +340,7 @@ export function personalConversation(messages: Message[], feedback: PersonalFeed
         if (original !== undefined && message.text === original) continue;
         shownUserRequests.set(message.id, message.text);
       }
+      if (personalTurn?.kind === 'user' && voiceTurnId(personalTurn.requestId)) user.voiceInput = true;
       visible.push(personalTurn ? user : message);
     } else if (!quiet && !buffered) visible.push(message);
   }

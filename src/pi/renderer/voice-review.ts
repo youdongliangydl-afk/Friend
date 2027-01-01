@@ -1,5 +1,5 @@
 import { voicePrefix } from '../personal-voice-contract';
-import { routeWorkVoice, workVoiceKind } from '../work-voice-policy';
+import { protectedVoiceValue, workVoiceKind } from '../work-voice-policy';
 import type { Message, QueueItem, Session } from '../shared';
 import type { WorkCall } from './useWorkCall';
 import type { WorkVoiceScope } from '../work-voice-contract';
@@ -8,19 +8,20 @@ export function expiredConsent(scope:WorkVoiceScope | undefined, session?:Pick<S
   return scope==='steer' && !['starting','running','waiting'].includes(session?.status ?? '');
 }
 
-// Highlight only literal constraints. Never synthesize an object or correct
-// recognition errors in the statement that will be sent to the host.
-export function adjustmentReview(text:string) {
-  const route=routeWorkVoice(text,'steer');
-  const exclusive = /(?:只(?:能|要|需)?|仅(?:仅|限)?)(?=.{2})/u;
-  const hasExclusive = exclusive.test(text);
-  const words=text.split(/([，,。！!;；\n])/u).map(part=>{
-    const emphasis = hasExclusive ? exclusive.test(part) : /不动|不变|不改|保留|不要|别改|原样/u.test(part);
-    return {text:part,emphasis};
-  });
-  const vague=/(?:这[个处里块儿]|那[个处里块儿]|它|调整|修改|优化|更新|重新|改成|改为|换成|改下|只改|改)(?:一下|一点)?[啊吧呀呢嘛。！!，,\s]*$/u;
-  const noObject=/^(?:麻烦|请|帮我|你|先|只|仅|再)*(?:调整|修改|改|优化|更新|缩小|放大|调小|调大)(?:一下|一点|一些|个|下|这里|那里|这个|那个)+[。！!，,\s]*$/u;
-  const blocked=route.kind!=='review' || vague.test(text.trim()) || noObject.test(text.trim());
+// Highlight only unique, verbatim spans. Never rewrite an edit or
+// reconstruct intent from the words in this view.
+export function adjustmentReview(text:string, highlights:string[] = []) {
+  const blocked=!text.trim() || text.length>5000 || text.includes('\0') || protectedVoiceValue(text);
+  const words:{text:string;emphasis:boolean}[]=[];
+  let start=0;
+  for(const span of highlights) {
+    const index=text.indexOf(span);
+    if(!span || index<start || index!==text.lastIndexOf(span))continue;
+    if(index!==start)words.push({text:text.slice(start,index),emphasis:false});
+    words.push({text:span,emphasis:true});
+    start=index+span.length;
+  }
+  words.push({text:text.slice(start),emphasis:false});
   return {words,blocked};
 }
 

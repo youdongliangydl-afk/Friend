@@ -11,7 +11,7 @@ import type {
 type Notice<T extends WorkVoiceEvent['type']> = Extract<WorkVoiceEvent, { type: T }>;
 type Call = WorkVoiceTarget & { scope: WorkVoiceScope; since: number };
 type Action = 'interrupt' | 'mute' | 'resume' | 'finish' | 'close' | 'offline' | 'online';
-type Review = Pick<Notice<'review'>, 'turnId' | 'text'>;
+type Review = Pick<Notice<'review'>, 'turnId' | 'text' | 'highlights'> & {blocked?:boolean};
 const send = (request: WorkVoiceRequest) => window.friendPi.workVoice(request);
 function targetOf({ sessionId, workspace, callId }: WorkVoiceTarget) {
   return { sessionId, workspace, callId };
@@ -159,13 +159,20 @@ export function useWorkCall(session: Session | undefined, checking: boolean) {
               tell([e.label, e.subtitle].filter(Boolean).join(' · '));
           } else show(e);
           break;
+        case 'submitted':
+          tracker.current.submit(e.turnId,e.text);
+          break;
+        case 'discarded':
+          update(old=>old?.turnId===e.turnId?undefined:old);
+          break;
         case 'review':
-          update({ turnId: e.turnId, text: e.text });
+          update({ turnId: e.turnId, text: e.text, highlights:e.highlights, blocked:e.blocked });
           tell(undefined);
           retire();
           break;
         case 'receipt': {
           if (withdrawn.current.has(e.requestId)) return;
+          update(old => old?.turnId===e.turnId ? undefined : old);
           const result = tracker.current.accept(e);
           if (result?.issue) {
             const issue = {...result.issue,callId:e.callId};
@@ -173,7 +180,6 @@ export function useWorkCall(session: Session | undefined, checking: boolean) {
           }
           if (result?.visible) {
             acknowledge(e.status === 'unknown' ? undefined : {...e,excerpt:result.excerpt});
-            update((old) => (old?.turnId === e.turnId ? undefined : old));
           }
           break;
         }
@@ -262,9 +268,26 @@ export function useWorkCall(session: Session | undefined, checking: boolean) {
       }
     }
   }
+  async function editing(begin:boolean) {
+    const c=active.current;
+    if(!c || !review || lock.current || disconnected)return;
+    const {turnId,text}=review;
+    lock.current=true;
+    post(true);
+    try {
+      await send(begin ? {...targetOf(c),op:'editing',turnId} : {...targetOf(c),op:'verify',turnId,text:text.trim()});
+      if(!begin && active.current===c)
+        update(old=>old?.turnId===turnId ? {...old,blocked:false} : old);
+    } catch {
+      if(active.current===c)
+        update(old=>old?.turnId===turnId ? {...old,blocked:true} : old);
+    } finally {
+      if(active.current===c){lock.current=false;post(false)}
+    }
+  }
   async function resolve(submit: boolean) {
     const c = active.current;
-    if (!c || !review || disconnected || lock.current || (submit && adjustmentReview(review.text).blocked)) return;
+    if (!c || !review || disconnected || lock.current || (submit && (review.blocked || adjustmentReview(review.text).blocked))) return;
     lock.current = true;
     post(true);
     tell(undefined);
@@ -348,7 +371,8 @@ export function useWorkCall(session: Session | undefined, checking: boolean) {
       tell(undefined);
       ask(scope);
     },
-    edit: (text: string) => update((old) => old && { ...old, text }),
+    editing,
+    edit: (text: string) => update((old) => old && { ...old, text, highlights:undefined, blocked:undefined }),
     dismiss: () => {
       tell(undefined);
       retire();
