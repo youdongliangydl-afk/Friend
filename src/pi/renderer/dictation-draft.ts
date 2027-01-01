@@ -31,8 +31,12 @@ export class DictationDraft {
   }
 
   sent(submitted?:readonly string[]) {
-    if(submitted)this.ids=this.ids.filter(id=>!submitted.includes(id));
-    this.restored=false;
+    // An acknowledgement consumes receipts, not the still-editable draft.
+    // Clearing the editor resets provenance, including before a late reply.
+    if(!submitted)return;
+    const remaining=this.ids.filter(id=>!submitted.includes(id));
+    if(remaining.length!==this.ids.length)this.restored=true;
+    this.ids=remaining;
   }
 }
 

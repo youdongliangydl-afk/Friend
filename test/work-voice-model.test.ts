@@ -263,14 +263,14 @@ test('037 Work editing interrupted speech cannot leak late audio, and a changed 
   assert.deepEqual(f.submitted,[]);
 });
 
-for (const long of [false,true])test('037 Work a colour correction preserves all other constraints '+(long?'in a long draft':'during readback'),async t=>{
+for(const keepSuffix of [true,false]) for (const long of [false,true])test('037 Work a colour correction '+(keepSuffix?'with the original suffix ':'')+'preserves all other constraints '+(long?'in a long draft':'during readback'),async t=>{
   const f=await setup(t);
   const original='标题改成红色，副标题不要动'+(long?'，'+('保留其余各处的原始排版。'.repeat(60)):'');
   (await f.say(original)).answer({kind:'review'});
   await flush();
   const job=await f.say('颜色换蓝的');
   assert.equal(job.input.manual,original);
-  job.answer({kind:'review',replace:{from:'红',to:'蓝'}});
+  job.answer({kind:'review',replace:keepSuffix ? {from:'红色',to:'蓝色'} : {from:'红',to:'蓝'}});
   await flush();
   const next=f.events.filter(e=>e.type==='review').at(-1);
   assert.ok(next);

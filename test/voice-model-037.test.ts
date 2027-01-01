@@ -327,6 +327,10 @@ test('Work draft correction requires one unique original span and the literal sp
   const manual='标题改成红色，副标题不要动。';
   const input:VoiceInput={surface:'work',scope:'conversation',manual,pending,utterance:'颜色换蓝的'};
   const replace={from:'红色',to:'蓝'};
+  for(const payload of [{from:'红色',to:'蓝色'},{from:'改成红色',to:'改成蓝色'}])
+    assert.deepEqual(receive(input,call('review',{replace:payload})),{kind:'review',replace:payload});
+  for(const to of ['绿色','改成绿色','色','红黑色'])
+    assert.deepEqual(receive(input,call('review',{replace:{from:'红色',to}})),{kind:'clarify'});
   assert.deepEqual(receive(input,call('review',{replace})),{kind:'review',replace});
   assert.equal(receive(input,call('review',{text:'颜色换蓝的'})),undefined);
   assert.equal(receive(input,call('review',{replace,text:'蓝'})),undefined);
@@ -338,4 +342,18 @@ test('Work draft correction requires one unique original span and the literal sp
   assert.ok(request.tools?.every(t=>t.name!=='voice_submit_review'));
   assert.deepEqual(receive(long,call('review',{replace})),{kind:'review',replace});
   assert.equal(voiceRequest({...input,manual:'字'.repeat(5001)}),undefined);
+});
+
+test('037 invitation recipients are literal full addresses in drafts, sends and corrections',()=>{
+  for (const dictated of [true,false]) {
+    const input:VoiceInput={surface:'personal',utterance:'明天下午三点见，请给 ann@example.test 发邀约。',dictated};
+    for(const op of ['create','update']) for(const delivery of ['send','draft',undefined]){
+      const invite=(email:string)=>call('invitation',{op,channel:'mail',email,...(delivery&&{delivery})});
+      assert.ok(receive(input,invite('ann@example.test')));
+      for (const wrong of ['other@example.test','nn@example.test','ann@example.te'])
+        assert.equal(receive(input,invite(wrong)),undefined);
+      assert.equal(receive({...input,utterance:input.utterance+'抄送 b@example.test'},invite('ann@example.test')),undefined);
+      assert.equal(receive(input,call('invitation',{op,channel:'lark',recipient:'小周',delivery:'draft'})),undefined);
+    }
+  }
 });

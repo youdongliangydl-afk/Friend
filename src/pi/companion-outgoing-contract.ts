@@ -16,6 +16,15 @@ export function outgoingEmail(raw: unknown): string | undefined {
   return raw.slice(0, at + 1) + raw.slice(at + 1).toLowerCase();
 }
 
+// A valid mailbox can also be a substring of a different valid mailbox.
+// Check boundaries against the unmodified utterance before normalizing it.
+export function spokenMailbox(text: string, address: unknown): address is string {
+  if (typeof address !== 'string' || !outgoingEmail(address) || text.match(/@/gu)?.length !== 1) return false;
+  const at = text.indexOf(address);
+  return at >= 0 && !/[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]$/u.test(text.slice(0,at)) &&
+    !/^[a-zA-Z0-9.-]/u.test(text.slice(at+address.length));
+}
+
 /** Only an explicitly granted sent mailbox may be used for a receipt check.
  * Unknown local aliases remain manual, even when the account can send. */
 export function outgoingSentScope(scope?: string): boolean {

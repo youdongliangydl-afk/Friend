@@ -1,5 +1,9 @@
 import { deepEqual, equal, match, ok, rejects } from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
+import { randomUUID } from 'node:crypto';
+import { PersonalVoiceService } from '../src/pi/personal-voice-service';
+import type { ContinuousAudioEvent } from '../src/pi/continuous-audio';
+import { voiceFixture } from './voice-model-fixture';
 import test from 'node:test';
 import { PersonalInvitationService, type InvitationDependencies } from '../src/pi/companion-invitations';
 import { CompanionOutgoing } from '../src/pi/companion-outgoing';
@@ -536,6 +540,77 @@ test('037 structured invitation uses bound evidence and an explicit availability
   deepEqual(f.automaticSends, [pending.anchor]);
 });
 
+test('037 spoken discard withdraws only the pending send, preserving the invitation for a later answer', async t => {
+  const f = fixture();
+  t.after(() => f.db.close());
+  f.dep.automatic = () => true;
+  f.config.calendar = 'fail';
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now });
+  const model = voiceFixture({ kind: 'task', route: 'invitation', args: inviteTool }, { kind: 'discard' },
+    { kind: 'task', route: 'invitation', args: { op: 'update', available: true } });
+  let audio!: (event: ContinuousAudioEvent) => void;
+  const voice = new PersonalVoiceService({
+    interpret: model.interpret, allowed: current, startAllowed: current, messages: () => [], emit() {},
+    send() { throw Error('unexpected agent dispatch'); },
+    device(emit) {
+      audio = emit;
+      return { async start() {}, async finish() {}, close() {}, async resume() {}, mute() {}, stopSpeaking() {}, speak() {} };
+    },
+    captureInvitationWithdrawal: (...args) => f.service.captureVoiceWithdrawal(...args),
+    actionTurn: async turn => {
+      if (turn.intent.kind === 'query') return;
+      const item = await f.service.voiceTurn(turn.ownerId, turn.requestId, turn.intent.args, turn.valid, turn.invitation, turn.callId);
+      return item?.summary;
+    },
+  }, 5);
+  t.after(() => voice.close());
+  await voice.command({ op: 'start', ownerId: owner, token: randomUUID() });
+  const say = async (text: string) => {
+    audio({ type: 'speech' });
+    audio({ type: 'final', id: randomUUID(), text, approvalSafe: true });
+    t.mock.timers.tick(5);
+    await new Promise<void>(resolve => setImmediate(resolve));
+  };
+  await say(request);
+  const pending = f.service.view(owner)[0];
+  equal(pending.status, 'needs_input');
+  await say('上一句就当我没提过吧');
+  deepEqual(f.service.get(owner, pending.id), pending);
+  await say('那天我有空');
+  deepEqual(f.automaticSends, []);
+  equal(f.service.get(owner, pending.id)?.status, 'review');
+  equal(f.writes.size, 1);
+  equal(model.inputs.length, 3);
+});
+
+test('037 a late spoken withdrawal cannot cancel another call, a new invitation version or a receipt', async t => {
+  const f = fixture();
+  t.after(() => f.db.close());
+  f.dep.automatic = () => true;
+  f.config.calendar = 'fail';
+  const call = randomUUID();
+  const first = await f.service.voiceTurn(owner, 'start', inviteTool, current, undefined, call);
+  ok(first);
+  equal(f.service.captureVoiceWithdrawal(owner, randomUUID(), first), undefined);
+  equal(f.service.captureVoiceWithdrawal('other', call, first), undefined);
+  equal(f.service.captureVoiceWithdrawal(owner, call, { id: randomUUID(), version: first.version }), undefined);
+  const stale = f.service.captureVoiceWithdrawal(owner, call, first);
+  ok(stale);
+  const updated = await f.service.voiceTurn(owner, 'change', { op: 'update', location: '西门', delivery: 'send',
+    channel: 'lark', recipient: '小周' }, current, first, call);
+  ok(updated && updated.version !== first.version);
+  equal(f.service.captureVoiceWithdrawal(owner, call, first), undefined);
+  const beforeAnswer = f.service.captureVoiceWithdrawal(owner, call, updated);
+  ok(beforeAnswer);
+  stale();
+  const done = await f.service.voiceTurn(owner, 'answer', { op: 'update', available: true }, current, updated, call);
+  equal(done?.summary, '飞书已接收。');
+  beforeAnswer();
+  equal(f.service.captureVoiceWithdrawal(owner, call), undefined);
+  equal(f.status.get(first.anchor), 'accepted');
+  deepEqual(f.automaticSends, [first.anchor]);
+});
+
 test('037 voice cannot provide a binding, fabricate evidence, combine actions or turn invalid values into defaults', async t => {
   const f = fixture();
   t.after(() => f.db.close());
@@ -672,4 +747,20 @@ test('037 privacy-only voice edit preserves the prior slot for restore and never
   equal(restored?.meetingAt, start.meetingAt);
   deepEqual(restored?.privacy, ['omit_access_code']);
   deepEqual(f.automaticSends, []);
+});
+
+for (const next of ['new-call','dictation','keyboard']) test('037 a pending voice send cannot cross into '+next, async t=>{
+  const f=fixture();
+  t.after(()=>f.db.close());
+  f.dep.automatic=()=>true;
+  f.config.calendar='fail';
+  const pending=await f.service.voiceTurn(owner,'start',inviteTool,current,undefined,'original-call');
+  ok(pending);
+  equal(pending.status,'needs_input');
+  const answer=next==='keyboard'
+    ? await f.service.actionTurn(owner,'answer','那天我有空',current,pending.id)
+    : await f.service.voiceTurn(owner,'answer',{op:'update',available:true},current,pending,
+      next==='new-call'?'different-call':undefined);
+  equal(answer?.id,pending.id);
+  deepEqual(f.automaticSends,[]);
 });

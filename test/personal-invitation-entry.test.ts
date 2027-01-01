@@ -343,3 +343,18 @@ test('037 an answer from an older open card stays bound to that exact version ev
   assert.deepEqual((await f.view()).invitations, drafts);
   f.noExternalEffect();
 });
+
+test('037 an ungrounded recipient cannot create a sendable invitation or update an existing draft',async t=>{
+  const f=setup(t);
+  const original='明天三点在南门看展，发邮件给 ann@example.test。';
+  for (const op of ['create','update'] as const) {
+    if (op==='update') await f.turn(reviewedInvitation,start);
+    const before=(await f.view()).invitations;
+    for (const email of ['nn@example.test','ann@example.te','other@example.test']) {
+      for (const delivery of ['send','draft'] as const)
+        await assert.rejects(f.turn(original,invite({op,delivery,email,channel:'mail'})));
+    }
+    assert.deepEqual((await f.view()).invitations,before);
+    f.noExternalEffect();
+  }
+});

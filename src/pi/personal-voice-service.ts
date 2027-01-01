@@ -40,6 +40,7 @@ type Host={
   emit:(event:VoiceSignal)=>void;
   verify?:(owner:string,ref:VoiceReference)=>boolean;
   verifyInvitation?:(owner:string,target:VoiceInvitationTarget)=>boolean;
+  captureInvitationWithdrawal?:(owner:string,callId:string,target?:VoiceInvitationTarget)=>(()=>void)|undefined;
 };
 type VoiceStateSignal=Extract<VoiceSignal,{type:'state'}>;
 type VoiceApprovalSignal=Extract<VoiceSignal,{type:'approval'}>;
@@ -658,6 +659,8 @@ export class PersonalVoiceService {
     const pending=s.decision, answer=s.answer, item=pending?.snapshot;
     const generation=s.generation, controller=new AbortController();
     const invitation=s.invitation&&!s.invitation.answered?s.invitation.target:undefined;
+    const withdrawInvitation=!pending&&!answer&&!ending&&!s.manual&&!reference.taskId&&!reference.matterId
+      ? this.host.captureInvitationWithdrawal?.(s.ownerId,s.callId,invitation) : undefined;
     const played=!!answer?.ready&&pending?.playback==='ready';
     const deadline=Date.now()+30_000;
     clearTimeout(s.timer);
@@ -760,6 +763,7 @@ export class PersonalVoiceService {
         s.device?.stopSpeaking();this.state(s,'listening','已停播');this.afterSpeech(s);return;
       case 'deny':
       case 'discard':
+        if(intent.kind==='discard')withdrawInvitation?.();
         s.device?.stopSpeaking();
         s.awaiting=s.navigation=s.afterOpen=undefined;
         if(s.manual)void this.command({op:'discard',ownerId:s.ownerId,token:s.token});

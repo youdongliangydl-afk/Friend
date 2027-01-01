@@ -1,4 +1,4 @@
-import { companionOutgoingSubjectLimit, outgoingEmail, type CompanionOutgoingKind } from './companion-outgoing-contract';
+import { companionOutgoingSubjectLimit, outgoingEmail, spokenMailbox, type CompanionOutgoingKind } from './companion-outgoing-contract';
 import type { DirectOutgoing } from './companion-outgoing-dialogue';
 import { draftText } from './companion-outgoing-drafts';
 
@@ -36,9 +36,7 @@ export function voiceOutgoingAction(text: string, args?: Record<string, unknown>
   if (recipient !== undefined && (typeof recipient !== 'string' || !recipient.trim() || recipient !== recipient.trim() ||
       !text.includes(recipient) || (op === 'revise' && !changeRecipient))) return;
   const email = outgoingEmail(recipient);
-  if (email && (channel === 'lark' || text.match(/@/gu)?.length !== 1 ||
-      /[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]$/u.test(text.slice(0, text.indexOf(recipient as string))) ||
-      /^[a-zA-Z0-9.-]/u.test(text.slice(text.indexOf(recipient as string) + email.length)))) return;
+  if (email && (channel === 'lark' || !spokenMailbox(text,recipient))) return;
   if (recipient && !email && !/^[\p{L}·]{1,16}$/u.test(recipient)) return;
   if (subject !== undefined && (channel === 'lark' || typeof subject !== 'string' || !subject.trim() ||
       subject.length > companionOutgoingSubjectLimit || /[\r\n\t]/u.test(subject))) return;

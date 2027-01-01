@@ -35,6 +35,7 @@ import { CompanionDataService } from './companion-data';
 import { Preparations } from './companion-preparations';
 import { CompanionOutgoing } from './companion-outgoing';
 import { outgoingDraftTurn, outgoingReviewIntent, outgoingSendIntent, outgoingStatusIntent } from './companion-outgoing-dialogue';
+import { spokenInvitee } from './personal-invitation-voice';
 import { outgoingReplyEligible } from './companion-outgoing-contract';
 import { reviseOutgoingBody } from './companion-outgoing-revision';
 import { CompanionScheduler, rankByCurrentActivity } from './companion-scheduler';
@@ -583,7 +584,8 @@ export class CompanionService {
     const callId=this.dep.currentPersonalCall?.(owner,requestId);
     this.voiceTurn=callId?{owner,callId,requestId}:undefined;
     if(route==='invitation'){
-      const item=await this.invitations.voiceTurn(owner,requestId,args,current,invitation);
+      if(!spokenInvitee(text,args))throw invalid();
+      const item=await this.invitations.voiceTurn(owner,requestId,args,current,invitation,callId);
       if(!current()||!item||invitation&&item.id!==invitation.id)throw changed();
       this.currentMatter={owner,target:{kind:'invitation',id:item.id},at:Date.now()};
       if(this.voiceTurn?.requestId===requestId)this.voiceTurn.anchor=item.outgoingAnchor??item.anchor;

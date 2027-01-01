@@ -2222,6 +2222,9 @@ function App() {
         requestId: approval?.requestId ?? crypto.randomUUID(),
         ...(waitSummary && { waitSummary }),
       });
+      // The host already consumed these receipts, even if the local goal
+      // preview is now stale. A newer dictation must keep its own receipts.
+      source.sent(receipts.dictationIds);
       if(result?.voiceGoal) {
         const selection=parseCompanionReference(companionRefsLive.current[id]);
         const current=currentGoals.current;
@@ -2235,7 +2238,6 @@ function App() {
         if(!target)setCreatingGoalFor(id);
         setGoalRequest(request);
       }
-      source.sent(receipts.dictationIds);
     } catch (error) {
       const detail = messageError(error);
       if (approval && modelTurn.current === approval &&
@@ -2259,7 +2261,8 @@ function App() {
     // Explicit matters stay selected across turns. Only a legacy version pin is single-use.
     if (cachedTask?.startsWith('delivery:') && taskRefsLive.current[id] === cachedTask) updateTaskRef(id);
     if (replyTo && quotesLive.current[id] === replyTo) setQuote(id);
-    if (draftValues.current[id] === original) {
+    if (draftValues.current[id] === original && !source.snapshot().dictationIds &&
+        source.active === !!(receipts.dictationIds || receipts.restoredDictation)) {
       const buffer = draftBuffers.current.get(id);
       if (buffer) {
         buffer.edit('');

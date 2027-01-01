@@ -126,7 +126,7 @@ function present(item: Stored): PersonalInvitation {
 
 export class PersonalInvitationService {
   private readonly jobs = new Map<string, AbortController>();
-  private readonly currentTurns = new Map<string, { id: string; version: number; at: number; sendWhenReady?: true }>();
+  private readonly currentTurns = new Map<string, { id: string; version: number; at: number; sendWhenReady?: true; callId?: string }>();
   private readonly turnTokens = new Map<string, symbol>();
   private readonly restoring = new Set<string>();
   private readonly now: () => number;
@@ -407,7 +407,7 @@ export class PersonalInvitationService {
 
   /** No transcript enters this path. A model cannot choose a host id, version or approval. */
   async voiceTurn(owner: string, requestId: string, input: unknown, current: () => boolean,
-    target?: { id: string; version: number }): Promise<PersonalInvitation | undefined> {
+    target?: { id: string; version: number }, callId?: string): Promise<PersonalInvitation | undefined> {
     if (!this.dep.live(owner) || !current() || !requestId || requestId.length > 180) throw changed();
     const now = this.now();
     const args = voiceInvitation(input, now);
@@ -427,14 +427,14 @@ export class PersonalInvitationService {
     if (!state) throw invalid();
     // An answer can complete the same authorized draft. A new recipient,
     // a withheld source or a pause never inherits that authority.
-    const fromPending = args.op === 'update' && !args.delivery && !declined.length && recent?.sendWhenReady &&
+    const fromPending = args.op === 'update' && !args.delivery && !declined.length && recent?.sendWhenReady && recent.callId === callId &&
       previous?.state.view.id === recent.id && previous.state.view.version === recent.version &&
       fillsInvitationGaps(previous.state, state);
     const sendWhenReady = args.delivery === 'send' || !!fromPending;
     this.cancelAutomaticSend(owner);
     const token = Symbol();
     this.turnTokens.set(owner, token);
-    return this.completeTurn(owner, requestId, current, token, now, state, previous, privacyOnly, declined, sendWhenReady);
+    return this.completeTurn(owner, requestId, current, token, now, state, previous, privacyOnly, declined, sendWhenReady, callId);
   }
 
   /** Called for direct owner turns only. An unrelated turn stays on the conversation path. */
@@ -467,7 +467,7 @@ export class PersonalInvitationService {
     const privacyOnly = invitationPrivacyOnly(text);
     const revised = previous && reviseInvitation(previous.state, text, now);
     const sendNow = requestsInvitationSend(text);
-    const fromPending = !dispatchConflict && active?.sendWhenReady && now - active.at <= recentTurn && previous?.state.view.id === active.id &&
+    const fromPending = !dispatchConflict && active?.sendWhenReady && !active.callId && now - active.at <= recentTurn && previous?.state.view.id === active.id &&
       previous.state.view.status === 'needs_input' && revised?.view.recipient === previous.state.view.recipient &&
       revised?.view.channel === previous.state.view.channel && revised?.intent.email === previous.state.intent.email &&
       !/(?:别|不|取消|撤回|暂缓|草稿|先给我看).{0,7}(?:发|通知)|先给我看|草稿/u.test(text);
@@ -488,7 +488,7 @@ export class PersonalInvitationService {
   }
 
   private async completeTurn(owner: string, requestId: string, current: () => boolean, token: symbol, now: number,
-    state: InvitationState, previous: Stored | undefined, privacyOnly: boolean, declined: Kind[], sendWhenReady: boolean) {
+    state: InvitationState, previous: Stored | undefined, privacyOnly: boolean, declined: Kind[], sendWhenReady: boolean, callId?: string) {
     if (previous && privacyOnly) {
       const status = previous.outgoingAnchor && this.outgoing.linkedSubmission(owner, previous.outgoingAnchor);
       if (status === 'accepted') return { ...present(previous), summary: '这份消息已提交。' };
@@ -506,7 +506,7 @@ export class PersonalInvitationService {
       });
       if (this.turnTokens.get(owner) === token) this.currentTurns.set(owner, {
         id: result.invitation.id, version: result.invitation.version, at: this.now(),
-        ...(sendWhenReady && result.invitation.status === 'needs_input' && { sendWhenReady: true }),
+        ...(sendWhenReady && result.invitation.status === 'needs_input' && { sendWhenReady: true, callId }),
       });
       this.dep.changed();
       const anchor = result.invitation.outgoingAnchor ?? result.invitation.anchor;
@@ -537,6 +537,20 @@ export class PersonalInvitationService {
     const active = this.currentTurns.get(owner);
     if (!active || this.now() - active.at > recentTurn) return;
     return sourceDigest(owner, active, this.raw(owner, active.id)?.state.view.version);
+  }
+
+  // Capture before inference. A replacement turn, even on the same card, owns
+  // its own intent. Removing a latent send never aborts a newer job or receipt.
+  captureVoiceWithdrawal(owner: string, callId: string, target?: { id: string; version: number }) {
+    const active = this.currentTurns.get(owner);
+    if (!callId || !active?.sendWhenReady || active.callId !== callId ||
+        target && (target.id !== active.id || target.version !== active.version)) return;
+    return () => {
+      if (!this.dep.live(owner) || this.currentTurns.get(owner) !== active || this.now() - active.at > recentTurn) return;
+      const view = this.raw(owner, active.id)?.state.view;
+      if (view?.status !== 'needs_input' || view.version !== active.version) return;
+      this.currentTurns.set(owner, { id: active.id, version: active.version, at: active.at });
+    };
   }
 
   forgetCurrent(owner: string) {

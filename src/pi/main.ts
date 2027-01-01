@@ -231,7 +231,7 @@ const interpretVoice: VoiceInterpreter = async input => {
     hasOlderPersonalCopies(host.catalog.db,ownerId);
   const result = await createVoiceModel(host)({...request, context, fileCopies});
   if (!result || signal.aborted || closing || screenLocked || suspended) return;
-  if (unchanged && (result.kind === 'outgoingReview' || result.kind === 'outgoingCancel' ||
+  if (unchanged && (result.kind === 'discard' || result.kind === 'outgoingReview' || result.kind === 'outgoingCancel' ||
       ('route' in result && (['watch','matter','invitation','outgoing','roster'].includes(result.route) ||
         result.route === 'desktop' && result.args?.draft))) && !unchanged()) return;
   return result;
@@ -340,6 +340,7 @@ const personalCalls = new PersonalCallViews({
   messages: personalVoiceMessages,
   verify:verifyVoiceReference,
   verifyInvitation:(owner,target)=>companion.verifyVoiceInvitation(owner,target),
+  captureInvitationWithdrawal:(owner,callId,target)=>companion.invitations.captureVoiceWithdrawal(owner,callId,target),
   send: turn=>{
     const chip = overlay?.consumeVoiceContext(turn.ownerId);
     companion.send(turn.ownerId,turn.requestId,turn.text,()=>coordinator.manager.voiceInput(turn),{voice:true,chip});

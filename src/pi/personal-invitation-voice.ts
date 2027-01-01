@@ -1,6 +1,6 @@
 import { Type, type Static } from 'typebox';
 import { Check } from 'typebox/value';
-import { outgoingEmail } from './companion-outgoing-contract';
+import { outgoingEmail, spokenMailbox } from './companion-outgoing-contract';
 import { invitationDayOf } from './personal-invitation-language';
 
 const field = (maxLength: number, description?: string) =>
@@ -32,6 +32,11 @@ export const voiceInvitationSchema = Type.Object({
 }, { additionalProperties: false });
 
 export type VoiceInvitation = Static<typeof voiceInvitationSchema>;
+
+export function spokenInvitee(text: string, args?: {email?: unknown; recipient?: unknown}) {
+  return (args?.email === undefined || spokenMailbox(text,args.email)) &&
+    (args?.recipient === undefined || (typeof args.recipient === 'string' && !!args.recipient.trim() && text.includes(args.recipient)));
+}
 
 export function privacyOnlyVoiceUpdate(args: VoiceInvitation) {
   return !!args.omitCode && Object.keys(args).every(key => key === 'op' || key === 'omitCode' || key === 'delivery');

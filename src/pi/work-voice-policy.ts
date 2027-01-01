@@ -60,6 +60,20 @@ export function workVoiceAction(intent:VoiceIntent|undefined,scope:WorkVoiceScop
   return {kind:'clarify'} as const;
 }
 
+// Models may include unchanged context on either side of the edit. Only
+// the newly introduced characters must come from the current utterance.
+export function spokenReplacement(utterance:string,from:string,to:string) {
+  if(typeof from!=='string'||typeof to!=='string'||!from.trim()||!to.trim()||
+     from.length>5000||to.length>5000||from===to)return false;
+  const a=Array.from(from),b=Array.from(to);
+  const max=Math.min(a.length,b.length);
+  let left=0,right=0;
+  while(left<max&&a[left]===b[left])left++;
+  while(left+right<max&&a[a.length-1-right]===b[b.length-1-right])right++;
+  const added=b.slice(left,b.length-right).join('');
+  return !!added.trim() && utterance.includes(added);
+}
+
 /** Never replace an existing draft with a fragment of the latest utterance.
  * Match the original only once, splice as data (including literal '$'), and
  * retain every untouched part of the review. */
@@ -72,8 +86,7 @@ export function workDraftText(intent:Extract<VoiceIntent,{kind:'review'}>,uttera
   }else{
     if(intent.text!==undefined || !intent.replace)return;
     const {from,to}=intent.replace;
-    if(typeof from!=='string' || typeof to!=='string' || !from.trim() || !to.trim() ||
-       from===to || !utterance.includes(to))return;
+    if(!spokenReplacement(utterance,from,to))return;
     const at=previous.indexOf(from);
     if(at<0 || at!==previous.lastIndexOf(from))return;
     text=previous.slice(0,at)+to+previous.slice(at+from.length);

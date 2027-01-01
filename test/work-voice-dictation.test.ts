@@ -3,7 +3,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {draftHost,queuedDraft} from './fixtures/pi-draft-restore';
 import {DraftBuffer,type PendingDraft} from '../src/pi/renderer/draft-buffer';
-import type {Bridge} from '../src/pi/shared';
+import type {Bridge,DraftSave} from '../src/pi/shared';
 
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
@@ -34,9 +34,14 @@ test('037 editable labels cannot forge, remove, duplicate or transfer trusted pr
   main.append(first,second);
   assert.deepEqual(main.snapshot(),{dictationIds:[first,second]});
   main.sent(attempted.dictationIds);
-  assert.deepEqual(main.snapshot(),{dictationIds:[second]});
+  assert.deepEqual(main.snapshot(),{dictationIds:[second],restoredDictation:true});
   main.edit(' \n ');
+  main.edit('清空后键入');
+  main.sent(attempted.dictationIds);
   assert.equal(main.active,false);
+  main.append(second);
+  main.sent(attempted.dictationIds);
+  assert.deepEqual(main.snapshot(),{dictationIds:[second]});
   assert.equal(drafts.get(owner,reply).active,true);
   drafts.forget(owner);
   assert.equal(drafts.get(owner,reply).active,false);
@@ -141,6 +146,8 @@ test('037 SQLite, queued restore and restart retain only a restrictive source fl
   reopened.append(next);
   fresh.edit('又补充了一段听写');
   assert.deepEqual(reopened.snapshot(),{dictationIds:[next],restoredDictation:true});
+  reopened.sent(undefined);
+  assert.deepEqual(reopened.snapshot(),{dictationIds:[next],restoredDictation:true});
   await fresh.flush();
   assert.ok(!JSON.stringify(host.readDraft(s.id)).includes(next));
   fresh.edit('');
@@ -149,4 +156,118 @@ test('037 SQLite, queued restore and restart retain only a restrictive source fl
   fresh.close();
   assert.equal(host.readDraft(s.id).draftDictated,undefined);
   assert.deepEqual(reopened.snapshot(),{});
+});
+
+test('037 edits awaiting a Personal send retain provenance across resubmission and reload', {
+  skip: !process.env.FRIEND_STYLE_BROWSER && 'set FRIEND_STYLE_BROWSER to run the offline renderer', timeout: 45000,
+}, async t=>{
+  const {build}=await import('esbuild');
+  const {chromium}=await import('playwright-core');
+  const bundle=await build({
+    entryPoints:{renderer:'src/pi/renderer/main.tsx'},bundle:true,write:false,outdir:'in-memory',
+    platform:'browser',jsx:'automatic',minify:true,target:'chrome138',
+    define:{'process.env.NODE_ENV':'"production"',__FRIEND_VERSION__:'"fixture"',__PI_VERSION__:'"fixture"'},
+    loader:{'.svg':'dataurl','.png':'dataurl','.jpg':'dataurl','.woff':'dataurl','.woff2':'dataurl'},
+  });
+  const browser=await chromium.launch({executablePath:process.env.FRIEND_STYLE_BROWSER,headless:true,
+    args:['--disable-background-networking','--disable-sync','--disable-component-update','--use-mock-keychain']});
+  t.after(()=>browser.close());
+  const page=await browser.newPage({offline:true,serviceWorkers:'block'});
+  page.setDefaultTimeout(5000);
+  const errors:string[]=[];
+  page.on('pageerror',e=>{errors.push(e.message);t.diagnostic(e.message)});
+  const origin='https://dictation.invalid/';
+  await page.route('**/*', route=>route.request().url()===origin ?
+    route.fulfill({contentType:'text/html',body:'<!doctype html><div id="root"></div>'}) : route.abort());
+  const ticket=randomUUID();
+  const home=mkdtempSync(join(tmpdir(),'dictated-await-'));
+  const host=draftHost(home);
+  t.after(async()=>{await host.close();rmSync(home,{recursive:true,force:true})});
+  const owner=host.create({kind:'assistant'}).id;
+  await page.exposeFunction('loadDraft',()=>host.readDraft(owner));
+  await page.exposeFunction('persistDraft',(input:DraftSave)=>host.saveDraft(owner,input));
+  await page.addInitScript({content:`
+    localStorage.setItem('friend-pi-session','P');
+    localStorage.setItem('friend-pi-product-mode',JSON.stringify({mode:'personal'}));
+    const session={id:'P',kind:'assistant',title:'个人主对话',workspace:'/fixture/P',profileId:'fixture',model:'fixture',
+      permission:'ask',created:1,updated:1,status:'idle',archived:false,pinned:false};
+    const settings={defaultMode:'steer',permission:'ask',webProvider:'none',webConfigured:false,
+      profiles:[{id:'fixture',model:'fixture',active:true,locked:false,baseUrl:location.origin}]};
+    window.sent=[];
+    window.friendPi={
+      snapshot:async()=>{
+        const record=await window.loadDraft();
+        Object.assign(session,{draft:record.draft,draftRevision:record.revision,draftEditId:record.editId,draftDictated:record.draftDictated});
+        return structuredClone({sessions:[session],assistantId:'P',tasks:[],settings});
+      },
+      view:async()=>structuredClone({session,messages:[],queue:[],delta:'',pending:[],tools:[]}),
+      openSession:()=>()=>{},navigate:()=>()=>{},companionChanged:()=>()=>{},changed:()=>()=>{},workVoiceEvent:()=>()=>{},
+      workVoice:async()=>({}),wallpaper:async()=>undefined,syncCaptures:async()=>({}),prepareSession:async()=>{},
+      conversationSources:async()=>[],personalTasks:async()=>({count:0,decisions:[]}),
+      companion:async()=>({owner:'P',revision:1,profiles:[],used:0,goals:[],alerts:[],preparations:[],
+        prefs:{welcome:'skipped',focus:[],exclude:[],modelGrants:{},apps:[],grants:{}}}),
+      doroVoice:async req=>req.action==='start'?{text:'用飞书给小周：三点见',dictationId:'${ticket}'}:{},
+      act:async a=>{
+        if(a.type!=='send')throw Error('Unexpected action');
+        window.sent.push(a);
+        if(window.sent.length===1 || (window.sent.length===2 && !window.reopened))
+          await new Promise(resolve=>window.release=resolve);
+        return {id:'P'};
+      },
+      saveDraft:async (id,input)=>{
+        const record=await window.persistDraft(input);
+        window.saved=record.draft;
+        return record;
+      }
+    };
+  `});
+  const input=page.getByRole('textbox',{name:'输入消息',exact:true});
+  const send=page.getByRole('button',{name:'发送',exact:true});
+  for(const [index,revised] of ['四','五'].entries()){
+    await page.goto(origin);
+    await page.addStyleTag({content:bundle.outputFiles.find(asset=>asset.path.endsWith('renderer.css'))!.text});
+    await page.addScriptTag({content:bundle.outputFiles.find(asset=>asset.path.endsWith('renderer.js'))!.text});
+    await input.waitFor();
+    if(index)await page.evaluate('window.reopened=true');
+    if(!index){
+      await page.getByRole('button',{name:'语音输入或持续通话'}).click();
+      await page.getByRole('button',{name:'按住听写'}).press('Enter');
+    }
+    await send.click();
+    await page.waitForFunction('!!window.release');
+    const first=await page.evaluate('sent[0]') as {dictationIds?:string[];restoredDictation?:true;text:string};
+    assert.deepEqual(first.dictationIds,index?undefined:[ticket]);
+    assert.equal(first.restoredDictation,index?true:undefined);
+    assert.ok(first.text.endsWith('用飞书给小周：'+(index?'四点见。':'三点见')));
+    const edited='用飞书给小周：'+revised+'点见';
+    await input.fill(edited);
+    await page.evaluate('release()');
+    await page.waitForFunction('!document.querySelector(".pi-send-button").disabled');
+    assert.equal(await input.inputValue(),edited);
+    await page.waitForFunction('window.saved===document.querySelector("textarea[aria-label=输入消息]").value');
+    const saved=host.readDraft(owner);
+    assert.equal(saved.draft,edited);
+    assert.equal(saved.draftDictated,true);
+    assert.ok(!JSON.stringify(saved).includes(ticket));
+    await send.click();
+    await page.waitForFunction('sent.length===2');
+    assert.deepEqual(await page.evaluate('[sent[1].restoredDictation,"dictationIds" in sent[1],sent[1].text]'),
+      [true,false,'【语音转写】'+edited]);
+    if(!index){
+      // A second successful send while still editing also keeps only the flag.
+      await input.fill(edited+'。');
+      await page.evaluate('release()');
+      await page.waitForFunction('!document.querySelector(".pi-send-button").disabled');
+      await page.waitForFunction('window.saved===document.querySelector("textarea[aria-label=输入消息]").value');
+      assert.equal(host.readDraft(owner).draftDictated,true);
+      continue;
+    }
+    await page.waitForFunction('document.querySelector("textarea[aria-label=输入消息]").value===""');
+    await input.fill(edited);
+    await send.click();
+    await page.waitForFunction('sent.length===3');
+    assert.deepEqual(await page.evaluate('["restoredDictation" in sent[2],"dictationIds" in sent[2],sent[2].text]'),
+      [false,false,edited]);
+  }
+  assert.deepEqual(errors,[]);
 });

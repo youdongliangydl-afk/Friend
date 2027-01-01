@@ -185,7 +185,7 @@ test('037 waiting for a model cannot transfer a decision to a new proposal, card
 
 test('037 a pinned invitation contributes only its own schedule, never another card or a stale revision',async t=>{
   const {service,owner,turn,view}=fixture(t);
-  const create=(recipient:string)=>turn('替我定好约见时间',{kind:'task',route:'invitation',
+  const create=(recipient:string)=>turn('替我和'+recipient+'定好约见时间',{kind:'task',route:'invitation',
     args:{op:'create',day:'2028-01-07',recipient,activity:'看展',mail:true,calendar:true,leadMinutes:30,omitCode:true}});
   await create('林一');
   const first=(await view()).invitations![0];
