@@ -34,6 +34,11 @@ const api: Bridge = {
     return ()=>ipcRenderer.removeListener('pi:workVoiceEvent',listener);
   },
   personalVoice: (request) => invoke('personalVoice',request),
+  voiceWindowVisibility: cb => {
+    const listener=(_event:unknown,visible:boolean)=>cb(visible);
+    ipcRenderer.on('pi:personalVoiceWindow',listener);
+    return ()=>ipcRenderer.removeListener('pi:personalVoiceWindow',listener);
+  },
   voiceEvent: (cb) => {
     const listener=(_event:unknown,message:import('./personal-voice-contract').VoiceSignal)=>cb(message);
     ipcRenderer.on('pi:personalVoiceEvent',listener);

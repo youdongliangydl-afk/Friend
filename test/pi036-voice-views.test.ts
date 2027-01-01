@@ -21,8 +21,10 @@ test('036 Personal views observe the same live call and separate hiding from han
       const view=window.overlayView={open:true,generation:1,owner:'owner',draft:'',messages:[],shortcut:'Alt+Space'};
       const ipc={
         voiceEvent(fn){window.signal=fn;return ()=>{window.signal=undefined}},
+        voiceWindowVisibility(fn){window.nativeVisibility=fn;return ()=>{window.nativeVisibility=undefined}},
         async personalVoice(request){
           requests.push(request);
+          if(request.op==='observe'&&window.locked)throw Error('通话已变化');
           if(request.op==='approval'&&window.respond)return window.respond();
           return {};
         },
@@ -242,14 +244,70 @@ test('036 Personal views observe the same live call and separate hiding from han
       await caption.filter({hasText:'操作已变化'}).waitFor();
       await signal(page,{...interim,mode:'listening',label:'我在听',subtitle:undefined});
     }
-    await main.getByRole('button',{name:'结束通话'}).click();
+    // QA14: BrowserWindow hides and restores, but Chromium reports visible
+    // throughout. A previous registration must not survive either cycle.
+    const native=(visible:boolean)=>main.evaluate(value=>Reflect.get(window,'nativeVisibility')?.(value),visible);
+    const end=main.getByRole('button',{name:'结束通话'});
+    const oldTickets=new Set([mainTicket]);
+    let newest=mainTicket;
+    for(let cycle=0;cycle<2;cycle++){
+      await signal(main,{...waiting});
+      await signal(main,approval);
+      await main.getByText(approval.approval.label).waitFor();
+      await native(false);
+      await native(false);
+      assert.equal(await main.evaluate('document.hidden'),false);
+      await native(true);
+      await native(true);
+      const ticket=await observer(main);
+      assert(!oldTickets.has(ticket),'restoring the native window requires a fresh observation');
+      assert.equal(await main.evaluate("requests.filter(r=>r.op==='observe').length"),cycle+2);
+      await signal(main,{...joined,observer:newest});
+      await signal(main,interim);
+      await end.waitFor({state:'hidden'});
+      await main.getByText(approval.approval.label).waitFor({state:'hidden'});
+      await signal(main,{...joined,observer:ticket});
+      await signal(main,interim);
+      await end.waitFor();
+      await main.getByText('这是前半句').waitFor();
+      newest=ticket;
+      oldTickets.add(ticket);
+    }
+    await end.click();
+    assert.deepEqual(await main.evaluate("requests.filter(r=>r.op==='finish').map(r=>r.observer)"),[newest]);
     assert(await main.evaluate("requests.some(r=>r.op==='finish'&&r.token==='shared-call')"));
     for(const page of [main,overlay]){
       await signal(page,{...interim,mode:'ended',label:'通话结束',subtitle:undefined});
     }
     await main.getByText('通话结束').waitFor();
+    // No replay is sent if the other view hung up while this one was hidden.
+    await signal(main,{...joined,observer:newest});
+    await signal(main,waiting);
+    await signal(main,approval);
+    await main.getByText(approval.approval.label).waitFor();
+    await native(false);
+    await native(true);
+    await signal(main,{...joined,observer:newest});
+    await signal(main,waiting);
+    await signal(main,approval);
+    await end.waitFor({state:'hidden'});
+    await main.getByText(approval.approval.label).waitFor({state:'hidden'});
     await overlay.getByLabel('悬浮窗草稿').waitFor();
     for(const page of [main,overlay]) assert.equal(await page.evaluate("requests.filter(r=>r.op==='start').length"),0);
+    // A rejected restore during lock is not retried by unlocking the screen.
+    // The user can start a new call immediately without switching views.
+    await native(false);
+    await main.evaluate('window.locked=true');
+    await native(true);
+    const refused=await observer(main);
+    await main.evaluate('window.locked=false');
+    assert.equal(await main.evaluate("requests.filter(r=>r.op==='start').length"),0);
+    await main.getByRole('button',{name:'语音通话',exact:true}).click();
+    await main.getByRole('button',{name:'开始通话',exact:true}).click();
+    await main.waitForFunction("requests.filter(r=>r.op==='start').length===1");
+    const newTicket=await observer(main);
+    assert.notEqual(newTicket,refused);
+    assert.equal(await main.evaluate("requests.find(r=>r.op==='start').observer"),newTicket);
     assert.deepEqual(errors,[]);
   } finally {
     await browser.close();

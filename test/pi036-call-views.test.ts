@@ -380,3 +380,121 @@ test('036-V the owner refresh presents the voice decision before the shared comp
   assert.equal(f.prompts.length,1);
   assert.deepEqual(f.decisions,[]);
 });
+
+for(const first of ['overlay','main'] as const)for(const finishFrom of ['main','overlay'] as const){
+  test('036-V main restores twice on the same '+first+' call, then '+finishFrom+' finishes once',async t=>{
+    const f=fixture(t),overlay=f.view('overlay');
+    let main=f.view('main');
+    await main.observe();await overlay.observe();
+    await (first==='main'?main:overlay).start();
+    const original=main.joined()!;
+    await main.control('mute');
+    await overlay.control('resume');
+    let shown=true;
+    const notifications:boolean[]=[];
+    const sync=f.calls.mainWindowVisibility(()=>shown,v=>notifications.push(v));
+    const observers=new Set([main.observer]);
+    for(let i=0;i<2;i++){
+      const old=main;
+      shown=false;
+      sync();sync(); // hide + minimize
+      assert.equal(f.calls.visible('main',original.ownerId),false);
+      assert.equal(f.count.muted,1);
+      await assert.rejects(old.control('finish'),/通话已变化/);
+      const partial='半句话'+i;
+      f.input({type:'partial',text:partial});
+      shown=true;
+      sync();sync(); // show + restore
+      main=f.view('main');
+      main.focus(false);
+      await main.observe();
+      assert.equal(main.joined()?.token,original.token);
+      assert.equal(main.joined()?.startedAt,original.startedAt);
+      assert.equal(main.state()?.subtitle,partial);
+      assert.equal(main.joined()?.observer,main.observer);
+      assert(!observers.has(main.observer));
+      observers.add(main.observer);
+      await old.detach();
+      await assert.rejects(old.control('close'),/通话已变化/);
+      assert.equal(f.calls.visible('main',original.ownerId),true);
+    }
+    assert.deepEqual(notifications,[false,true,false,true]);
+    assert.equal(f.count.created,1);
+    assert.equal(f.count.resumed,1);
+    assert.equal(f.count.muted,1);
+    assert.equal(f.count.closed,0);
+    await (finishFrom==='main'?main:overlay).control('finish');
+    assert.equal(f.count.closed,1);
+    assert.equal(f.count.ended,1);
+    assert.equal(main.state()?.mode,'ended');
+    assert.equal(overlay.state()?.mode,'ended');
+  });
+}
+
+test('036-V native main hiding alone mutes once, restore cannot resume or reuse the old ticket',async t=>{
+  const f=fixture(t),old=f.view('main'),current=f.view('main');
+  let shown=true;
+  const sync=f.calls.mainWindowVisibility(()=>shown,()=>{});
+  await old.observe();await old.start();
+  shown=false;sync();sync();
+  assert.equal(f.count.muted,1);
+  shown=true;sync();sync();
+  await current.observe();
+  assert.equal(current.state()?.mode,'muted');
+  assert.equal(f.count.resumed,0);
+  await old.detach();
+  await assert.rejects(old.control('resume'),/通话已变化/);
+  await current.control('resume');
+  assert.equal(f.count.resumed,1);
+  await current.control('finish');
+  assert.equal(f.count.closed,1);
+});
+
+for(const reason of ['overlay ended','locked','changed account'] as const){
+  test('036-V hidden main cannot restore a stale call or approval after '+reason,async t=>{
+    const {f,original,origin,other}=await pendingDecision(t,'main');
+    let shown=true;
+    const sync=f.calls.mainWindowVisibility(()=>shown,()=>{});
+    shown=false;sync();
+    if(reason==='overlay ended')await other.control('finish');
+    if(reason==='locked')f.lock();
+    if(reason==='changed account')f.switchAccount();
+    shown=true;sync();
+    const restored=f.view('main');
+    if(reason==='locked')await assert.rejects(restored.observe(),/通话已变化/);
+    else await restored.observe();
+    assert.deepEqual(restored.signals,[]);
+    assert.equal(f.count.closed,1);
+    assert.equal(f.count.resumed,0);
+    await assert.rejects(origin.decide(original.id),/通话已变化/);
+    assert.deepEqual(f.decisions,[]);
+  });
+}
+
+test('036-V the last visible observer can register before native show is delivered',async t=>{
+  const f=fixture(t),overlay=f.view('overlay'),early=f.view('main');
+  let shown=false;
+  const notifications:boolean[]=[];
+  const sync=f.calls.mainWindowVisibility(()=>shown,v=>notifications.push(v));
+  await overlay.observe();await overlay.start();
+  shown=true;
+  await early.observe(); // The page mounted while the native show is in flight.
+  assert.equal(early.joined()?.token,overlay.joined()?.token);
+  overlay.hide();await overlay.detach();
+  assert.equal(f.count.muted,0);
+  early.hide();shown=false;
+  sync();sync();sync(); // show, hide and minimize now all observe hidden.
+  assert.equal(f.count.muted,1);
+  assert.deepEqual(notifications,[false]);
+  shown=true;sync();sync();
+  const restored=f.view('main');
+  await restored.observe();
+  assert.deepEqual(notifications,[false,true]);
+  assert.equal(restored.state()?.mode,'muted');
+  assert.equal(f.count.resumed,0);
+  await early.detach();
+  await assert.rejects(early.control('finish'),/通话已变化/);
+  assert.equal(f.count.closed,0);
+  await restored.control('finish');
+  assert.equal(f.count.closed,1);
+});
