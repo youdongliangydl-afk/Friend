@@ -106,7 +106,7 @@ import { modelIdentityForConfig } from './companion-policy';
 import { deliveryMaterial } from '../desktop/composer-materials';
 import { rejectedJointVersion } from './joint-delivery-result';
 import { taskResultSummary } from './personal-failure';
-import { confirmedCancelledOverwrite } from './delivery-cancellation';
+import { confirmedCancelledOverwrite, confirmedCancelledVoiceOperation } from './delivery-cancellation';
 import { confirmedDeliveryEffects, PersonalDeliveryStore, type PersonalDeliveryItem, type UnstartedHandoff } from './personal-delivery';
 import { retainedBodyRun, reviewedDeliveryBody, storedDeliveryBody, workBodyCandidate } from './personal-delivery-body';
 import { declinesTemplate, requestedTemplateKind, type CollaborationKind } from './personal-collaboration-contract';
@@ -4810,6 +4810,8 @@ export class Manager implements HostExtension {
       failureEvidence: evidence !== 'system' && latestChange?.status === 'conflict' ? 'conflict' : evidence,
       effects: confirmedDeliveryEffects(current),
       ...(evidence === 'missing' && { cancelledOverwrite: confirmedCancelledOverwrite(this.host.catalog, t, current) }),
+      ...(evidence === 'review' && confirmedCancelledVoiceOperation(this.host.catalog, t, current) &&
+        { cancelledOperation: true as const }),
       readSources: [],
       delegationId: t.delegationId,
       authority: t.authority,
