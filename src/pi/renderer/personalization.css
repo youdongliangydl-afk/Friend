@@ -1,11 +1,6 @@
 .personalization {
   min-width: 0;
 }
-.personalization-intro {
-  color: var(--pi-secondary);
-  line-height: 1.6;
-  margin: 0 0 20px;
-}
 .personalization-field {
   display: flex;
   flex-direction: column;
@@ -48,10 +43,6 @@
   color: var(--pi-danger);
 }
 
-.pi-settings-panel .personalization-intro {
-  margin: 0 16px 20px;
-  font-size: 13px;
-}
 .personalization-field {
   padding: 16px;
   margin-bottom: 14px;
@@ -85,10 +76,4 @@
 .personalization-memory-link h2 {
   margin: 0;
   font-size: 15px;
-}
-
-.personalization-memory-link p {
-  margin: 4px 0 0;
-  color: var(--pi-secondary);
-  font-size: 13px;
 }

@@ -33,8 +33,8 @@ test('one-line overlay expands, transcribes on release and hides private content
           resolve({text:'本机合成转写'});return {};
         },
         async personalVoice(a){
-          events.push('call:'+a.op);
-          const mode=({start:'listening',mute:'muted',resume:'listening',close:'ended'})[a.op];
+          events.push(a.op==='approval'?['decision',a.approvalId,a.decision]:'call:'+a.op);
+          const mode=({start:'listening',mute:'muted',resume:'listening',finish:'ended',close:'ended'})[a.op];
           if(mode)window.signal(window.last={ownerId:a.ownerId,token:a.token,type:'state',mode,label:'测试通话'});
           return {};
         }
@@ -51,7 +51,7 @@ test('one-line overlay expands, transcribes on release and hides private content
     page.setDefaultTimeout(3500);
     const errors:string[]=[];
     page.on('pageerror',error=>errors.push(error.message));
-    const styles=['doro-voice','overlay-reference','companion-window'].map(name=>readFileSync(renderer+'/'+name+'.css','utf8')).join('\n');
+    const styles=['doro-voice','overlay-reference','companion-window','voice-prompt'].map(name=>readFileSync(renderer+'/'+name+'.css','utf8')).join('\n');
     await page.setContent('<style>'+styles+'</style><div id="root"></div>');
     await page.evaluate("Object.defineProperty(window,'localStorage',{value:{getItem:()=>null,setItem:()=>{},removeItem:()=>{}}});void 0");
     await page.addScriptTag({content:outputFiles[0].text});
@@ -91,20 +91,37 @@ test('one-line overlay expands, transcribes on release and hides private content
     await button('持续通话…').click();
     assert.equal(await page.evaluate("events.includes('call:start')"),false);
     await button('开始通话').click();
+    await page.setViewportSize({width:360,height:580});
+    await page.evaluate("window.approve=(id, n)=>signal({...last,type:'approval',approval:{id,label:'永久删除 '+n+' 份文件？',target:'旧版导出',detail:'不能恢复',confirmLabel:'永久删除'}});approve('r36',36)");
+    await page.getByText('永久删除 36 份文件？').waitFor();
+    assert.equal(await page.locator('.voice-approval').evaluate(n=>n.scrollWidth > n.clientWidth),false);
+    const evidence=process.env.FRIEND_VOICE_UI_EVIDENCE;
+    if (evidence) await panel.screenshot({path:evidence+'/overlay-approval-36.png'});
+    await page.evaluate("signal({...last,type:'manual',text:'允许'});approve('r12',12)");
+    await page.getByText('永久删除 12 份文件？').waitFor();
+    assert.equal(await page.getByText('永久删除 36 份文件？').count(),0);
+    assert.deepEqual(await page.evaluate("events.filter(Array.isArray)"),[]);
+    await page.getByRole('region',{name:'永久删除 12 份文件？'}).getByRole('button',{name:'取消'}).click();
+    assert.deepEqual(await page.evaluate("events.filter(Array.isArray)"),[['decision','r12','deny']]);
+    await page.evaluate("signal({...last,type:'approval'});signal({...last,type:'manual'});signal({...last,type:'state',mode:'listening',subtitle:'已取消'})");
+    await page.getByText('已取消').waitFor();
+    if (evidence) await panel.screenshot({path:evidence+'/overlay-denied.png'});
+    await page.evaluate("signal({...last,subtitle:''})");
     const hang=await button('挂断').boundingBox();
     await button('静音').click();
     await button('恢复通话').waitFor();
     assert.deepEqual(await button('挂断').boundingBox(),hang);
     await button('恢复通话').click();
     await page.evaluate("state.privacyRevision++;state.operation={phase:'private',token:'x'};signal({...last,mode:'muted'});refresh()");
-    await page.getByText('私密场景 · 已暂停').waitFor();
+    await page.getByText('已暂停 · 私密场景').waitFor();
     assert.equal(await panel.locator('button').count(),1);
     assert.doesNotMatch(await panel.innerText(),/本机合成转写|通话|文稿/);
     await page.evaluate('state.operation=undefined;refresh()');
-    await page.getByText('仍在暂停').waitFor();
+    await page.getByText('通话已暂停').waitFor();
     assert.equal(await page.evaluate("events.filter(e=>e==='call:resume').length"),1);
     await button('恢复通话').click();
     await button('挂断').click();
+    assert.equal(await page.evaluate("events.filter(e=>e==='call:finish').length"),1);
     await text.waitFor();
     assert.match(await text.inputValue(),/本机合成转写/);
     await page.evaluate("state.operation={phase:'active',app:'文稿',title:'详细内容',token:'active'};refresh()");
@@ -114,7 +131,7 @@ test('one-line overlay expands, transcribes on release and hides private content
     await status.click();
     assert.match(await panel.innerText(),/详细内容/);
     assert.doesNotMatch(await panel.innerText(),/接手键盘或鼠标即可停止/);
-    await button('停止操作').click();
+    await button('我来接手').click();
     assert.equal(await page.evaluate("events.includes('stopOperation')"),true);
     assert.deepEqual(errors,[]);
   } finally { await browser.close(); }

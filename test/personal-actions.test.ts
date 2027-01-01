@@ -42,7 +42,7 @@ test('picker-first view keeps a separate original-directory check and the existi
   const draw = (decision:PersonalDecision) => render(h(PersonalDecisionList,{ownerId:'person',
     feed:feed(decision),selectedId:item.id,missing:{matter:'阅览会',pick:fail,close:fail}}));
   const card=draw(item);
-  assert.match(card,/阅览会.*还缺 1 个文件.*停止等待.*请柬.txt.*读书会 \/ 资料\/请柬.txt.*草稿.*选择这份文件.*显示文件夹.*已放回，重新检查/s);
+  assert.match(card,/阅览会.*还缺 1 个文件.*停止等待.*请柬.txt.*读书会 \/ 资料\/请柬.txt.*选择这份文件.*显示文件夹.*已放回，重新检查/s);
   assert.equal((card.match(/>请柬.txt</g) ?? []).length,1);
   assert.doesNotMatch(card,/已补齐，继续|private-token|private\//);
   assert.doesNotMatch(draw({...item,canRevealProject:false}),/显示文件夹|打开文件夹/);
@@ -59,7 +59,7 @@ test('a file offer identifies the one matter without including a ticket, private
   assert.match(render(h(SupplyHint,{target,ordinary:fail})),/发送后可为/);
 });
 
-test('a proposed follow-up only offers dismissal and review. The collapsed receipt keeps the scope private', () => {
+test('a proposed follow-up shows the scope and decision together; a dismissed receipt keeps the scope private', () => {
   const plan:PersonalContinuityView = {
     id:'proposal',token:'private-token',matterId:'reading',title:'参加人数',project:'阅览会',
     at:2e12,expiresAt:2e12+10000,status:'proposed',comparisons:[],
@@ -69,9 +69,9 @@ test('a proposed follow-up only offers dismissal and review. The collapsed recei
     ownerId:'person',plans:[{...plan,status}],selected:plan.id,show:fail,submit:fail,
   }));
   const preview = draw('proposed');
-  assert.match(preview,/仅预览 · 未授权.*私有资料.csv.*暂不授权.*查看一次授权详情/s);
-  assert.match(preview,/来源.*阅览会.*核对一次.*截止.*出席.*合计人数.*私有资料.csv.*只读所列文件.*不外发.*执行前可撤销/s);
-  assert.doesNotMatch(preview,/data-operation="confirm"|private-token|读取基准|本期 |本条消息选择|不改原件/);
+  assert.match(preview,/待你授权.*私有资料.csv.*暂不授权.*data-operation="confirm".*授权跟进一次/s);
+  assert.match(preview,/来源.*阅览会.*核对一次.*截止.*出席.*合计人数.*私有资料.csv.*读取所列资料/s);
+  assert.doesNotMatch(preview,/查看一次授权详情|private-token|读取基准|本期 |本条消息选择|不改原件/);
   const receipt = draw('dismissed');
   assert.match(receipt,/参加人数.*未授权.*查看范围/);
   assert.doesNotMatch(receipt,/私有资料|合计人数|阅览会|授权跟进一次|data-operation/);

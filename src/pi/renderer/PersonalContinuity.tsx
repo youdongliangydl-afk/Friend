@@ -60,11 +60,10 @@ export function RevisionScope({ revision, finished }: { revision: PersonalRevisi
   ] as const;
   if (!rows.some(([, files]) => files.length)) return null;
   return <section aria-label="要求变更" className="pa-detail__section pa-scope">
-    <h3>本次要求的影响</h3>
+    <h3>范围变更</h3>
     {rows.map(([label, files]) => files.length > 0 && <div key={label}>
       <b>{label}</b><span>{files.join('、')}</span>
     </div>)}
-    {!finished && !!revision.affected.length && <small>旧版保留在历史汇报中。</small>}
   </section>;
 }
 
@@ -86,8 +85,7 @@ export function FollowupSummary({ plan, onShow }: {
     <p>{plan.project} · {plan.repeatMinutes && rhythm(plan) + ' · '}{date(plan.nextAt ?? plan.at)}</p>
     {plan.summary && <p>{plan.summary}</p>}
     {onShow && <button type="button" className="pa-to-chat" onClick={() => onShow(plan)}>
-      {plan.status === 'proposed' ? '回主对话核对授权' :
-        plan.status === 'scheduled' ? '回主对话管理授权' : '回主对话查看详情'}
+      {plan.status === 'proposed' ? '处理跟进' : '查看跟进'}
       <Icon name="forward" size={13}/>
     </button>}
   </div>;
@@ -121,7 +119,7 @@ export function PersonalFollowups({ ownerId, plans, selected, show, submit, inli
   const [pending, setPending] = useState<PersonalContinuityRequest>();
   const [failure, setFailure] = useState<PersonalContinuityRequest>();
   const lock = useRef(false);
-  // Details never survive a switch of owner, plan, operation token, or scope.
+  // Expanded history and editing stay bound to the current scope.
   const identity = plan && JSON.stringify([ownerId, plan.id, plan.token, plan.status, plan.at, plan.expiresAt,
     plan.project, plan.sources, plan.repeatMinutes, plan.condition]);
   const [editing, setEditing] = useState<string>();
@@ -151,9 +149,10 @@ export function PersonalFollowups({ ownerId, plans, selected, show, submit, inli
       <button type="button" className="pa-status-toggle"
         onClick={() => proposals.length === 1 ? show(proposals[0].id) : setList(!list)}>
         <span className="pa-status-dot" aria-hidden="true"/>
-        <span className="pa-status-summary">{reminders.length ?
-          '条件已满足 · ' + (proposals.length === 1 ? reminders[0].summary : reminders.length + ' 条提醒，待授权 ' + (proposals.length-reminders.length) + ' 项') :
-          '待授权跟进 · ' + (proposals.length === 1 ? proposals[0].title : proposals.length)}</span>
+        <span className="pa-status-summary">{proposals.length === 1
+          ? (reminders.length ? reminders[0].summary || reminders[0].title : proposals[0].title) :
+          [reminders.length ? reminders.length + ' 条提醒' : '', proposals.length > reminders.length
+            ? proposals.length - reminders.length + ' 项待授权' : ''].filter(Boolean).join(' · ')}</span>
         <Icon name="forward" size={13}/>
       </button>
     </div>
@@ -172,31 +171,28 @@ export function PersonalFollowups({ ownerId, plans, selected, show, submit, inli
     </section>
   );
   const proposed = plan.status === 'proposed';
-  const category = plan.condition ? '条件' : plan.repeatMinutes ? '周期' : '一次';
-  const approve = plan.repeatMinutes ? '确认' + category + '跟进' : '授权跟进一次';
-  const actions: [Op, string][] = proposed ? detailed ?
-    [['dismiss', '暂不授权'], ['confirm', approve]] : [['dismiss', '暂不授权']]
+  const approve = plan.repeatMinutes ? '授权跟进' : '授权跟进一次';
+  const actions: [Op, string][] = proposed ? [['dismiss', '暂不授权'], ['confirm', approve]]
     : plan.status === 'scheduled' ? [['revoke', '撤销跟进']] :
       plan.triggeredAt && !plan.read ? [['ack','标为已读']] : [];
   const once = !plan.repeatMinutes;
   return <section className="pa-reply pa-followups" data-once={once || undefined} aria-label="跟进范围" key={plan.id}>
     <div className="pa-reply__heading">
-      <strong>{proposed && !once && <Icon name="eye" size={16}/>} {plan.title}</strong>
-      <span className="pa-plan-state">{!proposed ? planState(plan) : !detailed ? '仅预览 · 未授权'
-        : once ? '待你授权' : '核对' + category + '授权 · 未授权'}</span>
+      <strong>{plan.title}</strong>
+      <span className="pa-plan-state">{planState(plan)}</span>
       {(!inline || plan.status === 'dismissed') && <button type="button"
         onClick={() => plan.status === 'dismissed' ? setOpened(undefined) : show()}>收起</button>}
     </div>
     <p className="pa-plan-project">{once ? '来源' : '资料位置'}　{plan.project}</p>
     <p className="pa-plan-time">
       <span>{once ? '核对一次' : '首次核对'}　{date(plan.at)}
-        {plan.repeatMinutes && <> · {rhythm(plan)}核对一次</>}
+        {plan.repeatMinutes && <> · {rhythm(plan)}</>}
       </span>
       {!once && <br/>}<span>{once ? '截止' : '截止时间'}　{date(plan.expiresAt)}</span>
       {plan.nextAt && plan.nextAt !== plan.at && <><br/>下次核对　{date(plan.nextAt)}</>}
     </p>
-    {plan.condition && <p><strong>{plan.sources[0].label} {operators[plan.condition.operator]} {plan.condition.threshold}</strong>
-      {' · 满足时提醒一次并结束'}</p>}
+    {plan.condition && <p><strong>{plan.sources[0]?.label} {operators[plan.condition.operator]} {plan.condition.threshold}</strong>
+      {' · 提醒一次'}</p>}
     <ul>{plan.sources.map((s, i) => <li key={i}>
       <b>{s.label}</b>　{s.basis}
       <span>{s.previousPath ? '基准 ' + s.previousPath + ' → 本期 ' : once ? '' : '本期 '}{s.path}</span>
@@ -204,20 +200,13 @@ export function PersonalFollowups({ ownerId, plans, selected, show, submit, inli
     {plan.summary && (plan.condition || !plan.comparisons.some(row => row.detail === plan.summary)) && <p>{plan.summary}</p>}
     {plan.triggeredAt && <p>达到条件　{date(plan.triggeredAt)}</p>}
     {!plan.condition && (plan.status === 'completed' || plan.checkedAt) && <ComparisonRows rows={plan.comparisons}/>}
-    {proposed && plan.repeatMinutes && <p>{plan.sources.some(source=>source.previousPath) && '批准时先读取基准，之后与上一次核对的结果比较。'}
-      只按上述周期读取列出的资料，离线错过多次只核对一次。到期自动结束，可提前撤销。不改原件，不外发。
-      {!detailed && '查看详情后才能确认。'}</p>}
-    {proposed && once && <p className="watch-permissions">
-      {plan.sources.some(source => source.previousPath) && '授权时读取基准 · '}
-      只读所列文件 · 不外发 · 执行前可撤销
-    </p>}
-    {plan.status === 'scheduled' && plan.repeatMinutes && <p>只按上述周期核对，不改原件，不外发。</p>}
+    {proposed && <p className="watch-permissions">读取所列资料</p>}
     {failure?.id === plan.id && failure.token === plan.token &&
-      <p role="alert">暂时无法确认操作结果，请核对资料授权和最新跟进状态。</p>}
+      <p role="alert">更新结果待核实</p>}
     {proposed && plan.condition && editing === identity ?
       <ConditionEditor key={identity} value={plan.condition} locked={!!pending}
         close={()=>setEditing(undefined)} save={value=>void act(plan,'edit',value)}/> :
-    !!actions.length && <div className="pa-answer-options" data-preview-only={proposed && !detailed || undefined}>
+    !!actions.length && <div className="pa-answer-options">
       {actions.map(([op, text]) => <button type="button" key={op} data-operation={op}
         disabled={!!pending || !followupAction(ownerId, plan, op)}
         onClick={event => { if (event.detail < 2) void act(plan, op); }}>
@@ -225,10 +214,6 @@ export function PersonalFollowups({ ownerId, plans, selected, show, submit, inli
       </button>)}
       {proposed && plan.condition && <button type="button" disabled={!!pending}
         onClick={()=>setEditing(identity)}>修改条件</button>}
-      {proposed && <button type="button" className="pa-plan-details" disabled={!!pending}
-        aria-expanded={detailed} onClick={() => setOpened(detailed ? undefined : identity)}>
-        {detailed ? '返回预览' : '查看' + category + '授权详情'}
-      </button>}
     </div>}
   </section>;
 }

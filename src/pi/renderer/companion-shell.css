@@ -52,8 +52,7 @@
   overflow: auto;
   color: var(--pi-ink);
 }
-.companion-search-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
-.companion-search-heading p { margin: 4px 0 15px; color: var(--pi-secondary); }
+.companion-search-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 10px; }
 .companion-search-heading button { font-size: 20px; }
 .companion-search-input {
   display: flex;

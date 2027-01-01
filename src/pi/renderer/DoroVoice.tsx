@@ -82,7 +82,7 @@ export function DoroVoice({ ownerId, disabled, onText, inputRef, onBusyChange, i
         if (action !== 'stop' || active.current?.token !== current.token) return;
         close(current);
         notify('cancel', current);
-        setError('未能正常结束录音，已请求取消。' + messageOf(reason));
+        setError(messageOf(reason) || '录音中断');
       });
   }
 
@@ -268,11 +268,9 @@ export function DoroVoice({ ownerId, disabled, onText, inputRef, onBusyChange, i
         </> : onCall && <button type="button" className="doro-voice-call" disabled={disabled}
           onClick={() => {setOpen(false); onCall();}}>持续通话…</button>}
       </div>
-      <p className="doro-voice-hint" role="status">{endingSoon ? '还剩 ' + remainingSeconds + ' 秒，到点自动结束。'
-        : session?.stopping ? '已停止录音，正在本机识别。'
-        : '松开后先核对转写，确认后手动发送。'}</p>
+      {endingSoon && <p className="doro-voice-hint" role="status">剩余 {remainingSeconds} 秒</p>}
       {error && <div role="alert" className="doro-voice-issue">{error}
-        <button type="button" onClick={() => setError('')}>知道了</button></div>}
+        <button type="button" onClick={() => setError('')}>关闭</button></div>}
     </section>}
   </div>;
 }

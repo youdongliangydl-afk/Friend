@@ -26,10 +26,10 @@ export function PersonalAccessRequest({ view, settings, review, chatRequest, sel
   const chat = !!chatRequest || view.prefs.modelGrants[profile.identity]?.includes('chat');
   if (chat && !review) return null;
   return <section className="pa-reply pa-consent" aria-label="核对资料范围">
-    <strong>{review ? review.title : '对话与附件未授权'}</strong>
+    <strong>{review ? review.title : '对话未授权'}</strong>
     <dl>
       <dt>接收方</dt><dd>{recipient}</dd>
-      {review && <><dt>未授权</dt><dd>{review.missing}</dd></>}
+      {review ? <><dt>未授权</dt><dd>{review.missing}</dd></> : <><dt>范围</dt><dd>对话与附件</dd></>}
     </dl>
     <div className="pa-answer-options">
       {review && pick && chat && <button type="button" onClick={() => { close(true); pick(); }}>核对资料</button>}
@@ -60,8 +60,8 @@ export function PersonalFeeRequest({ session, settings }: { session: Session; se
           <dt>收费方</dt><dd>{options.map((option, index) =>
             <div key={index}>{option.service} · {option.label}</div>)}</dd>
           <dt>发送范围</dt><dd>对话、引用、附件、已授权资料</dd>
-          <dt>费用</dt><dd>金额、费率和上限未知</dd>
-        </dl> : <p>暂无可用的按量付费账号</p>}
+          <dt>费用</dt><dd>未知</dd>
+        </dl> : <p>暂无按量付费账号</p>}
       </details>
     </div>
   </section>;

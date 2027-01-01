@@ -74,7 +74,7 @@ export function PersonalMatterStatus({ card, onOpen, onQuote, onFile }: {
         <Icon name="file" size={15} />{displayName(file.path)}
       </button>
     ))}
-    {!conclusion && <p>{status.text}</p>}
+    {!conclusion && asks.length > 0 && <p>{status.text}</p>}
     {limitation && <p>{limitation}</p>}
     {next && next !== limitation && next !== status.text && <p>{next}</p>}
     <footer>

@@ -23,6 +23,7 @@ export type PersonalMatterPauseScope = {
 
 type Options = {
   scope: (owner: string, target: PersonalMatterPauseTarget) => PersonalMatterPauseScope | undefined;
+  automaticResume?: (owner: string) => boolean;
   changed: () => void;
   now?: () => number;
 };
@@ -43,6 +44,7 @@ const busy = () => Error('事项正在更新。');
 const noSteps = '当前没有可暂停的步骤。';
 class NoMatterPauseSteps extends Error {}
 const terminal = new Set<PersonalMatterStepState>(['expired', 'completed', 'cancelled', 'submitted', 'released']);
+const requiresReview = new Set<PersonalMatterStepState>(['stopping', 'authorization', 'offline', 'blocked', 'unknown']);
 
 function validTarget(value: unknown): value is PersonalMatterPauseTarget {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -173,29 +175,30 @@ export class PersonalMatterPause {
       });
   }
 
-  command(owner: string, command: PersonalMatterPauseCommand): Promise<PersonalMatterPauseView> {
+  command(owner: string, command: PersonalMatterPauseCommand, currentOwner = () => true): Promise<PersonalMatterPauseView> {
     if (command?.op !== 'matterPause' || !validTarget(command.target) ||
-      !['pause', 'preview', 'keep', 'resume'].includes(command.action)) throw stale();
+      !currentOwner() || !['pause', 'preview', 'continue', 'keep', 'resume'].includes(command.action)) throw stale();
     const scope = this.options.scope(owner, command.target);
     if (!scope) throw stale();
     const key = address(owner, scope.target);
     if (this.pending.has(key)) throw busy();
     this.pending.add(key);
-    return this.apply(owner, key, scope, command).finally(() => {
+    return this.apply(owner, key, scope, command, currentOwner).finally(() => {
       this.invalidated.delete(key);
       this.pending.delete(key);
       this.options.changed();
     });
   }
 
-  private async apply(owner: string, key: string, scope: PersonalMatterPauseScope, command: PersonalMatterPauseCommand) {
+  private async apply(owner: string, key: string, scope: PersonalMatterPauseScope, command: PersonalMatterPauseCommand,
+    currentOwner: () => boolean) {
     const prior = this.get(owner, scope.target);
     const row: Receipt = prior ?? {
       target: scope.target, held: false, resume: [], continued: [], cancelled: [], failed: [], at: this.now(),
     };
     if (prior) this.reconcile(owner, row, scope);
     const current = () => {
-      if (this.invalidated.has(key)) throw stale();
+      if (this.invalidated.has(key) || !currentOwner()) throw stale();
       const next = this.options.scope(owner, scope.target);
       if (!next || !samePersonalMatterTarget(next.target, scope.target)) throw stale();
       return next;
@@ -263,7 +266,7 @@ export class PersonalMatterPause {
       this.reconcile(owner, row, settled);
       return this.project(owner, row, settled);
     }
-    if (command.action === 'preview') {
+    if (command.action === 'preview' || command.action === 'continue') {
       // A pause created before linked controls existed can only restore the
       // exact control being reviewed. Other independently paused steps stay held.
       if (!row.held) {
@@ -274,6 +277,13 @@ export class PersonalMatterPause {
         row.held = true;
         row.resume = [id];
         this.save(owner, row);
+      }
+      if (command.action === 'continue' && this.options.automaticResume?.(owner)) {
+        const selected = scope.steps.filter(step => row.resume.includes(step.id) && step.resume && step.state === 'paused');
+        if (selected.length && selected.length === row.resume.length && !row.failed.length &&
+            !scope.steps.some(step => requiresReview.has(step.state)))
+          return this.resume(owner, key, row, selected, current, live =>
+            this.options.automaticResume?.(owner) === true && !live.steps.some(step => requiresReview.has(step.state)));
       }
       this.reviews.set(key, { ticket: randomUUID(), expires: this.now() + 120_000, signature: signature(row, scope) });
       return this.project(owner, row, scope);
@@ -292,12 +302,17 @@ export class PersonalMatterPause {
     const selected = scope.steps.filter(step => steps.includes(step.id) &&
       row.resume.includes(step.id) && step.resume && step.state === 'paused');
     if (selected.length !== steps.length) throw stale();
+    return this.resume(owner, key, row, selected, current);
+  }
 
+  private async resume(owner: string, key: string, row: Receipt, selected: PersonalMatterParticipant[],
+    current: () => PersonalMatterPauseScope, canContinue: (scope: PersonalMatterPauseScope) => boolean = () => true) {
     this.reviews.delete(key);
     for (const step of selected) {
       try {
-        const item = current().steps.find(next => next.id === step.id && next.version === step.version && next.state === 'paused');
-        if (!item?.resume) throw stale();
+        const currentScope = current();
+        const item = currentScope.steps.find(next => next.id === step.id && next.version === step.version && next.state === 'paused');
+        if (!canContinue(currentScope) || !item?.resume) throw stale();
         await item.resume();
         row.resume = row.resume.filter(id => id !== item.id);
         row.failed = row.failed.filter(id => id !== item.id);
@@ -314,11 +329,11 @@ export class PersonalMatterPause {
     return this.project(owner, row, settled);
   }
 
-  controlTurn(owner: string, text: string, target?: PersonalMatterPauseTarget) {
+  controlTurn(owner: string, text: string, target?: PersonalMatterPauseTarget, current?: () => boolean) {
     const action = personalMatterPauseIntent(text);
     if (!action) return;
     if (!target) return 'select' as const;
-    return this.command(owner, { op: 'matterPause', target, action }).catch(error => {
+    return this.command(owner, { op: 'matterPause', target, action: action === 'preview' ? 'continue' : action }, current).catch(error => {
       if (error instanceof NoMatterPauseSteps) return 'empty' as const;
       throw error;
     });
@@ -328,12 +343,11 @@ export class PersonalMatterPause {
 export function personalMatterPauseSpeech(view: PersonalMatterPauseView | 'select' | 'empty') {
   if (view === 'select') return '请先选中要处理的事项。';
   if (view === 'empty') return noSteps;
-  if (view.review) return '请核对可继续的步骤。';
+  if (view.review) return '有步骤待核对。';
   if (view.phase === 'closed') return view.steps.some(step => step.id.startsWith('preview:') && step.state === 'cancelled')
     ? '已取消发送核对。' : '事项已结束。';
   if (view.phase === 'pausing') return view.title + '正在暂停。';
   if (view.phase === 'partial') return view.title + '有步骤待核对。';
-  const priorSend = view.steps.some(step => step.state === 'submitted') ? ' 已提交的消息仍保留。' :
-    view.steps.some(step => step.state === 'unknown') ? ' 发送结果待核实。' : '';
+  const priorSend = view.steps.some(step => step.state === 'unknown') ? ' 发送结果待核实。' : '';
   return view.title + (view.phase === 'paused' ? '已暂停。' : '已继续。') + priorSend;
 }

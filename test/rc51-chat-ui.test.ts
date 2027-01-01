@@ -146,7 +146,7 @@ const approval = (request: Pending, model: Session = session) => renderToStaticM
 test('Personal shows its own required approval in quiet mode with original scope, before and after', () => {
   const html = approval(overwrite);
   assert.match(html, /data-request-id="rev-2"/);
-  for (const word of ['pa-file-review', '取消', '核对覆盖原文件', '覆盖后可能无法撤销', 'report.txt', '旧版原文', '新版全文'])
+  for (const word of ['pa-file-review', '取消', '>覆盖原文件<', '覆盖原文件可能无法撤销', 'report.txt', '旧版原文', '新版全文'])
     assert.ok(html.includes(word), word);
   assert.doesNotMatch(html, /始终允许|自动批准/);
   const external = approval({ ...overwrite, tool: 'mcp_call', risk: 'external', before: undefined, after: undefined,

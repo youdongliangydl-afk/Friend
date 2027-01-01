@@ -6,7 +6,7 @@ export type PersonalMatterPauseTarget = {
 };
 
 export type PersonalMatterPauseCommand = { op: 'matterPause'; target: PersonalMatterPauseTarget } & (
-  { action: 'pause' | 'preview' | 'keep' } |
+  { action: 'pause' | 'preview' | 'continue' | 'keep' } |
   { action: 'resume'; ticket: string; steps: string[] }
 );
 

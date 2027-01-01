@@ -1,4 +1,4 @@
-import { usePersonalVoice,VoiceBar } from './PersonalVoice';
+import { personalComposerView, usePersonalVoice,VoiceBar } from './PersonalVoice';
 import type { OverlayDraft, CompanionWindowReference } from '../companion-window-contract';
 import { OverlayReference } from './OverlayReference';
 import { attachmentProject, mergeDraftPaths } from './mention-options';
@@ -161,7 +161,7 @@ import '../../renderer/markdown-code.css';
 import './friend-brand.css';
 import { OutgoingContext, CompanionOutgoing } from './CompanionOutgoing';
 import { RecoveredQuestionContext } from './RecoveredQuestion';
-import { outgoingCards } from './outgoing-drafts';
+import { directOutgoingCards, outgoingCards } from './outgoing-drafts';
 import { useWorkPdf } from './PdfReader';
 import { DeliveryReader, DeliveryBodies, PersonalReportFiles, type DeliveryReaderHandle } from './DeliveryReader';
 import './delivery-reader.css';
@@ -2158,9 +2158,9 @@ function App() {
         ? meetingSupplement(watchAsk, text) : watchSupplement(watchAsk, text));
       if (supplement || (direct && watchRequest(id, text))) {
         const next = await companion.run({ op: 'watchProposal', text, anchor: watchAsk?.anchor });
-        if (selectedRef.current !== id || !next.pendingWatch) return;
+        if (selectedRef.current !== id) return;
         if (draftValues.current[id] === original) updateDraft(id, '');
-        setTextJump({ owner: id, id: 'watch-' + next.pendingWatch.anchor, textOnly: true });
+        if (next.pendingWatch) setTextJump({ owner: id, id: 'watch-' + next.pendingWatch.anchor, textOnly: true });
         return;
       }
       const target = companionRef && companion.view.goals.find(item => item.id === companionRef.id);
@@ -2817,12 +2817,15 @@ function App() {
     : undefined, [receiptTimeline, railGroups, reports, reportTimes, liveDecisions, snapshot?.unavailableMatterIds]);
   const invitations = useMemo(() => new Map(companion.view?.invitations?.map(item => [item.anchor, item])),
     [companion.view?.invitations]);
+  const directReceipts = useMemo(() => new Map(directOutgoingCards(companion.view).map(entry=>[entry.id,entry])),
+    [companion.view]);
   const timelineRows = useMemo(() => {
     const rows: {id: string; title: string; at: number}[] = [...watchRows.values()];
+    for (const { id, at, title } of directReceipts.values()) rows.push({ id, at, title });
     for (const item of companion.view?.rosterOnce ?? []) rows.push({id:'roster:'+item.id, title:item.roster.title, at:item.at});
     for (const item of invitations.values()) rows.push({ id: item.anchor, title: item.title, at: item.at });
     return new Map(rows.sort((a,b) => a.at-b.at).map(row => [row.id, row]));
-  }, [watchRows, invitations, companion.view?.rosterOnce]);
+  }, [watchRows, invitations, directReceipts, companion.view?.rosterOnce]);
   const companionMessages = useMemo(() => progressTimeline && (progressTimeline.cards.size || companionEntries.length || timelineRows.size)
     ? withWatchCards(mergeCompanionEntries(progressTimeline.messages, companionEntries), timelineRows) : undefined,
     [progressTimeline, companionEntries, timelineRows]);
@@ -3596,6 +3599,12 @@ function App() {
           companionTimeline={mainPersonal && companionMessages ? {
             messages: companionMessages,
             render: messageId => {
+              const sent = directReceipts.get(messageId);
+              if (sent && companionProps) return <article className="watch-message" data-message-id={messageId} id={'msg-'+messageId}>
+                <WatchAuthor at={sent.at}/>
+                <div className="watch-content"><CompanionOutgoing view={companionProps.view} run={companionProps.run} card={sent.card}
+                  receiptExtra={receiptId=><PersonalReplyWatch view={companionProps.view} run={companionProps.run} receiptId={receiptId}/>}/></div>
+              </article>;
               const roster = messageId.startsWith('roster:') && companionProps?.view.rosterOnce?.find(row=>'roster:'+row.id===messageId);
               if(roster && companionProps)return <div data-message-id={messageId} id={'msg-'+messageId}>
                 <PersonalRosterOnceCard view={companionProps.view} run={companion.run} item={roster}/>
@@ -3882,7 +3891,7 @@ function App() {
               ((ordinary && !current.session.managed) || assistantChat)
             }
             side={side}
-            view={current}
+            view={mainPersonal && voiceOwner ? personalComposerView(current,personalCall) : current}
             personalMain={mainPersonal}
             onPersonalGoal={canAddPersonal ? () => openCompanionChat() : undefined}
             onPersonalMaterials={canPickMaterials ? () => { setOnceTargets(undefined); setMaterialsFor(id); } : undefined}

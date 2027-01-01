@@ -9,18 +9,23 @@ export type VoiceNavigation = {kind:'page';page:number} | {kind:'source'|'report
 export type VoiceActionRequest = {
   ownerId:string;
   token:string;
+  observer?:string;
 } & (
+  | {op:'approval';approvalId:string;decision:'allow'|'deny'}
   | {op:'start';reference?:VoiceReference;invitation?:VoiceInvitationTarget}
   | {op:'context';reference?:VoiceReference}
+  | {op:'observe'|'detach'}
   | {op:'mute'|'resume'|'interrupt'|'finish'|'close'|'offline'|'online'|'discard'|'manual'}
   | {op:'navigated';ticket:string;result:'opened'|'ambiguous'|'missing'|'invalid'|'cancelled'}
 );
 export type VoiceMode = 'starting'|'listening'|'transcribing'|'waiting'|'speaking'|'muted'|'offline'|'reconnect'|'ending'|'ended'|'error';
 export type VoiceSignal = {ownerId:string;token:string} & (
   | {type:'state';mode:VoiceMode;label:string;subtitle?:string;issue?:'permission'|'assets'|'device'|'connection'}
+  | {type:'joined';observer:string;startedAt:number;reference:VoiceReference;invitation:boolean}
   | {type:'level';level:number}
   | {type:'navigate';ticket:string;target:VoiceNavigation}
   | {type:'manual';text?:string}
+  | {type:'approval';settledId?:string;approval?:{id:string;label:string;target:string;detail?:string;confirmLabel?:string;pendingId?:string;targets?:readonly string[]}}
   | {type:'accepted';requestId:string}
 );
 export type VoiceControlsResult = {draft?:string};
@@ -154,7 +159,7 @@ export function voiceReview(text:string) {
   const match=text.match(/^(?:请|帮我|请帮我)?把([\p{Script=Han}a-zA-Z]{1,15})(?:发给|发送给|转给)([\p{Script=Han}a-zA-Z]{1,20})[。!！]?$/u);
   const echo=match&&!/支付|密码|密钥|口令|验证|账号|机密|保密|隐私|身份证|银行卡/u.test(text)?
     '你说把'+match[1]+'发给'+match[2]+'。':'';
-  return echo+'请在屏幕核对对象和范围，或说取消。';
+  return echo || '需要本人核对。';
 }
 export function voiceBrief(raw:string) {
   const body=raw.replace( /```[\s\S]*?(?:```|$)/gu,'').replace(/!\[[^\]]*\]\([^)]*\)/gu,'')

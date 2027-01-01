@@ -50,9 +50,9 @@ export function CompanionMaterials(props: Props) {
       selection.model === identity;
     return <div className="companion-materials cm-chosen">
       <span role="status">{valid
-        ? '「' + selection.labels.join('、') + '」随下一条消息发给 ' + recipient
-        : '本次资料已失效，请移除后重新选择。'}</span>
-      <button type="button" className="companion-button is-plain" onClick={() => onSelect()}>移除本次资料</button>
+        ? selection.labels.join('、') + ' · 下一条消息发送至 ' + recipient
+        : '资料已失效'}</span>
+      <button type="button" className="companion-button is-plain" onClick={() => onSelect()}>移除资料</button>
     </div>;
   }
   if (!props.onClose && scope !== key) return <button type="button" className="companion-button is-plain companion-materials"
@@ -101,7 +101,7 @@ function Picker({ view, run, onSelect, onManual, onSettings, model, modelLabel, 
         !next || next.model !== model || next.expires <= Date.now()) {
         if (next) void run({ op: 'materialClear', token: next.token }).catch(() => {});
         if (request !== attempt.current) return;
-        throw Error('资料或授权已变化，请重新选择。');
+        throw Error('资料或授权已变更，请重选');
       }
       if (preview && result.selection) {
         leave();
@@ -126,17 +126,17 @@ function Picker({ view, run, onSelect, onManual, onSettings, model, modelLabel, 
     }}>
     <header>
       <div className="cm-heading">
-        <strong>{preview ? '本次资料' : '选择本次资料'}</strong>
-        {choosing && <small role="status">{selected.length ? '已选 ' + selected.length + ' 段摘录' : '最多 8 段摘录'}</small>}
+        <strong>本次资料</strong>
+        {choosing && <small role="status">已选 {selected.length}/8 段</small>}
       </div>
       {preview
         ? <button type="button" className="companion-button is-link" disabled={pending}
           onClick={() => { setPreview(undefined); setIds([]); setError(''); }}>重新选来源</button>
         : <button type="button" className="companion-button is-link"
-          onClick={() => { leave(); onSettings(); }}>管理应用与服务</button>}
+          onClick={() => { leave(); onSettings(); }}>应用与服务</button>}
     </header>
     {choosing && modelLabel && <div className="cm-recipient">
-      <span>{allowed ? '随下一条消息发给' : '接收方'}</span><b>{modelLabel}</b>
+      <span>{allowed ? '下一条消息发送至' : '接收方'}</span><b>{modelLabel}</b>
     </div>}
     <div className="cm-scroll" key={preview?.token ?? 'sources'}>
       {!preview ? <>
@@ -157,9 +157,9 @@ function Picker({ view, run, onSelect, onManual, onSettings, model, modelLabel, 
             onChange={event => setBusyOnly(event.target.checked)} />
           <span>只看忙闲时间</span>
         </label>
-      </> : expired ? <p role="alert">预览已过期，请重新选来源。</p>
+      </> : expired ? <p role="alert">预览已过期</p>
         : preview.items.length === 0 ? <p role="status">{busyOnly
-          ? '未识别时段，请重选来源或补充时间。' : '没有可选资料，请重选来源或手动补充。'}</p>
+          ? '未找到忙闲时段' : '暂无可选资料'}</p>
         : <>
           {preview.items.map(item => <Fragment key={item.id}>
             <label>
@@ -175,17 +175,17 @@ function Picker({ view, run, onSelect, onManual, onSettings, model, modelLabel, 
           </Fragment>)}
         </>}
     </div>
-    {!modelLabel ? <p role="status">请先选择可用模型。</p>
-      : !allowed && <p role="status">请先在主对话中授权本轮对话。</p>}
+    {!modelLabel ? <p role="status">暂无可用模型</p>
+      : !allowed && <p role="status">当前模型未获本轮对话权限</p>}
     {error && <p role="alert">{error}</p>}
     <footer>
       <button type="button" className="companion-button is-primary"
         disabled={pending || !modelLabel || (preview ? !selected.length || expired || !allowed : !kinds.length)}
         onClick={() => void submit()}>
-        {pending ? '正在核对…' : preview ? '仅允许这一次' : '查看可选资料'}
+        {pending ? '正在核对…' : preview ? '附到下一条消息' : '查看资料'}
       </button>
-      <button type="button" className="companion-button" onClick={() => { leave(); onManual(); }}>改用手动补充</button>
-      <button type="button" className="companion-button is-plain" onClick={leave}>先用现有资料</button>
+      <button type="button" className="companion-button" onClick={() => { leave(); onManual(); }}>手动补充</button>
+      <button type="button" className="companion-button is-plain" onClick={leave}>继续使用现有资料</button>
     </footer>
   </section>;
 }

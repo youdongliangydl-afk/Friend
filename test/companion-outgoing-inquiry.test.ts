@@ -84,7 +84,7 @@ test('F06/P12 single host-bound recipient and full text, cancel, edit, confirm o
   await h.prepare(body);
   const first = h.view().preview!;
   assert.equal(first.expires, h.item.expires);
-  for (const field of ['林岚',body,'合成账户','确认发送这一次','取消','返回修改']) assert.ok(h.render().includes(field), field);
+  for (const field of ['林岚',body,'合成账户','确认发送','取消','返回修改']) assert.ok(h.render().includes(field), field);
   assert.doesNotMatch(h.render(), /<textarea|改写|周宁|复诊|陈禾|oc_synthetic_room|oc_other_room/u);
   assert.deepEqual(h.calls, ['actor']);
   await h.command({ op:'outgoingCancel', id:first.id });
@@ -99,8 +99,8 @@ test('F06/P12 single host-bound recipient and full text, cancel, edit, confirm o
   h.restart();
   assert.equal(h.saved()?.receipt, id);
   assert.equal(h.render().split('飞书已接收').length,2);
-  assert.match(h.render(), /合成账户.*me@example.invalid.*oc_synthetic_room/s);
-  assert.doesNotMatch(h.render(),/确认发送|已预订|已读了/u);
+  assert.match(h.render(), /合成账户/);
+  assert.doesNotMatch(h.render(),/确认发送|已预订|已读了|oc_synthetic_room|me@example.invalid/u);
   await h.confirm(id);
   h.item.revision = '4';
   await assert.rejects(h.prepare('改一行再试'),/变化|提交/);
@@ -113,7 +113,7 @@ test('F06/P12 verified exact mailbox is a single recipient, queued is distinct f
   await h.confirm(h.view().preview!.id);
   assert.deepEqual(h.sent, [{kind:'mail',to:'venue@example.invalid',subject:'核对活动时间',body:edited}]);
   assert.match(h.render(),/Apple Mail 已接手/);
-  assert.doesNotMatch(h.render(),/已预订|确认发送这一次/);
+  assert.doesNotMatch(h.render(),/已预订|确认发送/);
   await assert.rejects(h.prepare(), /变化|提交/);
 });
 
@@ -209,13 +209,13 @@ test('F06 unknown result survives restart, stopped or expired inquiry cannot ver
   await h.confirm(id);
   h.restart();
   assert.equal(h.view().receipts[0].status,'unknown');
-  assert.match(h.render(), /原会话 · 提交后 2 分钟/);
+  assert.match(h.render(), /核对发送记录/);
   await h.command({op:'outgoingVerify',id});
   h.item.canAsk = false;
   await assert.rejects(h.command({op:'outgoingVerify',id}));
   assert.equal(h.view().receipts[0].verificationBlocked,true);
   assert.match(h.render(), /核对权限已变更/);
-  assert.match(h.render(), /<button[^>]+disabled=""[^>]*>允许核对一次/);
+  assert.doesNotMatch(h.render(), /核对发送记录/);
   assert.doesNotMatch(h.render(), /提交后 2 分钟|确认发送|<textarea/);
   assert.equal(h.calls.filter(c => c === 'verify').length,1);
   await h.command({op:'outgoingStop',id});

@@ -1,5 +1,5 @@
 import type { CompanionView, ScheduleConflict } from '../companion-contract';
-import { linkedOutgoingAnchor, outgoingEmail, type CompanionOutgoingDraft, type CompanionOutgoingReceipt } from '../companion-outgoing-contract';
+import { directOutgoingAnchor, linkedOutgoingAnchor, outgoingEmail, type CompanionOutgoingDraft, type CompanionOutgoingReceipt } from '../companion-outgoing-contract';
 import { dialogueDrafts, type OutgoingCardData } from '../companion-outgoing-cards';
 import type { Message } from '../shared';
 
@@ -31,7 +31,20 @@ export function outgoingCards(messages?: Message[], view?: CompanionView) {
     if (!cards.has(saved.anchor) && linkedOutgoingAnchor(saved.anchor))
       add(saved.anchor, saved.updated, saved.draft);
   }
+  for (const { id, card } of directOutgoingCards(view)) cards.set(id, card);
   return cards;
+}
+
+export function directOutgoingCards(view?: CompanionView) {
+  return (view?.outgoing?.receipts ?? []).flatMap(receipt => {
+    const record = receipt.submission;
+    if (!record?.anchor || !directOutgoingAnchor(record.anchor)) return [];
+    const { draft } = record;
+    const id = record.anchor;
+    const title = draft.kind === 'mail' ? draft.subject : '飞书消息';
+    const card: OutgoingCardData = { id, at: receipt.at, draft, receipt };
+    return [{ id, at: receipt.at, title, card }];
+  });
 }
 
 export function receiptPending(item: CompanionOutgoingReceipt) {

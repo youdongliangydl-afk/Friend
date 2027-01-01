@@ -118,11 +118,11 @@ test('waiting, paused and outstanding checks do not look like verified delivery'
 test('single and multiple pending actions stay compact and never mount hidden action forms', () => {
   assert.equal(strip(feed()), '');
   const one = strip(feed(missing));
-  assert.match(one, /等你补充 附件.csv.*从对话补件/);
+  assert.match(one, /等你补充 附件.csv.*选择文件/);
   assert.doesNotMatch(one, /内部|普通进度|private|已补齐，继续|停止等待/);
   const more = strip(feed(missing, { ...missing, id: 'two', matterId: 'other' }));
   assert.match(more, /待我处理 · 2/);
-  assert.doesNotMatch(more, /从对话补件|已补齐，继续|private|普通进度/);
+  assert.doesNotMatch(more, /选择文件|已补齐，继续|private|普通进度/);
   const lost = strip({ status: 'unavailable', retainedDecisions: [missing], reload: refuse });
   assert.match(lost, /重试/);
   assert.doesNotMatch(lost, /附件|private|餐会|补件/);
@@ -133,7 +133,7 @@ test('only the requested owner decision is available in chat, including stop and
     ownerId, selectedId: missing.id, feed: feed(d, { ...missing, id: 'two', paths: ['另一份.txt'] }),
   }));
   const html = render(missing);
-  assert.match(html, /来稿\/附件.csv.*在访达中显示文件夹.*已补齐，继续.*停止等待/);
+  assert.match(html, /来稿\/附件.csv.*显示文件夹.*已补齐，继续.*停止等待/);
   assert.doesNotMatch(html, /内部|分工|private|另一份|独立工作/);
   const uncertain = render({ ...missing, state: 'uncertain', canCheck: true, canStopChecking: true });
   assert.match(uncertain, /核对结果.*结束等待/);

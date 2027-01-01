@@ -46,12 +46,12 @@ test('partial read failure is listed separately, keeps revocation and disables o
     sourceStatus:{lark:'部分来源不可用 · 会话读取失败'},
     sourceChecks:{lark:{checked:[0],failed:[1]}},
   });
-  assert.match(html, /部分可用.*读取范围.*oc_first.*可读.*连接异常.*oc_second.*重新连接.*撤销授权.*主动关注.*修改与外发/s);
+  assert.match(html, /部分可用.*读取范围.*oc_first.*可读.*连接异常.*oc_second.*重新连接.*撤销授权.*主动关注/s);
   assert.match(html, /aria-label="飞书主动关注 · oc_first" aria-checked="true"/);
   assert.match(html, /aria-label="飞书主动关注 · oc_second" aria-checked="false" disabled/);
   assert.equal((html.match(/>可读</g) ?? []).length, 1);
   assert.doesNotMatch(html, /已连接|仍可按需读取/);
-  assert.doesNotMatch(html, /关闭主动关注不会撤销读取授权/);
+  assert.doesNotMatch(html, /关闭主动关注不会撤销读取授权|修改资料或发送消息|由你确认/);
 });
 
 test('on-demand reading is advertised only for a fully checked scope, including after recovery and revocation', t => {
@@ -98,7 +98,8 @@ test('sensing grows from master toggle to one app at a time and distinguishes ma
   policy.update(owner, {apps});
   assert.doesNotMatch(render('电脑感知'), /可见范围|应用规则|手动暂停|预览文字/);
   policy.update(owner, {sensing:true});
-  assert.match(render('电脑感知'), /手动暂停.*暂停 1 小时.*应用规则.*仅应用名称.*最近活动/s);
+  assert.doesNotMatch(render('电脑感知'), />样例 · com\.example\.sample|感知已开启.*感知已暂停/);
+  assert.match(render('电脑感知'), /手动暂停.*暂停 1 小时.*应用规则.*仅应用.*最近活动/s);
   policy.update(owner, {suspended:true});
   const manual = render('电脑感知');
   assert.match(manual, /需手动恢复.*立即恢复.*最近活动.*应用规则/s);

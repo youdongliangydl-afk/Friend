@@ -9,6 +9,7 @@ type Props = {
 export function CompanionSensePreview({disabled, send}: Props) {
   const [preview, setPreview] = useState<SensePreview>();
   const [id, setId] = useState('');
+  const [expired, setExpired] = useState(false);
   const current = useRef({mounted:true, token:'', send});
   current.current.send = send;
   useEffect(() => {
@@ -33,6 +34,7 @@ export function CompanionSensePreview({disabled, send}: Props) {
     const timer = setTimeout(() => {
       current.current.token = '';
       setPreview(undefined);
+      setExpired(true);
     }, Math.max(0, preview.expires-Date.now()));
     return () => clearTimeout(timer);
   }, [preview]);
@@ -45,13 +47,17 @@ export function CompanionSensePreview({disabled, send}: Props) {
       return;
     }
     if (!result && command.action !== 'discard') return;
+    setExpired(false);
     setPreview(next);
     current.current.token = next?.token ?? '';
     setId(next?.windows[0]?.id ?? '');
   }
 
-  if (!preview) return <div className="cmp-form-actions"><button type="button" className="cmp-button" disabled={disabled}
-    onClick={() => void act({op:'sensePreview',action:'list'})}>选择已授权窗口</button></div>;
+  if (!preview) return <div className="cmp-form-actions">
+    {expired && <small role="status">预览已过期</small>}
+    <button type="button" className="cmp-button" disabled={disabled}
+      onClick={() => void act({op:'sensePreview',action:'list'})}>选择已授权窗口</button>
+  </div>;
   const {token, windows, image, text} = preview;
   const selected = windows.find(w => w.id === id);
   return <div className="cmp-source-form">
@@ -61,11 +67,11 @@ export function CompanionSensePreview({disabled, send}: Props) {
         {image ? <img alt="本次窗口画面" src={image} style={{maxWidth:'100%',maxHeight:300,objectFit:'contain'}} />
           : <p style={{maxHeight:220,overflow:'auto',whiteSpace:'pre-wrap',userSelect:'text'}}>{text}</p>}
       </>
-    ) : (
+    ) : windows.length ? (
       <select aria-label="要预览的窗口" value={id} disabled={disabled} onChange={e=>setId(e.target.value)}>
         {windows.map(w => <option key={w.id} value={w.id}>{w.label}</option>)}
       </select>
-    )}
+    ) : <small role="status">暂无授权窗口</small>}
     <div className="cmp-form-actions">
       <button type="button" className="cmp-button" disabled={disabled}
         onClick={() => void act({op:'sensePreview',action:'discard',token})}>关闭预览</button>
@@ -78,7 +84,7 @@ export function CompanionSensePreview({disabled, send}: Props) {
             onClick={() => void act({op:'sensePreview',action:'read',token,id,format:'text'})}>预览文字</button>}
           {selected?.vision && <button type="button" className="cmp-button" disabled={disabled}
             onClick={() => void act({op:'sensePreview',action:'read',token,id,format:'image'})}>预览画面</button>}
-          {!selected?.content && !selected?.vision && <small>仅允许查看窗口标题</small>}
+          {selected && !selected.content && !selected.vision && <small>仅窗口标题</small>}
         </>
       )}
     </div>

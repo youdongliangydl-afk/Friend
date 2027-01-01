@@ -48,7 +48,7 @@ test('an enabled preference alone never announces a usable image route', () => {
     const unavailable = computerCapabilities({...state,...reason});
     assert.equal(unavailable.screenReady, false);
     assert.match(unavailable.screenStatus, message);
-    assert.doesNotMatch(unavailable.ability, /可共享|可读取和操作/);
+    assert.doesNotMatch(unavailable.screenStatus, /按需感知|可共享/);
   }
   assert.match(computerCapabilities(state).model, /示例甲 · 本机 · 视觉资料已授权/);
   const limited = computerCapabilities({...state, screenModel:{...model, destination:'remote', readable:false, granted:false}});

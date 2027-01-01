@@ -1,3 +1,6 @@
+import { affirmativePrefix, decisionWords, decisionPrompt, sameDecision, type VoiceApprovalHost } from './personal-voice-decision';
+import type { VoiceApproval } from './execution-approval';
+export type { VoiceApprovalHost } from './personal-voice-decision';
 import { randomUUID } from 'node:crypto';
 import type { ContinuousAudioEvent } from './continuous-audio';
 import { stopDesktopIntent } from './freefall-intent';
@@ -7,7 +10,7 @@ import type { Message } from './shared';
 
 export type VoiceDevice = {
   start():Promise<void>;close():void;finish():Promise<void>;
-  mute():void;resume():Promise<void>;stopSpeaking():void;speak(text:string):void;
+  mute():void;resume():Promise<void>;stopSpeaking():void;speak(text:string,approval?:boolean):void;
 };
 type Turn={ownerId:string;requestId:string;text:string;reference:VoiceReference;closing:boolean};
 export type VoiceActionTurn = (turn: Omit<Turn,'closing'> & {
@@ -15,7 +18,7 @@ export type VoiceActionTurn = (turn: Omit<Turn,'closing'> & {
 })=>Promise<string|undefined>;
 export type VoiceOutgoing = {
   intent:(text:string)=>'review'|'cancel'|undefined;
-  review:(owner:string,current:()=>boolean)=>Promise<string>;
+  review:(owner:string,current:()=>boolean,text:string)=>Promise<string>;
   cancel:(owner:string)=>void;
 };
 type Host={
@@ -31,14 +34,21 @@ type Host={
   endVoiceDesktop?:(ownerId:string,requests:ReadonlySet<string>,callId:string,stopOnly?:boolean)=>void;
   allowSensitive?:(ownerId:string)=>boolean;
   outgoing?:VoiceOutgoing;
+  approval?:VoiceApprovalHost;
   /** Return the owner's visible message projection, never Work tool messages. */
   messages:(owner:string)=>readonly Message[];
   emit:(event:VoiceSignal)=>void;
   verify?:(owner:string,ref:VoiceReference)=>boolean;
   verifyInvitation?:(owner:string,target:VoiceInvitationTarget)=>boolean;
 };
+type VoiceStateSignal=Extract<VoiceSignal,{type:'state'}>;
+type VoiceApprovalSignal=Extract<VoiceSignal,{type:'approval'}>;
 type Live={
+  decision?:{snapshot:VoiceApproval; id:string; playback:'pending'|'speaking'|'ready'|'silent'};
+  polling?:ReturnType<typeof setInterval>;
+  answer?:{id:string;ready:boolean;clean:boolean;veto?:boolean};
   token:string;callId:string;ownerId:string;device?:VoiceDevice;generation:number;
+  startedAt:number;lastState?:VoiceStateSignal;lastApproval?:VoiceApprovalSignal;
   mode:VoiceMode;reference:VoiceReference;utteranceRef?:VoiceReference;seen:Set<string>;
   heard?:string;speechStarted?:boolean;lastFinal?:string;lastAt?:number;
   buffer?:string;timer?:ReturnType<typeof setTimeout>;endTimer?:ReturnType<typeof setTimeout>;
@@ -79,9 +89,60 @@ export class PersonalVoiceService {
   private historyPoll?:ReturnType<typeof setTimeout>;
   constructor(private readonly host:Host,private readonly settleMs=720){}
   get active(){return !!this.live}
+  owns(owner:string):boolean {
+    const s=this.live;
+    return !!s&&s.ownerId===owner&&s.mode!=='ended'&&s.mode!=='error';
+  }
+  /** Send a display snapshot to one observer, without touching the device or routing a command. */
+  replay(owner:string,observer:string,emit:(event:VoiceSignal)=>void):boolean {
+    const s=this.live;
+    if(!s||!this.owns(owner)||!this.current(s)||!s.lastState)return false;
+    const credentials={ownerId:s.ownerId,token:s.token};
+    const state={...s.lastState};
+    const manual=s.manual;
+    const decision=s.decision;
+    const approval=s.lastApproval?.approval;
+    const snapshot=decision?.snapshot;
+    const pending=approval&&snapshot&&snapshot.expiresAt>Date.now()&&
+      sameDecision(snapshot,this.host.approval?.pending(this.scope(s)))
+      ? {...approval,...(approval.targets&&{targets:[...approval.targets]})}
+      : undefined;
+    emit({...credentials,type:'joined',observer,startedAt:s.startedAt,reference:ref(s.reference),invitation:!!s.invitation});
+    if(!this.current(s))return true;
+    emit(state);
+    if(!this.current(s))return true;
+    if(pending&&s.decision===decision)emit({...credentials,type:'approval',approval:pending});
+    if(manual&&this.current(s)&&s.manual===manual)emit({...credentials,type:'manual',text:manual});
+    return true;
+  }
+  /** Stop collecting audio when the final visible observer leaves. */
+  unobserved():void {
+    const s=this.live;
+    if(!s||s.muted)return;
+    if(!s.device||s.mode==='starting'||s.mode==='ending'){this.close();return}
+    try{this.mute(s)}catch{this.close()}
+  }
+  private mute(s:Live) {
+    if(!s.device||s.muted||s.mode==='starting')return;
+    s.muted=true;
+    this.retire(s,true);
+    s.reviewRevision++;clearTimeout(s.timer);s.awaiting=s.buffer=s.heard=s.navigation=undefined;
+    s.readback=undefined;s.receipts.clear();this.cancelAction(s);
+    s.utteranceRef=undefined;s.speechStarted=false;s.reportRequests.clear();
+    s.afterOpen=undefined;s.device.mute();this.state(s,'muted','已静音');
+  }
   currentCall(owner:string,requestId:string) {
     const s=this.live;
     if(s?.ownerId===owner&&s.sourceRequests.has(requestId)&&!s.muted&&s.mode!=='ending'&&this.current(s))return s.callId;
+  }
+  desktopStopped(owner:string,request?:string) {
+    const s=this.live;
+    if(!s || owner!==s.ownerId || !request || !s.sourceRequests.has(request))return;
+    if(s.decision || s.answer){
+      clearTimeout(s.timer);
+      s.buffer=s.utteranceRef=undefined;
+    }
+    this.retire(s,true);
   }
   /** Only a receipt already verified by the main process can reach this entry. */
   announce(owner:string,callId:string,receiptId:string,text:string) {
@@ -93,16 +154,97 @@ export class PersonalVoiceService {
     return true;
   }
   private flushReceipts(s:Live) {
-    if(!this.current(s)||s.muted||!s.device||s.mode==='ending'||s.playback||s.utteranceRef||s.action)return;
+    if(!this.current(s)||s.muted||s.decision||!s.device||s.mode==='ending'||s.playback||s.utteranceRef||s.action)return;
     const next=s.receipts.entries().next().value;
     if(!next)return;
     const [receipt,text]=next;
     s.receipts.delete(receipt);s.spokenReceipts.add(receipt);
     this.reply(s,text,true);
   }
+  private scope(s:Live) {
+    return {owner:s.ownerId,callId:s.callId,requestIds:new Set(s.sourceRequests)};
+  }
+  private retire(s:Live, cancel=false) {
+    const previous=s.decision;
+    s.decision=s.answer=undefined;
+    if(cancel){
+      clearInterval(s.polling);s.polling=undefined;
+      const scope=this.scope(s);
+      s.sourceRequests.clear();
+      if(scope.requestIds.size)this.host.approval?.revoke(scope);
+    }
+    if(previous){
+      this.emit(s,{type:'approval'});
+      s.device?.stopSpeaking();
+    }
+  }
+  private poll(s:Live) {
+    if(!this.host.approval||s.polling)return;
+    s.polling=setInterval(()=>this.checkDecision(s),200);
+    s.polling.unref();
+  }
+  private checkDecision(s:Live) {
+    if(!this.host.approval||!s.sourceRequests.size||s.muted||s.mode==='ending'||this.live!==s)return;
+    if(!this.current(s)){this.close();return}
+    const next=this.host.approval.pending(this.scope(s));
+    if(s.decision){
+      if(sameDecision(s.decision.snapshot,next)&&s.decision.snapshot.expiresAt>Date.now())return;
+      if(s.answer){clearTimeout(s.timer);s.buffer=undefined;s.utteranceRef=undefined;}
+      this.retire(s);
+      this.state(s,'listening',idle);
+    }
+    if(!next||!s.sourceRequests.has(next.requestId)||next.expiresAt<=Date.now()||s.utteranceRef||
+       s.speechStarted||s.buffer||s.manual||!s.device)return;
+    const prompt=decisionPrompt(next);
+    if(!prompt)return;
+    const {spoken,...fields}=prompt;
+    const id=randomUUID();
+    s.device.stopSpeaking();
+    s.decision={snapshot:next,id,playback:spoken?'pending':'silent'};
+    this.emit(s,{type:'approval',approval:{id,...fields,pendingId:next.pendingId,
+      ...(next.targets && next.targets.length>1 && {targets:next.targets})}});
+    this.state(s,'waiting','等你确认');
+    s.heard=spoken;
+    s.readback=undefined;
+    if(spoken){
+      try{s.playback=true;s.device.speak(spoken,true)}
+      catch{s.playback=false;if(s.decision)s.decision.playback='silent'}
+    }
+  }
+  private decide(s:Live,id:string,allow:boolean) {
+    const bridge=this.host.approval, pending=s.decision;
+    if(!bridge||!pending||pending.id!==id||s.muted||s.mode==='ending'||!this.current(s))return;
+    const scope=this.scope(s), item=pending.snapshot;
+    if(!scope.requestIds.has(item.requestId)||item.expiresAt<=Date.now()||
+        !sameDecision(item,bridge.pending(scope))){this.retire(s);return;}
+    // The original owner consumes the versioned operation synchronously.
+    // Clear the local handle first to make re-entrant UI callbacks harmless.
+    s.decision=s.answer=undefined;
+    const result=bridge.decide(scope,item,allow);
+    const settledId=result==='accepted'||result==='rejected'?item.pendingId:undefined;
+    this.emit(s,{type:'approval',...(settledId&&{settledId})});
+    s.device?.stopSpeaking();
+    if(result==='accepted'){
+      s.awaiting=item.requestId;
+      s.respondAfter=0;
+      this.state(s,'waiting','执行中');
+      this.changed();
+    }else{
+      s.awaiting=undefined;
+      // A refused proposal must not be read back as a failed execution.
+      // Other tasks and their reports remain live.
+      if(result==='rejected')s.reportRequests.delete(item.requestId);
+      this.state(s,'listening',idle,result==='rejected'?'已取消':'操作已变化');
+    }
+    return result;
+  }
   private current(s:Live){return this.live===s&&this.host.allowed(s.ownerId)}
   private emit(s:Live,event:VoiceSignal extends infer T ? T extends VoiceSignal ? Omit<T,'ownerId'|'token'> : never : never) {
-    if(this.live===s)this.host.emit({...event,ownerId:s.ownerId,token:s.token} as VoiceSignal);
+    if(this.live!==s)return;
+    const signal={...event,ownerId:s.ownerId,token:s.token} as VoiceSignal;
+    if(signal.type==='state')s.lastState=signal;
+    if(signal.type==='approval')s.lastApproval=signal.approval?signal:undefined;
+    this.host.emit(signal);
   }
   private state(s:Live,mode:VoiceMode,label:string,subtitle?:string,issue?:'permission'|'assets'|'device'|'connection') {
     s.mode=mode;this.emit(s,{type:'state',mode,label,subtitle,issue});
@@ -115,6 +257,7 @@ export class PersonalVoiceService {
     const finish=s.afterSpeech;s.afterSpeech=undefined;finish?.();
   }
   private release(s:Live) {
+    this.retire(s,true);
     clearTimeout(s.timer);clearTimeout(s.endTimer);clearTimeout(this.historyPoll);
     this.historyPoll=undefined;s.generation++;s.buffer=s.heard=s.awaiting=s.navigation=undefined;
     s.utteranceRef=s.afterOpen=s.readback=undefined;s.speechStarted=s.playback=false;s.reportRequests.clear();
@@ -170,15 +313,19 @@ export class PersonalVoiceService {
   private async connect(s:Live){
     const generation=++s.generation;
     this.state(s,'starting','正在准备本机语音');
+    if(this.live!==s||s.generation!==generation)return;
+    if(!this.current(s)){this.close();return}
     try{
       const device=this.host.device(e=>{
         if(this.live!==s||s.generation!==generation)return;
         if(!this.current(s)){this.close();return}
         this.audio(s,e);
       });
+      if(this.live!==s||s.generation!==generation){device.close();return}
       s.device=device;
       await device.start();
-      if(!this.current(s)||generation!==s.generation){device.close();return}
+      if(this.live!==s||s.generation!==generation)return;
+      if(!this.current(s)){this.close();return}
       if(s.mode==='starting')this.state(s,'listening',idle);
     }catch(e){if(s.generation===generation)this.fail(s,e)}
   }
@@ -187,14 +334,14 @@ export class PersonalVoiceService {
       throw Error('语音通话标识无效。');
     let s=this.live;
     if(a.op==='start'){
-      if(s||!this.host.allowed(a.ownerId)||!this.host.startAllowed())throw Error('请先返回个人助理，结束已有语音输入。');
+      if(s||!this.host.allowed(a.ownerId)||!this.host.startAllowed())throw Error('通话暂不可用。');
       const reference=ref(a.reference);
       const target=invitationTarget(a.invitation);
       if(target&&(Object.keys(reference).length||!this.host.actionTurn||!this.host.verifyInvitation?.(a.ownerId,target)))
         throw Error('邀约已变化，请重新选择。');
       if(this.host.verify&&!this.host.verify(a.ownerId,reference))throw Error('引用已变化，请重新选择。');
       const history=new Set(this.host.messages(a.ownerId).filter(actionableMessage).map(m=>m.id));
-      s={ownerId:a.ownerId,token:a.token,callId:randomUUID(),generation:0,mode:'starting',reference,history,seen:new Set(),
+      s={ownerId:a.ownerId,token:a.token,callId:randomUUID(),startedAt:Date.now(),generation:0,mode:'starting',reference,history,seen:new Set(),
         reportRequests:new Set(),desktopRequests:new Set(),sourceRequests:new Set(),receipts:new Map(),spokenReceipts:new Set(),
         reviewRevision:0,muted:false,respondAfter:0,...(target&&{invitation:{target,answered:false}})};
       this.live=s;await this.connect(s);return {};
@@ -206,6 +353,11 @@ export class PersonalVoiceService {
     if(a.op==='close'||!this.current(s)){this.close();return {}}
     if(s.mode==='ending')return {};
     switch(a.op){
+      case 'approval': {
+        if((a.decision!=='allow'&&a.decision!=='deny')||!this.host.startAllowed()||s.muted||s.answer||
+           !this.decide(s,a.approvalId,a.decision==='allow'))throw Error('操作已变化');
+        return {};
+      }
       case 'context': {
         if(s.invitation)break;
         const next=ref(a.reference);
@@ -214,6 +366,7 @@ export class PersonalVoiceService {
           if(s.utteranceRef||s.buffer){this.close('引用已变化，已停止收音');return {}}
           // A newly opened viewer may report its own scope before the UI
           // acknowledges it. A context switch can never carry over an edit.
+          this.retire(s,true);
           s.reference=next;s.awaiting=s.afterOpen=s.readback=undefined;s.reportRequests.clear();
           this.cancelAction(s);
           s.reviewRevision++;
@@ -222,10 +375,12 @@ export class PersonalVoiceService {
         break;
       }
       case 'interrupt':
+        if(s.decision)this.retire(s,true);
         s.awaiting=s.readback=undefined;s.receipts.clear();s.device?.stopSpeaking();
         if(!s.muted)this.state(s,'listening','已停播');
         break;
       case 'offline':
+        if(s.mode==='offline')break;
         this.release(s);s.muted=true;
         this.state(s,'offline','连接中断','麦克风已关闭','connection');
         this.endDesktop(s);
@@ -239,19 +394,16 @@ export class PersonalVoiceService {
             '请先核对上一条消息。');
         }
         break;
-      case 'mute': if(s.device&&!s.muted&&s.mode!=='starting'){
-        s.muted=true;s.reviewRevision++;clearTimeout(s.timer);s.awaiting=s.buffer=s.heard=s.navigation=undefined;
-        s.readback=undefined;s.receipts.clear();this.cancelAction(s);
-        s.utteranceRef=undefined;s.speechStarted=false;s.reportRequests.clear();
-        s.afterOpen=undefined;s.device.mute();this.state(s,'muted','已静音');
-      }break;
+      case 'mute': this.mute(s); break;
       case 'resume': if(s.muted&&s.mode!=='offline'&&this.host.startAllowed()){
         s.muted=false;
         if(!s.device)await this.connect(s);
         else{
-          const generation=s.generation;
+          const generation=s.generation, device=s.device;
           this.state(s,'starting','正在恢复通话');
-          try{await s.device.resume();if(this.current(s)&&s.generation===generation&&s.mode==='starting')this.state(s,'listening',idle)}
+          if(this.live!==s||s.generation!==generation)break;
+          if(!this.current(s)){this.close();break}
+          try{await device.resume();if(this.current(s)&&s.generation===generation&&s.mode==='starting')this.state(s,'listening',idle)}
           catch(e){if(s.generation===generation)this.fail(s,e)}
         }
       }break;
@@ -280,6 +432,8 @@ export class PersonalVoiceService {
         break;
       case 'finish': {
         if(!s.device||s.muted||s.mode==='starting'){this.close();break}
+        if(s.decision||s.answer)s.buffer=undefined;
+        this.retire(s,true);
         this.state(s,'ending','正在结束','已停止收音，正在处理最后一句。');
         this.cancelAction(s);
         s.awaiting=undefined;s.reportRequests.clear();clearTimeout(s.timer);s.device.stopSpeaking();
@@ -310,6 +464,15 @@ export class PersonalVoiceService {
       return;
     }
     if(e.type==='speaking'){
+      if(s.decision){
+        if(e.active && s.decision.playback==='pending')s.decision.playback='speaking';
+        if(!e.active){
+          s.playback=false;
+          s.decision.playback=s.decision.playback==='speaking'&&e.completed===true?'ready':'silent';
+          this.state(s,'waiting','等你确认');
+        }
+        return;
+      }
       if(e.active&&!s.utteranceRef)this.state(s,'speaking','助理在说',s.heard);
       else if(!e.active){
         s.playback=false;
@@ -319,6 +482,8 @@ export class PersonalVoiceService {
       return;
     }
     if(e.type==='silence'){
+      if(s.answer?.veto)this.retire(s,true);
+      if(!s.buffer)s.answer=undefined;
       s.speechStarted=false;
       clearTimeout(s.timer);
       if(s.buffer){
@@ -333,6 +498,17 @@ export class PersonalVoiceService {
       return;
     }
     if(e.type==='speech'||e.type==='partial'){
+      if(s.decision&&s.buffer&&s.answer){
+        // Any new speech before the settle timer fires voids an earlier yes,
+        // including a second segment whose final transcription is lost.
+        clearTimeout(s.timer);
+        s.buffer=undefined;
+        this.retire(s,true);
+      }
+      if(e.type==='speech' && s.decision && !s.buffer)
+        s.answer={id:s.decision.id,ready:s.decision.playback==='ready',clean:false};
+      if(e.type==='partial'&&s.answer&&e.text.trim()&&!affirmativePrefix(e.text))
+        s.answer.veto=true;
       s.readback=undefined;
       clearTimeout(s.timer);s.utteranceRef??=s.reference;s.awaiting=s.navigation=s.afterOpen=undefined;
       s.reviewRevision++;
@@ -345,6 +521,7 @@ export class PersonalVoiceService {
     s.seen.add(e.id);
     if(s.seen.size>4096){this.close('请重新开启通话');return}
     const part=e.text.trim();
+    if(s.answer)s.answer.clean=!s.buffer&&s.speechStarted===true&&e.approvalSafe===true;
     // A decoder can replay a final with a new id before the current buffer
     // settles. Only a new speech onset distinguishes deliberate repetition.
     if(part===s.lastFinal&&Date.now()-(s.lastAt||0)<2000&&!s.speechStarted)return;
@@ -363,6 +540,7 @@ export class PersonalVoiceService {
       const tail=part.split(/[，,。!！…]/u).map(word=>word.trim()).filter(Boolean).at(-1);
       const stop=stopDesktopIntent(part)?part:tail&&!indirect.test(part)&&stopDesktopIntent(tail)?tail:undefined;
       if(stop&&(!s.buffer||!indirect.test(s.buffer))){
+        this.retire(s,true);
         const taken=this.host.takeOver(s.ownerId,stop);
         clearTimeout(s.timer);
         this.cancelAction(s);
@@ -385,8 +563,10 @@ export class PersonalVoiceService {
     if(stopPlayback){s.silentAction=s.action;s.receipts.clear();}
     else{s.latestAction=undefined;this.cancelAction(s);}
     if(privateSpeech(sceneActionText(s.buffer,allowSensitive))){
+      if(s.decision)this.retire(s,true);
       s.utteranceRef=undefined;s.buffer=undefined;
-      this.state(s,'listening',idle,'涉及私密信息，未提交。请本人在原应用处理。');
+      this.state(s,'listening',idle,'请本人输入私密信息');
+      s.answer=undefined;
       if(parsed.finish)this.close();
       return;
     }
@@ -405,10 +585,55 @@ export class PersonalVoiceService {
     if(!original||!this.current(s))return;
     const allowSensitive=this.host.allowSensitive?.(s.ownerId)===true;
     if(privateSpeech(sceneActionText(original,allowSensitive))){
-      if(!ending)this.state(s,'listening',idle,'涉及私密信息，请本人在原应用处理。');
+      if(!ending)this.state(s,'listening',idle,'请本人输入私密信息');
       return;
     }
     const {text,finish,local,navigate,sensitive}=spokenTurn(original,allowSensitive);
+    const answer=s.answer, pending=s.decision, words=decisionWords(original);
+    s.answer=undefined;
+    if(this.host.approval&&(finish||ending)&&(pending||answer||words||decisionWords(text))){
+      if(finish)this.close();
+      return;
+    }
+    if(this.host.approval && !finish && !ending && local!=='mute'){
+      const changesScope=words==='revise'||/(?:不对|说错|改口|改一下|改为|改成|等等|等一下|停一下|先停|不要|别删|取消|只删|只处理|只发)/u.test(original);
+      if(!pending&&(changesScope||words==='deny'||local==='discard')){
+        // A worker may be preparing its first proposal, before the next poll.
+        // Invalidate that scope as well as any already displayed prompt.
+        this.retire(s,true);
+      }
+      if(pending){
+        const fresh=answer?.id===pending.id&&answer.clean;
+        if(words==='deny'||local==='discard'||(answer?.veto&&words==='allow')){
+          this.decide(s,pending.id,false);
+          this.retire(s,true);
+          return;
+        }
+        if(words==='allow'&&fresh&&answer.ready&&pending.playback==='ready'&&
+           (!/删/u.test(original)||/删除/u.test(pending.snapshot.consequence))){
+          this.decide(s,pending.id,true);
+          return;
+        }
+        if(words!=='revise'||!fresh||!answer.ready){
+          // A new instruction may be a poorly transcribed correction. Do not
+          // leave the old scope armed for a later, context-free affirmation.
+          if(words!=='allow'||(fresh&&answer.ready)){
+            this.decide(s,pending.id,false);
+            this.retire(s,true);
+            this.state(s,'listening',idle,'已取消，请再说一次');
+            return;
+          }
+          this.state(s,'waiting','请再说一次');
+          return;
+        }
+        s.reportRequests.delete(pending.snapshot.requestId);
+        if(this.decide(s,pending.id,false)!=='rejected')return;
+        this.retire(s,true);
+      }else if(words==='allow'||words==='deny'&&!local||answer){
+        this.state(s,'listening',idle);
+        return;
+      }
+    }
     const invitation=s.invitation&&!s.invitation.answered ? s.invitation.target : undefined;
     if(invitation&&(ending||finish)){
       if(finish)this.close();
@@ -437,7 +662,7 @@ export class PersonalVoiceService {
             this.state(s,'listening',idle,'未能取消核对，请到主对话查看。');
           }
         }else{
-          void this.preview(s,this.host.outgoing);
+          void this.preview(s,this.host.outgoing,original);
         }
         return;
       }
@@ -459,7 +684,7 @@ export class PersonalVoiceService {
       void this.routeAction(s,text,reference,sensitive,this.host.actionTurn,invitation);
       return;
     }
-    if(!text||local||navigate||s.manual||sensitive){
+    if(!text||local||navigate||s.manual||sensitive&&(!this.host.approval||ending||finish)){
       if(finish){this.close();return}
       if(ending)return;
       if(local==='mute'){void this.command({op:'mute',ownerId:s.ownerId,token:s.token});return}
@@ -488,7 +713,7 @@ export class PersonalVoiceService {
   private manual(s:Live,text:string,silent=false) {
     const repeated=!!s.manual;
     s.manual??=text;this.emit(s,{type:'manual',text:s.manual});
-    if(repeated||silent)this.state(s,'listening','等你核对','请在屏幕确认或取消。');
+    if(repeated||silent)this.state(s,'listening','等你核对');
     else this.reply(s,voiceReview(s.manual));
   }
   private async routeAction(s:Live,text:string,reference:VoiceReference,sensitive:boolean,route:VoiceActionTurn,invitation?:VoiceInvitationTarget) {
@@ -514,7 +739,7 @@ export class PersonalVoiceService {
         const response=result??'没有更新这份邀约。';
         if(silent){s.readback=voiceBrief(response);this.state(s,'listening',idle,s.readback);}
         else this.reply(s,response,true);
-      }else if(sensitive||voiceSensitive(text,this.host.allowSensitive?.(s.ownerId)===true)){
+      }else if(!this.host.approval&&(sensitive||voiceSensitive(text,this.host.allowSensitive?.(s.ownerId)===true))){
         this.manual(s,text,silent);
       }else{
         this.submit(s,text,reference,requestId,false,false,silent);
@@ -525,6 +750,7 @@ export class PersonalVoiceService {
       if(s.utteranceRef)s.afterSpeech=()=>finish(result,failed);
       else finish(result,failed);
     };
+    this.poll(s);
     this.state(s,'waiting','正在处理',text);
     try{
       const result=await route({ownerId:s.ownerId,callId:s.callId,requestId,text,reference,signal:controller.signal,valid,recheckValid,invitation});
@@ -541,6 +767,7 @@ export class PersonalVoiceService {
       // A trusted private stop can be raised synchronously by the controller
       // during admission. Never restore its cleared buffer, TTS or waiting state.
       if(this.live!==s||s.generation!==transportGeneration)return;
+      if(!ending&&!finish)this.poll(s);
       s.latestRequest=requestId;
       this.emit(s,{type:'accepted',requestId});
       if(finish){this.close();return}
@@ -549,25 +776,29 @@ export class PersonalVoiceService {
       if(!silent){s.awaiting=requestId;s.reportRequests.add(requestId);}
       this.state(s,'waiting','已提交',text);
       this.changed();
-    }catch{
+    }catch(error){
       if(this.live!==s||s.generation!==transportGeneration)return;
-      if(ending||finish){this.close('最后一句未能确认，请核对主对话');return}
-      this.state(s,'listening','请核对上一句','请查看主对话和待处理事项。');
+      if(ending||finish){this.close('最后一句待核实');return}
+      if((error as {code?:string})?.code==='modelScope'){
+        this.state(s,'listening',idle,'请在「外部模型」授权对话与附件');
+        return;
+      }
+      this.state(s,'listening',idle,'上一句提交结果待核实');
     }
   }
-  private async preview(s:Live,outgoing:VoiceOutgoing){
+  private async preview(s:Live,outgoing:VoiceOutgoing,text:string){
     const revision=s.reviewRevision,generation=s.generation;
     const current=()=>this.current(s)&&generation===s.generation&&revision===s.reviewRevision&&!s.muted&&s.mode!=='ending';
     this.state(s,'waiting','正在核对草稿');
     try{
-      const result=await outgoing.review(s.ownerId,current);
+      const result=await outgoing.review(s.ownerId,current,text);
       if(current())this.reply(s,result);
     }catch{
       if(current())this.state(s,'listening',idle,'无法打开核对，请在主对话查看草稿。未发送。');
     }
   }
   private reply(s:Live,text:string,retain=false){
-    if(!this.current(s)||s.muted||!s.device||s.mode==='ending'||s.utteranceRef)return;
+    if(!this.current(s)||s.muted||s.decision||!s.device||s.mode==='ending'||s.utteranceRef)return;
     s.heard=voiceBrief(text);
     s.readback=retain?s.heard:undefined;
     this.state(s,'listening',idle,s.heard);
@@ -589,6 +820,8 @@ export class PersonalVoiceService {
       this.historyPoll=undefined;
       if(!this.current(s)||s.muted||s.mode==='ending')return;
       try{
+        this.checkDecision(s);
+        if(s.decision)return;
         const messages=this.host.messages(s.ownerId);
         let last:string|undefined,brief:string|undefined;
         for(const m of messages){

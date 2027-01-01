@@ -127,12 +127,10 @@
 .pi-decision-compare summary,
 .pi-decision-steps dt,
 .pi-decision-steps small,
-.pi-decision-input-actions small,
 .pi-board-decision-option small {
   font-size: 12px;
   color: var(--pi-secondary);
 }
-.pi-decision-meta strong,
 .pi-decision-updated {
   color: var(--pi-warning);
 }
@@ -149,9 +147,7 @@
   border-radius: 6px;
 }
 .pi-decision-impact,
-.pi-decision-compare,
-.pi-decision-input-actions,
-.pi-decision-input-actions > div {
+.pi-decision-compare {
   display: grid;
   gap: 6px;
   min-width: 0;
@@ -237,12 +233,9 @@
   cursor: pointer;
 }
 .pi-decision-input-actions {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
-  gap: 12px;
-}
-.pi-decision-input-actions > div {
-  justify-items: start;
-  align-content: start;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 .pi-board-decision-form,
 .pi-board-decision-form fieldset {
@@ -306,13 +299,6 @@
   background: var(--pi-surface);
 }
 @container decision-list (width < 600px) {
-  .pi-decision-input-actions {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .pi-decision-input-actions > div {
-    grid-template-columns: 148px minmax(0, 1fr);
-    align-items: center;
-  }
   .pi-decision-steps dd {
     column-gap: 10px;
   }
@@ -320,8 +306,7 @@
 @container decision-list (width < 420px) {
   .pi-decision-steps,
   .pi-decision-steps dd,
-  .pi-decision-step,
-  .pi-decision-input-actions > div {
+  .pi-decision-step {
     grid-template-columns: minmax(0, 1fr);
     gap: 3px;
   }

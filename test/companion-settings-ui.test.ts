@@ -63,7 +63,7 @@ test('delivery offer explains before activation and respects a prior decision af
   const render = () => renderToStaticMarkup(createElement(FirstDeliveryOffer, { view: view(), run, onBudget: onChat }));
   policy.update(owner, { welcome: 'complete', name: '林一', focus: ['写作'] });
   assert.equal(companionWelcomeStep(view().prefs), undefined);
-  assert.match(render(), /仅限已授权资料.*先不用.*查看开启方式/);
+  assert.match(render(), /开启主动工作.*先不用.*查看授权/);
   assert.doesNotMatch(render(), />开启<|aria-modal/);
   assert.equal(view().prefs.proactive, false);
   policy.update(owner, { proactive: false, proactiveConsent: 'declined' });
@@ -86,7 +86,7 @@ test('each Personal settings entry renders a single page with its real controls'
     主动工作: '每月总预算',
     主动提醒: '紧急事项提醒',
     应用与服务: '读取范围',
-    电脑感知: '主动感知（L3）',
+    电脑感知: '主动感知',
     外部模型: '当前数据范围',
     数据管理: '清空助理数据',
     快捷键与后台: '登录时自动启动',
@@ -109,7 +109,7 @@ test('all six services appear while background monitoring defaults off after rea
   for (const label of Object.values(sourceLabels)) assert.ok(html.includes(label));
   assert.match(html, /oc_settingsSynthetic/);
   assert.match(html, /aria-label="飞书主动关注" aria-checked="false"/);
-  assert.match(html, /读取尚未核对/);
+  assert.match(html, /未测试读取/);
   assert.doesNotMatch(html, /已连接/);
   policy.source(owner, 'lark', true, 'oc_settingsSynthetic', true);
   assert.match(renderSources(), /aria-label="飞书主动关注" aria-checked="true"/);
@@ -140,8 +140,8 @@ test('external model permissions display the actual destination and never fall b
     view: view({mainProfileId:'unavailable', profiles:[ready]}), run, onChat, section:'外部模型', modelRequest:'unavailable',
   }));
   for (const label of Object.values(classLabels)) assert.ok(html.includes(label));
-  assert.match(html, /当前配置的模型不可用/);
-  assert.match(html, /请选择可用的模型服务/);
+  assert.match(html, /当前模型不可用/);
+  assert.match(html, /请选择其他服务/);
   assert.doesNotMatch(html, /已授权 1 类数据|示例备用模型的数据用途/);
 
   const selected = renderToStaticMarkup(createElement(CompanionSettings, {
@@ -176,13 +176,13 @@ test('monthly budget shows the matching live receipt, remaining amount and local
     }));
   };
   const budget = render(10_000_000);
-  assert.match(budget, /每月总预算.*12 月 1 日 – 12 月 31 日.*value="10".*百万 Token \/ 月.*1,000 万 Token/);
+  assert.match(budget, /每月总预算.*12 月 1 日 – 12 月 31 日.*value="10".*百万 Token \/ 月/);
   assert.match(budget, /已用 <b>3\.2<\/b>.*剩余 <b>6\.8<\/b>.*1 月 1 日重置/);
-  assert.match(budget, /工作范围.*已授权资料.*管理来源.*调整提醒.*主动工作的模型/);
+  assert.match(budget, /已授权资料.*管理来源.*调整提醒.*主动工作的模型/);
   assert.doesNotMatch(budget, /今日用量|每日资源上限|节制|均衡|积极|推荐节奏/);
   assert.match(render(16_000_000), /剩余 <b>12\.8<\/b>/);
   assert.match(render(10_000_000, 500_000), /预留 <b>0\.5<\/b>.*剩余 <b>6\.3<\/b>/);
   assert.match(render(3_000_000), /剩余 <b>0<\/b>.*本月预算已用完/);
-  assert.match(render(0), /预算为 0，主动工作暂停/);
+  assert.match(render(0), /主动工作已暂停 · 预算为 0/);
   assert.match(render(undefined), /剩余 <b>不限<\/b>/);
 });

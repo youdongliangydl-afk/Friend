@@ -41,7 +41,7 @@ function goal(patch: Partial<Goal> = {}): Goal {
 
 test('the preparation homepage shows the initial empty state and a real navigation action', () => {
   const html = renderToStaticMarkup(createElement(CompanionPrepared, { view: view(), run, onChat, onMatters: onChat }));
-  assert.match(html, /暂时没有新推荐/);
+  assert.match(html, /暂无新推荐/);
   assert.match(html, /查看我的事项/);
   assert.doesNotMatch(html, /<form|<textarea|采用<\/button>|忽略<\/button>/);
 });
@@ -74,7 +74,7 @@ test('explicit preview preserves the gallery and shows only the selected edition
   const expired = renderToStaticMarkup(createElement(CompanionPrepared, { ...props,
     view: view({ preparations: [{ ...row, expires: now - 1 }] }),
   }));
-  assert.match(expired, /成果已更新、到期或移除/);
+  assert.match(expired, /请返回列表重选/);
   assert.doesNotMatch(expired, /采用并回到主对话|这份成果只在预览中显示。/);
 });
 
@@ -125,7 +125,7 @@ test('matters retain adopted work without showing a usage report after the month
   assert.match(html, /下次例会的提纲/);
   assert.doesNotMatch(html, /今日工作与用量|主动工作用量|管理资源限制|401,000|上限/);
   const prepared = renderToStaticMarkup(createElement(CompanionPrepared, { view: current, run, onChat }));
-  assert.match(prepared, /role="status">本月主动工作预算已用完。/);
+  assert.match(prepared, /role="status">本月主动工作预算已用完/);
 });
 
 test('the main-chat goal controls reflect current state and keep setup separate from approval', () => {
@@ -152,7 +152,7 @@ test('the chat reference only exposes a currently adopted result and offers expl
   assert.match(available, /移除引用.*查看成果.*继续完善/);
   assert.doesNotMatch(available, /确认继续完善|<textarea/);
   for (const unavailable of [render([]), render([{ ...item, state: 'ready' }])]) {
-    assert.match(unavailable, /引用的事项暂不可用/);
+    assert.match(unavailable, /引用已失效/);
     assert.doesNotMatch(unavailable, /继续完善|下次例会的提纲/);
   }
 });

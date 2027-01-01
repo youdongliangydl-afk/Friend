@@ -193,6 +193,6 @@ test('one recovery card covers missed and expired goals with real receipts and n
   assert.match(html,/离线期间的跟进回顾/);
   assert.match(html,/已超过截止时间/);
   assert.match(html,/2 次到期回顾合并为一次/);
-  assert.match(html,/回到目标继续/);
+  assert.match(html,/查看目标/);
   assert.doesNotMatch(html,/单份练习资料/);
 });

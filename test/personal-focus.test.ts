@@ -32,7 +32,7 @@ test('P01 binds the concrete consumed entry, even if a later utterance has the s
 
 test('P01 unresolved original has no enabled consent, P02 and P03 never use an old token as a grant',()=>{
   const panel=(patch:Partial<FreefallActivity>)=>render(h(FreefallControls,{ownerId:'me',activity:{...activity,...patch},messages:[]}));
-  assert.match(panel({}),/无法核对发起操作的原句/);
+  assert.match(panel({}),/原请求已失效/);
   assert.doesNotMatch(panel({}),/仅允许本次|项目进度/);
   assert.doesNotMatch(panel({}),/never-project-token/);
   const active = panel({phase:'active'});

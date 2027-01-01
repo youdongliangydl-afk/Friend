@@ -49,7 +49,7 @@ function ConflictComparison({ compare }: { compare: Comparison }) {
   return <div className="pi-decision-compare">
     <div className="pi-decision-path"><code>{compare.path}</code>
       <span>{compare.reason === 'overlap' ? '修改范围重叠'
-        : compare.reason === 'different-new-file' ? '同名新文件内容不同' : '原件已改变，请核对当前版本'}</span>
+        : compare.reason === 'different-new-file' ? '同名文件内容不同' : '原件已变化'}</span>
     </div>
     {changes?.length ? <div className="pi-decision-pair" aria-label="差异节选" role="group">
       <section><h4>当前文件</h4>
@@ -58,9 +58,9 @@ function ConflictComparison({ compare }: { compare: Comparison }) {
       <section><h4>我保留的版本</h4>
         {changes.map((row, i) => <VersionLine key={i} line={row.after} peer={row.before} />)}
       </section>
-    </div> : <p className="pi-board-hint">{changes ? '未发现可显示的行差异。' : '行差异过多，请展开完整内容核对。'}</p>}
+    </div> : changes && <p className="pi-board-hint">没有行差异</p>}
     <details onToggle={event => setExpanded(event.currentTarget.open)}>
-      <summary>{changes?.length ? '上方为差异节选，查看两份完整内容' : '查看两份完整内容'}</summary>
+      <summary>对比全文</summary>
       {expanded && <div className="pi-decision-pair">
         <section><h4>当前文件</h4><pre aria-label="当前文件全文" tabIndex={0}>{current || '（空文件）'}</pre></section>
         <section><h4>我保留的版本</h4><pre aria-label="我保留的版本全文" tabIndex={0}>{candidate || '（空文件）'}</pre></section>
@@ -87,7 +87,7 @@ export function PersonalDecisionContext({ decision }: { decision: PersonalDecisi
   const { compare, blockedSteps, independentSteps, kind } = decision;
   const paths = decision.paths?.filter(path => path !== compare?.path);
   return <>
-    {decision.detail && <p className="pi-board-text">{decision.detail}</p>}
+    {decision.detail && decision.detail !== decision.title && <p className="pi-board-text">{decision.detail}</p>}
     {!!paths?.length && <div className="pi-decision-path">
       <span>{kind === 'missing' ? '缺少的资料' : '相关文件'}</span>
       {paths.map(path => <code key={path}>{missingLocation(decision,path)}</code>)}

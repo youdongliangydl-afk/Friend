@@ -87,7 +87,7 @@ function Followup({ item, view, run }: Omit<Props, 'receiptId'> & { item: ReplyW
         </dd>
       </dl>
       <div className="personal-reply-watch__actions">
-        <button type="button" className={primary} disabled={busy || !currentDeadline || currentDeadline <= Date.now()} onClick={() => act('allow')}>允许跟进</button>
+        <button type="button" className={primary} disabled={busy || !currentDeadline || currentDeadline <= Date.now()} onClick={() => act('allow')}>{view.outgoing?.automatic ? '开始跟进' : '允许跟进'}</button>
         {editDeadline === undefined && !!deadline && <button type="button" className={button} disabled={busy}
           onClick={() => setEditDeadline(localInput(deadline))}>修改时间</button>}
         <button type="button" className={plain} disabled={busy} onClick={() => act('decline')}>不用了</button>
@@ -119,12 +119,12 @@ function Followup({ item, view, run }: Omit<Props, 'receiptId'> & { item: ReplyW
         {stop}
       </div>}
       {canCorrect && editing && <div className="personal-reply-watch__draft">
-        <strong>给{recipient} · 未发送</strong>
+        <strong>给{recipient}</strong>
         {editing.edit ? <textarea rows={3} value={editing.body} aria-label="改约消息" disabled={busy}
           maxLength={companionOutgoingBodyLimit}
           onChange={event => setDraft({ ...editing, body: event.currentTarget.value })}/> : <p>{editing.body}</p>}
         <div className="personal-reply-watch__actions">
-          <button type="button" className={primary} disabled={busy || !editing.body.trim()} onClick={review}>核对发送内容</button>
+          <button type="button" className={primary} disabled={busy || !editing.body.trim()} onClick={review}>{view.outgoing?.automatic ? '发送' : '核对发送'}</button>
           {!editing.edit && <button type="button" className={button} disabled={busy}
             onClick={() => setDraft({ ...editing, edit: true })}>修改</button>}
           <button type="button" className={plain} disabled={busy} onClick={() => { setDraft(undefined); act('skip'); }}>暂不回复</button>
@@ -136,7 +136,7 @@ function Followup({ item, view, run }: Omit<Props, 'receiptId'> & { item: ReplyW
       <div className="personal-reply-watch__actions">
         {state === 'paused' && <button type="button" className={primary} disabled={busy} onClick={() => act('resume')}>恢复跟进</button>}
         {!showActions && stop}
-        {state === 'expired' && <button type="button" className={button} disabled={busy} onClick={() => act('renew')}>重新核对范围</button>}
+        {state === 'expired' && <button type="button" className={button} disabled={busy} onClick={() => act('renew')}>继续跟进</button>}
       </div>
     </>}
     {error && <p className="companion-error" role="alert">{error}</p>}

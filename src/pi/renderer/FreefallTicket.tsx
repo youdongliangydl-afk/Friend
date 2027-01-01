@@ -50,10 +50,10 @@ export function TicketReview({ operation, allow, cancel }: {
 }
 
 const permissionStatus = {
-  revoked: '后续查看已撤销',
-  expired: '后续查看已到期',
-  windowChanged: '窗口已变化，许可失效',
-  ended: '通话已结束，许可失效',
+  revoked: '查看许可已撤销',
+  expired: '查看许可已到期',
+  windowChanged: '窗口已变化 · 许可失效',
+  ended: '查看许可已结束',
 };
 
 export function TicketPermission({ grant, revoke }: { grant: FreefallTicketPermission; revoke: () => Promise<void> }) {
@@ -78,7 +78,7 @@ export function TicketPermission({ grant, revoke }: { grant: FreefallTicketPermi
       <small><bdi>{grant.app}</bdi>{grant.title && <> · <bdi>{grant.title}</bdi></>} · 仅本次通话
         {deadline && <> · 至 <time>{deadline}</time></>}</small>
     </div>
-    <button type="button" disabled={busy} onClick={() => void stop()}>撤销后续查看</button>
+    <button type="button" disabled={busy} aria-label="撤销后续查看" onClick={() => void stop()}>撤销</button>
   </section>;
 }
 
@@ -104,7 +104,7 @@ export function TicketResult({ operation, choose, dismiss }: {
   </section>;
   if (stage !== 'handedBack' && stage !== 'ambiguous') return null;
   const ambiguous = stage === 'ambiguous';
-  const detail = result || operation.reason || (ambiguous ? undefined : '入口尚未核实');
+  const detail = result || operation.reason;
   return <section className="companion-ticket companion-operation-notice" aria-label={ambiguous ? '选择场次' : '查票已停止'}>
     <div className="companion-ticket-copy" role="status">
       <strong>{ambiguous ? '要查哪一场？' : operation.phase === 'changed' ? '窗口已变化' : <>已交还给你 · <bdi>{operation.app}</bdi></>}</strong>

@@ -14,6 +14,7 @@ export function ReportSources({ card, openSource }: {
   card: Pick<ReceiptCard, 'files' | 'readSources'>;
   openSource: (url: string) => void;
 }) {
+  const personal = useContext(PersonalReceiptContext);
   return card.readSources?.map((source) => {
     const cited = card.files.filter((file) =>
       file.version && file.snapshotAvailable && source.citedBy.includes(file.version),
@@ -22,13 +23,10 @@ export function ReportSources({ card, openSource }: {
       <button type="button" key={source.version} title={source.url} onClick={() => openSource(source.url)}>
         <strong>{source.title || new URL(source.url).hostname}</strong>
         <span>{source.url}</span>
-        {card.files.length > 0 && (
-          <small>
-            {cited.length
-              ? '原链接见 ' + cited.map((file) => file.path.split(/[\\/]/).at(-1)).join('、')
-              : '未在本次文件中匹配到原链接'}
-          </small>
-        )}
+        {cited.length > 0 && <small>
+          {!personal && '原链接见 '}{cited.map((file) => file.path.split(/[\\/]/).at(-1)).join('、')}
+        </small>}
+        {!personal && card.files.length > 0 && !cited.length && <small>未在本次文件中匹配到原链接</small>}
       </button>
     );
   });
@@ -65,16 +63,18 @@ export function PersonalDeliveryReceipt({ delivery, ...links }: MarkdownProps & 
   const hasSources = !!onOpenUrl && !!(build.readSources?.length || check.readSources?.length);
   const metrics = [
     `${verified.files} 份文件`,
-    `${verified.tests} 条独立核验记录`,
+    !personal && `${verified.tests} 条独立核验记录`,
     verified.pages ? `PDF 共 ${verified.pages} 页` : '',
-    verified.footers.length ? `核对 ${verified.footers.length} 个 PDF 页脚` : '',
+    !personal && verified.footers.length ? `核对 ${verified.footers.length} 个 PDF 页脚` : '',
   ].filter(Boolean);
   return (
     <section className="markdown pia-delivery-receipt" data-delivery-version={version} aria-label={`第 ${version} 版交付结果`}>
       {personal && delivery.summary && <Markdown text={delivery.summary} {...links} />}
       <div className="pia-delivery-receipt-heading">
         <strong>第 {version} 版交付</strong>
-        <span><Icon name="check" size={14} /> {personal && delivery.limitations.length ? '已核对部分内容' : '独立核验通过'}</span>
+        <span>{!personal && <Icon name="check" size={14} />} {
+          !personal ? '独立核验通过' : delivery.limitations.length ? '部分已核对' : '核验通过'
+        }</span>
       </div>
       <div className="pia-delivery-scope" data-delivery-scope>
         <span><b>交付范围</b> {required.join('、')}</span>

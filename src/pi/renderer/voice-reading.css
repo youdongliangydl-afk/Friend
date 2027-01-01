@@ -5,7 +5,6 @@
     flex-wrap:wrap;
     gap:8px;
     margin-top:8px;
-    > small { margin-right:auto; color:var(--pi-secondary); font-size:12px; }
     button { min-height:32px; padding-inline:14px; border-radius:9px; }
     button:focus { outline:2px solid var(--pi-brand); outline-offset:2px; }
     button:disabled { opacity:.45; cursor:default; }
@@ -15,7 +14,7 @@
   max-height:46vh;
   overflow:auto;
   > header { display:flex; align-items:center; gap:8px; }
-  header small { padding:2px 9px; margin-left:auto; white-space:nowrap; border-radius:7px; color:var(--pi-secondary); background:var(--pi-fill); }
+  header small { margin-left:auto; color:var(--pi-secondary); }
   .pv-preflight {
     padding:7px 10px;
     margin:9px 0;
@@ -26,6 +25,7 @@
     background:var(--v-paper);
     span { color:var(--pi-secondary); }
     button { margin-left:auto; }
+    &[data-omitted] b { color:var(--pi-secondary); font-weight:400; }
   }
 }
 .pi-manager-chat .pi-compose-wrap:has(.pv-preflight[data-file]) :is(.pi-task-reference[data-kind=file], .pa-reply[aria-label="引用文件追问"]) { display:none; }
@@ -34,7 +34,6 @@
   .pv-quantity { white-space:nowrap; margin-inline-start:.15em; }
   .pv-phrase { display:inline-block; max-width:100%; vertical-align:top; }
   .pv-caption { user-select:text; overscroll-behavior:contain; }
-  .pv-row .pv-wait { display:inline-block; color:var(--pi-secondary); padding:3px 9px; background:var(--pi-fill); border-radius:8px; white-space:nowrap; }
   .pv-follow {
     flex:none;
     display:flex;

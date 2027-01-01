@@ -59,6 +59,7 @@ type Stored = {
 };
 type Options = {
   watches: CompanionWatches;
+  automatic?: (owner: string) => boolean;
   prefs: (owner: string) => CompanionPrefs;
   binding: (owner: string, kind: CompanionOutgoingKind) => string;
   submission: (owner: string, id: string) => ReplySubmission | undefined;
@@ -210,6 +211,7 @@ export class CompanionReplyWatches {
     if (row) {
       if (row.status !== 'offer') return false;
       if (row.deadline !== deadline) { row.deadline = deadline; this.save(owner, row); }
+      this.startDelegatedFollowUp(owner, row, deadline);
       return true;
     }
     const candidate: Stored = {
@@ -220,7 +222,19 @@ export class CompanionReplyWatches {
     };
     this.db.prepare('INSERT INTO pi_companion_reply_watches VALUES (?,?,?,?)')
       .run(owner, candidate.id, id, JSON.stringify(candidate));
+    this.startDelegatedFollowUp(owner, candidate, deadline);
     return true;
+  }
+
+  private startDelegatedFollowUp(owner: string, row: Stored, deadline?: number) {
+    if (deadline === undefined || !this.opt.automatic?.(owner) ||
+        (row.appointment && deadline > this.appointmentEnds(row.appointment)) || !this.authorized(owner, row)) return;
+    this.command(owner, { op: 'replyWatch', id: row.id, version: row.version, action: 'allow', deadline });
+  }
+
+  delegationStarted(owner: string, messages: readonly Message[], outgoing: CompanionOutgoingView, receiptId?: string) {
+    const id = receiptId ?? dialogueDrafts(messages, outgoing).active?.receipt?.id;
+    return this.rows(owner).some(row => row.receiptId === id && row.status === 'following');
   }
 
   private appointmentEnds(appointment: ReplyAppointment) {

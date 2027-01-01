@@ -53,7 +53,7 @@ function PauseCard({ item, run, settings }: Omit<Props, 'view'> & { item: Person
   return <section className="pi-matter-pause" aria-label={item.title + '的暂停状态'} aria-busy={pending}>
     <header>
       <strong>{item.title}</strong>
-      <span role="status">{item.review ? '待确认继续' : phases[item.phase]}</span>
+      <span role="status">{item.review ? '待继续' : phases[item.phase]}</span>
     </header>
     {!!item.steps.length && <dl>
       {item.steps.map(step => <div key={step.id}>
@@ -73,7 +73,7 @@ function PauseCard({ item, run, settings }: Omit<Props, 'view'> & { item: Person
       {retryPause && <button type="button" className="companion-button" disabled={pending}
         onClick={() => void act({ ...base, action: 'pause' })}>再次暂停</button>}
       {mayReview && <button type="button" className="companion-button" disabled={pending}
-        onClick={() => void act({ ...base, action: 'preview' })}>核对后继续</button>}
+        onClick={() => void act({ ...base, action: 'continue' })}>继续</button>}
     </div>}
     {error && <p role="alert">{error}</p>}
   </section>;
@@ -95,8 +95,8 @@ export function PersonalMatterPauseButton({ view, run, settings, target, paused,
     return <PauseCard item={item} run={run} settings={settings}/>;
   return <>
     <button type="button" className="companion-button is-primary" disabled={disabled || pending}
-      onClick={() => void act({ op: 'matterPause', target, action: paused ? 'preview' : 'pause' })}>
-      {paused ? '核对后继续' : '暂停整个事项'}
+      onClick={() => void act({ op: 'matterPause', target, action: paused ? 'continue' : 'pause' })}>
+      {paused ? '继续' : '暂停整个事项'}
     </button>
     {error && <small className="companion-error" role="alert">{error}</small>}
   </>;

@@ -198,10 +198,10 @@ test('P05 display binds the configured recipient and limits one-time follow-up c
   assert.doesNotMatch(choices, /飞书|系统日历|Work 项目|aria-label="只看忙闲时间" checked/);
   const selection = await select();
   const answer = render(h(CompanionMaterials, { ...props, selection }));
-  assert.match(answer, /chosen.md.*随下一条消息发给.*示例服务.*a•••@example.invalid.*fixture.*移除本次资料/);
+  assert.match(answer, /chosen.md.*下一条消息发送至.*示例服务.*a•••@example.invalid.*fixture.*移除资料/);
   assert.doesNotMatch(answer, /另一份未选资料|已失效/);
   const stale = render(h(CompanionMaterials, { ...props, selection: { ...selection, expires: Date.now() - 1 } }));
-  assert.match(stale, /已失效.*移除本次资料/);
+  assert.match(stale, /已失效.*移除资料/);
   assert.doesNotMatch(stale, /chosen.md|示例服务/);
   const notice = render(h(PersonalAccessRequest, {
     view, settings, review: { title: '场地确认', missing: '应用信息' }, manage: noop, pick: noop, keep: noop,
@@ -222,7 +222,7 @@ test('P05 a missing chat grant offers only draft and settings actions, even with
   const noop = () => assert.fail('a notice cannot request access');
   const props = { view, settings, manage: noop, pick: noop, keep: noop };
   const chat = render(h(PersonalAccessRequest, props));
-  assert.match(chat, /对话与附件未授权.*接收方.*示例服务.*保留草稿.*模型授权/);
+  assert.match(chat, /对话未授权.*接收方.*示例服务.*对话与附件.*保留草稿.*模型授权/);
   const review = render(h(PersonalAccessRequest, { ...props, review: { title: '场地确认', missing: '对话与附件、应用信息' } }));
   assert.match(review, /场地确认.*示例服务.*未授权.*对话与附件、应用信息.*保留草稿.*模型授权/);
   assert.doesNotMatch(chat + review, /使用现有资料|>核对资料<|草稿会保留/);
@@ -268,14 +268,14 @@ test('P14 only displays read-only, available billing options for a confirmed fai
   const before = structuredClone({ session, settings });
   const html = render(h(PersonalFeeRequest, { session, settings }));
   assert.match(html, /示例服务.*额度已用尽.*停止.*<details><summary>付费选项.*收费方.*按量服务.*••••TEST/);
-  assert.match(html, /发送范围.*对话.*引用.*附件.*已授权资料.*金额、费率和上限未知/);
+  assert.match(html, /发送范围.*对话.*引用.*附件.*已授权资料.*费用.*未知/);
   assert.doesNotMatch(html, /API Key|确认付费|立即继续|切换到|还没有切换|等你重新开始|请先向/);
   assert.equal(html.match(/按量服务/g)?.length, 1);
   assert.deepEqual({ session, settings }, before);
   paid.state = 'expired';
   assert.deepEqual(personalFeeNotice(session, settings)?.options, []);
   const unavailable = render(h(PersonalFeeRequest, { session, settings }));
-  assert.match(unavailable, /停止.*付费选项.*暂无可用的按量付费账号/);
+  assert.match(unavailable, /停止.*付费选项.*暂无按量付费账号/);
   assert.doesNotMatch(unavailable, /按量服务|••••TEST|发送范围|费率/);
   for (const skip of [
     { ...session, kind: 'chat' as const }, { ...session, status: 'idle' as const },

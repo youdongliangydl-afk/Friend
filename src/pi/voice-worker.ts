@@ -23,7 +23,7 @@ async function continuous() {
     const endpoint = new SpeechEndpoint(models, send);
     ready = true;
     send({type:'ready'});
-    for await (const part of process.stdin) endpoint.accept(part);
+    for await (const part of process.stdin) endpoint.acceptFramed(part);
     endpoint.finish();
     send({type:'end'});
   } catch {

@@ -30,7 +30,7 @@ export function CopyText({ label, read }: { label: string; read: () => Promise<s
   return <button className="pa-copy-text" type="button" disabled={state === 'pending'} aria-live="polite"
     onClick={event => void copy(event.currentTarget)} onBlur={() => setState(undefined)}>
     <Icon name={state === 'done' ? 'check' : 'copy'} size={14}/>
-    {state === 'done' ? '已复制' : state === 'failed' ? '复制失败，重试' : state === 'pending' ? '正在复制…' : label}
+    {state === 'done' ? '已复制' : state === 'failed' ? '重试复制' : state === 'pending' ? '正在复制…' : label}
   </button>;
 }
 
@@ -46,10 +46,10 @@ export function MaterialRow({ body, sources, decided, preview }: {
   return <article className="pa-material" data-disposition={status} data-delivery-body={body.version}>
     <div>
       <header>
-        {status && <b>{status === 'adopted' ? '本次采纳' : '原草案 · 未采用'}</b>}
+        {status && <b>{status === 'adopted' ? '已采纳' : '草案 · 未采用'}</b>}
         {!status && <b>{subjects.join('、') || '核对材料'}</b>}
         {sources.map(pin => <small key={pin.version} data-disposition={decided ? pin.disposition : undefined}>
-          {!status && decided && pin.disposition && <b>{pin.disposition === 'adopted' ? '本次采纳' : '原草案 · 未采用'}</b>}
+          {!status && decided && pin.disposition && <b>{pin.disposition === 'adopted' ? '已采纳' : '草案 · 未采用'}</b>}
           <Icon name="file" size={13}/>
           {[pin.label, lineLabel(pin.lines)].filter(Boolean).join(' · ')}</small>)}
       </header>
@@ -67,7 +67,7 @@ export function SourceExcerpts({ documents }: Pick<DeliveryView, 'documents'>) {
     doc.rows.length > 0 && doc.rows.length <= 80 &&
     doc.rows.every(row => !row.sheet && !row.page && !row.record && row.cells.length === 1) ?
     <section className="pa-source-excerpt" key={index}>
-      <header><Icon name="file" size={15}/><b title={doc.path}>{displayName(doc.path)}</b><small>{doc.reason ? '来源 · 只读' : '来源快照 · 只读'}</small></header>
+      <header><Icon name="file" size={15}/><b title={doc.path}>{displayName(doc.path)}</b><small>只读</small></header>
       {doc.reason && <small>{doc.reason}</small>}
       {doc.rows.map(row => <p key={row.row}><span>{row.row}</span>{row.cells[0]}</p>)}
     </section> : null);

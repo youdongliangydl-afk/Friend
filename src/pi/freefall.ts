@@ -1,23 +1,30 @@
 import { desktopFields } from './freefall-fields';
 export { FreefallConsent } from './freefall-consent';
-import { desktopSubject, desktopCalculation } from './freefall-plan';
+import { desktopSubject, desktopCalculation, desktopSavedAppend } from './freefall-plan';
 import { arithmeticButton } from './freefall-arithmetic';
 import { voiceSensitive, sceneActionText as actionText } from './personal-voice-contract';
 import { desktopIntent } from './freefall-intent';
 export { desktopIntent, explicitDesktopStop, stopDesktopIntent } from './freefall-intent';
 
 export const freefallRevision = '9c899c04a16f013cac4e5ec325580dcf4c4253e4';
-export const voiceDesktopTools = new Set(['mac_apps', 'mac_focus', 'mac_inspect', 'mac_input', 'mac_screenshot', 'mac_calculate', 'mac_note']);
+export const voiceDesktopTools = new Set(['mac_apps', 'mac_focus', 'mac_inspect', 'mac_input', 'mac_insert', 'mac_screenshot', 'mac_calculate', 'mac_note']);
 const protectedAction = '这一步涉及受保护内容或敏感操作，请本人核对并完成。完成后重新确认目标，不要重放。';
 const unsafe = /发送|外发|发布|提交|支付|转账|付款|删除|覆盖|替换|授权|登录|保存|确认|允许|安装|验证码|密码|清空|下单|购买|分享|上传|send|submit|delete|remove|overwrite|sign.?in|check.?out|pay|approve|allow|confirm|publish|save|buy|install|share|upload/iu;
+const systemIntent = /(?:命令行|终端|sudo|shell|密保|口令|密钥|助记词|验证码|密码|sign.?in|log.?in)/iu;
+const detailControl = /^(?:查看|打开)?(?:支付|付款|转账|登录)(?:详情|明细|记录|历史|说明)$|^(?:view )?(?:payment|sign in) (?:details|history)$/iu;
 
 export function allowedDesktopAction(input: string, name: string, args: Record<string, unknown>,
-                                     allowSensitive = false, screenPerception = false, perceptionRequest = false) {
+                                     allowSensitive = false, screenPerception = false, perceptionRequest = false,
+                                     automatic = false) {
   const observation = perceptionRequest && ['mac_apps', 'mac_inspect', 'mac_screenshot'].includes(name);
   if (!observation && !desktopIntent(input)) throw Error('只接受本人在当前主对话中明确提出的电脑操作。应用内导航直接在 Friend 完成。');
   const requested = actionText(input, allowSensitive);
   if ('allowSensitive' in args || 'screenPerception' in args || 'preauthorized' in args) throw Error('授权范围仅由本人设置。');
-  if (voiceSensitive(requested) || /(?:命令行|终端|sudo|shell|密保|口令|银行卡|信用卡|密钥|助记词|转款|清除|永久删除|checkout|sign in|buy now)/iu.test(requested))
+  // In automatic mode, the acted-on target and the native control determine
+  // risk. Ordinary quoted content can mention actions without invoking them.
+  const command = automatic ? requested.replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"/gu, '') : requested;
+  if (systemIntent.test(command) || (!automatic && (voiceSensitive(requested) ||
+      /银行卡|信用卡|转款|清除|永久删除|checkout|buy now/iu.test(command))))
     throw Error(protectedAction);
   const calculation = desktopCalculation(input);
   if (name === 'mac_calculate' && !calculation) throw Error('请核对要计算的项目、数字和运算。');
@@ -41,9 +48,11 @@ export function allowedDesktopAction(input: string, name: string, args: Record<s
     const general = /(?:操作|控制|操控)(?:电脑|鼠标|桌面)|用(?:鼠标|键盘|电脑|freefall)|computer use/iu.test(input);
     if (action !== 'bringToFront' && (typeof action !== 'string' || !Object.hasOwn(specific, action) ||
         (!specific[action].test(input) && !general && !fieldAction && !(action === 'click' && calculation)))) throw Error('这项动作超出本次用户指定的范围。');
-    if (action === 'type' && (typeof args.text !== 'string' || !args.text || !input.includes(args.text) || unsafe.test(args.text)))
+    if (action === 'type' && (typeof args.text !== 'string' || !args.text || !input.includes(args.text) ||
+        (automatic ? systemIntent.test(args.text) : unsafe.test(args.text))))
       throw Error('只允许输入本人本轮明确提供的非敏感文字。');
-    if (args.save === true || ['return', 'space', 'backspace', 'cmd+s'].includes(String(args.key)))
+    if ((args.save === true && !(automatic && name === 'mac_insert' && desktopSavedAppend(input)?.text === args.text)) ||
+        ['return', 'space', 'backspace', 'cmd+s'].includes(String(args.key)))
       throw Error(protectedAction);
   }
 }
@@ -59,9 +68,10 @@ export function requireFreefall(status: Record<string, unknown>) {
     throw Error('请本人在系统设置中为 Friend Computer Use 核对辅助功能、事件投递和输入监控权限，之后重新发起操作。');
 }
 
-export function safeDesktopControl(label: unknown, text: string, allowSensitive = false) {
-  if (typeof label !== 'string' || !label.trim() || unsafe.test(label)) return false;
-  if (voiceSensitive(actionText(text, allowSensitive))) return false;
+export function safeDesktopControl(label: unknown, text: string, allowSensitive = false, automatic = false) {
+  if (typeof label !== 'string' || !label.trim() ||
+      (unsafe.test(label) && !(automatic && allowSensitive && detailControl.test(label)))) return false;
+  if (!automatic && voiceSensitive(actionText(text, allowSensitive))) return false;
   const key = arithmeticButton(label);
   if (key) {
     const calculation = desktopCalculation(text);

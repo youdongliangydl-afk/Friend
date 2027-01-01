@@ -1,5 +1,5 @@
 import { noOutgoingEntryCode } from './companion-outgoing-privacy';
-import type { CompanionOutgoingKind } from './companion-outgoing-contract';
+import { outgoingEmail, type CompanionOutgoingDraft, type CompanionOutgoingKind } from './companion-outgoing-contract';
 
 // These intents can restrict tool use, open a local draft or cancel a preview.
 // None is a delivery command. A quoted/compound utterance is never a shortcut.
@@ -22,6 +22,58 @@ export function outgoingReviewIntent(input: string): 'review' | 'cancel' | undef
   if (/^(?:请|麻烦|先)?(?:取消(?:发送|外发|核对)|别发(?:送)?了?|不发(?:送)?了?|不用发(?:送)?了?|不要发(?:送)?了?)$/u.test(text)) return 'cancel';
   if (/^(?:好[的了]?|可以了)?(?:那就|那|现在|就|请|请你|帮我|麻烦你)?(?:再|重|重新)?(?:把)?(?:这(?:条|封|份)(?:消息|邮件|草稿)?|这(?:个|版))?(?:发(?:送)?(?:出去|出|一下|一遍|一次)?|寄出|确认发送|核对发送内容|打开(?:发送)?核对卡)(?:吧|啦)?$/u.test(text) ||
       /^(?:please)?send(?:it|this|now)?$/iu.test(text)) return 'review';
+}
+
+export function outgoingSendIntent(input: string) {
+  return outgoingReviewIntent(input) === 'review' && !/核对/u.test(utterance(input));
+}
+
+export type DirectOutgoing = { draft: CompanionOutgoingDraft; name?: string };
+
+const quotedBody = /“[^“”]*”|「[^「」]*」|"[^"]*"/gu;
+const dispatchConflicts = [
+  /(?:只|仅)(?:拟(?:稿)?|起草|写(?:好)?|预览|留草稿|存草稿|核对)|(?:留|留下|留个|保存|存成|保留|改成|改为)(?:一份)?草稿|(?:只|仅)(?:是|为)?草稿|草稿就行/u,
+  /(?:先|现在|暂时|暂且|以后)?\s*(?:不要|别|不用|不必|无需|不许|不可以|莫|勿|暂不|不)\s*(?:再|直接|马上|现在|急着|着急|立即|忙着)?\s*(?:点击|点)?(?:发(?:送|给|出)?|外发|投递|通知|转发|寄(?:出)?|用飞书|用邮箱|用邮件)/u,
+  /(?:取消|撤回|叫停|停止|中止|暂停)(?:这次|这条|这封)?\s*(?:发(?:送)?|外发|投递|通知|寄(?:出)?|用飞书|用邮箱|用邮件)|(?:等会儿|等一会儿|等下|等等|晚点|稍后)(?:再)?(?:发|投递|寄)|(?:到|等到|等|留到|改到|明天|后天|明早|下周|之后|以后)[^，,。！？!?；;\n]{0,16}(?:再|才)(?:发|投递|寄)/u,
+  /(?:发(?:送)?(?:前|之前)|寄出(?:前|之前))[^，,。！？!?；;\n]{0,12}(?:给我|让我|我先|我看|确认|核对)|先给我看|发给我先看/u,
+  /(?:等我|待我|经我)(?:先|看完|过目后|同意后|确认后)?\s*(?:确认|看(?:过|一下|一眼)?|同意|核对|过目)|我(?:先)?(?:确认|同意|核对|过目)(?:完|后)?\s*(?:再)?(?:发(?:送)?|外发|投递)/u,
+  /(?:等|待)?我(?:说|回复|点)(?:好|可以|允许|确认|同意|确定|头)\s*(?:后|了)?\s*(?:再|才)(?:发|投递|寄)/u,
+  /(?:还是|改(?:成|为)?|换(?:成|为)?|更正为)(?:再)?\s*(?:发给|发(?:送)?到|用飞书|用邮箱|用邮件|用电子邮件|发件人|收件人|收件地址)|(?:改用|换用|用)(?:另外|另一个|其他|别的)(?:账号|邮箱|渠道)/u,
+  /(?:收件人|发送对象|收件地址|发件人|发件地址|发件账号|发送渠道)\s*(?:改|换|变|待定|还没确定|不确定)|(?:条件|如果|要是|除非|是否|要不要|发给谁)/u,
+  /\b(?:do not send|don't send|cancel send(?:ing)?|draft only|only draft|before sending|wait for my confirmation|change the recipient|different account)\b/iu,
+];
+const unquotedDeliveryControls = /发|寄|投递|转交|转告|通知|草稿|拟稿|正文|审批|授权|过目|撤回|撤销|取消|停止|暂停|暂缓|收件|回信|改口|改成|改用|换成|先不|先别|先等|等我|让我|我说好|给我(?:看|检查|核对|确认|审)|再执行/u;
+
+export function outgoingDispatchConflict(text: string) {
+  const instructions = utterance(text).replace(quotedBody, '');
+  return dispatchConflicts.some(pattern => pattern.test(instructions));
+}
+
+function literalOutgoingBody(text: string) {
+  const body = text.trim();
+  const literal = /^(?:“([^“”]*)”|「([^「」]*)」|"([^"]*)")[。.!！]*$/u.exec(body);
+  if (literal) return literal[1] ?? literal[2] ?? literal[3];
+  if (!/[\r\n“”「」"]/u.test(body) && !unquotedDeliveryControls.test(body) && !outgoingDispatchConflict(body)) return body;
+}
+
+/** Literal, bounded owner input. Routing and body are never taken from a model or a source document. */
+export function directOutgoing(input: string): DirectOutgoing | 'blocked' | undefined {
+  const text = input.trim().replace(/^【语音转写】\s*/u, '');
+  const mail = /^(?:请|请帮我|帮我|麻烦你)?(?:用邮箱)?(?:给|向)\s*([^\s，,：:]+)\s*(?:发(?:送)?(?:一封|封)?邮件)[，,:：\s]*主题\s*[：:]\s*([^\r\n，,；;]{1,300})[，,；;\r\n]+\s*正文\s*[：:]\s*([\s\S]+)$/u.exec(text);
+  if (mail) {
+    const to = outgoingEmail(mail[1]);
+    const body = literalOutgoingBody(mail[3]);
+    if (!to || !body || outgoingDispatchConflict(text)) return 'blocked';
+    return { draft: { kind: 'mail', to, subject: mail[2].trim(), body } };
+  }
+  const lark = /^(?:请帮我|帮我|麻烦你|请)?(?:用飞书|在飞书上|发飞书)[，,\s]*(?:发给|给|告诉)\s*([\p{L}·]{1,16}?)(?:发(?:送)?(?:一条|条)?(?:消息)?|说)?\s*[：:]\s*(.+)$/u.exec(text);
+  if (lark) {
+    const body = literalOutgoingBody(lark[2]);
+    if (!body || /[和与或、]/u.test(lark[1]) || outgoingDispatchConflict(text)) return 'blocked';
+    return { draft: { kind: 'lark', to: '', body }, name: lark[1] };
+  }
+  if (/^(?:请帮我|帮我|麻烦你|请|只拟不发|先别|不要|暂时|先|别|不发){0,4}(?:用飞书|在飞书上|发飞书)[^；;\r\n]{1,80}[：:]/u.test(text) ||
+      /(?:发(?:送)?(?:一封|封)?邮件).{0,60}(?:主题|正文)\s*[：:]/u.test(text)) return 'blocked';
 }
 
 const draftRequest = /(?:拟|起草|草拟|写|准备|编辑|润色|回复|发一).{0,48}(?:消息|短信|邮件|飞书|邀请函|通知函|回信|信件)|(?:给|替|为).{1,32}(?:拟稿|起草|草拟)|(?:消息|邮件|回信).{0,24}(?:写一|起草|拟一|润色|改写)|^(?:帮我|请|麻烦)*(?:用飞书|在飞书上?)\s*(?:告诉|发给|发消息给|转告|问问|通知)|只拟不发|\b(?:draft|write|compose)\b.{0,48}\b(?:e-?mail|message|reply)\b/iu;
@@ -47,6 +99,7 @@ const desktopStep = /(?:记(?:到|入|在|进|下)|写(?:到|入|在|进)|追加
 export function outgoingDraftTurn(input: string): 'draft' | 'revise' | undefined {
   const text = utterance(input);
   if (discussion.test(text) || !text || outgoingReviewIntent(text)) return;
+  if (directOutgoing(input)) return 'draft';
   if (changesRecipient(text) || changedOutgoingChannel(text) || shortRevision.test(text) || timeRevision.test(text) || noOutgoingEntryCode(text)) return 'revise';
   if (draftRequest.test(text) && /(?:起草|草拟|拟(?:稿|消息|一|封|条)|写(?:封|一封|一条))/u.test(text)) return 'draft';
   if (revision.test(text)) return 'revise';

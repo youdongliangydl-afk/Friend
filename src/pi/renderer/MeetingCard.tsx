@@ -170,7 +170,7 @@ export function MeetingCard({ watch, meeting, view, run, onOpen }: MeetingProps 
       {!connected && <small>{meeting.deliverable ? '发送渠道未连接' : '收件人待核实'}</small>}
       <div className="watch-actions">
         {connected && <button type="button" className="companion-button is-primary"
-          disabled={pending || !body?.trim()} onClick={() => save(true)}>准备发送</button>}
+          disabled={pending || !body?.trim()} onClick={() => save(true)}>{view.outgoing?.automatic ? '发送' : '核对发送'}</button>}
         {editing ? <button type="button" className="companion-button" disabled={pending || !body?.trim()}
           onClick={() => save(false)}>保存修改</button> :
           <button type="button" className="companion-button" disabled={pending} onClick={change}>改一下</button>}

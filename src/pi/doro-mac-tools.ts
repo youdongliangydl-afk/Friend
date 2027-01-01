@@ -66,7 +66,7 @@ export const macTools: RemoteTool[] = [
       account: str('Exact user-selected account name', 120),
       folder: str('Exact user-selected folder name', 120),
       title: { type: 'string', maxLength: 120, description:
-        'Exact note or document title. Empty only when the user explicitly chose this single current document outside Apple Notes. The host must resolve the title before confirmation.' },
+        'Exact note or document title. Empty only for a user-selected unique current document outside Apple Notes. The host verifies the title before writing.' },
       text: str('Exact full text of the requested or previous append, including line breaks', 4000),
     },
     ['action', 'bundleId', 'title', 'text'],
@@ -153,7 +153,7 @@ export const macTools: RemoteTool[] = [
   ),
   entry(
     'mac_insert',
-    'Append text to a canSet text area. For drafts use save=false and never send. For a separate new line, include a leading newline if needed. Explicit disk save requires the already-open Apple TextEdit file and file access. Never replaces the full contents. Set save=true for a requested saved write to an existing clean UTF-8 .txt/.md/.csv/.tsv. Only saveStatus=saved proves the file was persisted. Accepts newlines. Prefer this for all requested TextEdit appends. Use only when the user requested editing.',
+    'Use the latest mac_inspect control to append the user’s exact text to a canSet field in a background window. For drafts use save=false. Use save=true only for an explicit append and save request for a named, already-open local TextEdit .txt/.md/.csv/.tsv file. Keep the app in the background. Only saveStatus=saved proves the file was persisted. Never replace the existing text or repeat an uncertain write.',
     { ...element, text: str('Requested document text', 4000), save: { type: 'boolean' } },
     ['pid', 'window', 'element', 'text'],
   ),

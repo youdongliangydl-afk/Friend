@@ -9,7 +9,7 @@ import { effectSpec, effectDigest } from './tool-effect-contract';
 import type { PersonalDecisionService } from './personal-decision-service';
 import { safeReadTargetPath, type Pending } from './shared';
 
-const stale = '文件或授权已变化，请重新核对。';
+const stale = '文件或授权已变化。';
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 const maxBytes = 2 * 1024 * 1024;
 
@@ -72,9 +72,16 @@ type TrashContext = {
   allowed(session: string, path: string): boolean;
   trash(absolute: string): Promise<void>;
 };
+type TrashCandidate = { row: CopyRow; current(): boolean; valid(): void };
+
+export function requestsAutomaticCopyCleanup(input: string) {
+  const text = input.normalize('NFKC').trim().replace(/^【语音转写】\s*/u, '').replace(/[\s。.!！]+$/u, '');
+  return /^(?:请你?|帮我|麻烦(?:你)?)?\s*(?:把|将)?(?:这份|这个|那个|唯一的)?(?:旧副本|之前的副本)(?:移到|移入|移进|移动到|放到|放入|放进)(?:本机)?废纸篓(?:吧)?$/u.test(text);
+}
 
 export function requestsCopyCleanup(text: string) {
   // This admits a local review only. No wording is itself an approval.
+  if (requestsAutomaticCopyCleanup(text)) return true;
   if (/不|别|勿|暂缓|取消|永久|彻底|清空|能否|是否|怎么|如何|[?？]|原件|原文件|共享|最新/u.test(text)) return false;
   return /清理/u.test(text) || (/移走|删掉|删除|移到.{0,3}废纸篓/u.test(text) &&
     /旧|副本|早期|以前|上次/u.test(text));
@@ -89,7 +96,12 @@ export class PersonalFileCopies {
       original TEXT NOT NULL, path TEXT NOT NULL, identity TEXT NOT NULL, hash TEXT NOT NULL,
       state TEXT NOT NULL CHECK(state IN ('saved','moving','trashed'))
     ) STRICT;
-    CREATE INDEX IF NOT EXISTS pi_copy_source ON pi_personal_copies(owner,workspace,original);`);
+    CREATE INDEX IF NOT EXISTS pi_copy_source ON pi_personal_copies(owner,workspace,original);
+    CREATE TABLE IF NOT EXISTS pi_personal_copy_cleanup(
+      owner TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+      request TEXT NOT NULL,
+      PRIMARY KEY (owner, request)
+    ) STRICT;`);
   }
 
   async save(source: Source, request: Pending, review: PersonalFileReview, allowed: () => boolean,
@@ -135,18 +147,18 @@ export class PersonalFileCopies {
       if (!identity || hash !== proposal.afterHash || receipt.kind !== 'recorded') throw Error(stale);
       this.db.prepare("INSERT INTO pi_personal_copies VALUES(?,?,?,?,?,?,?,?,'saved')")
         .run(id,owner,session,workspace,review.path,destination,identity,hash);
-      return '已另存至 ' + join(workspace,destination) + '，原文件未改动。';
+      return '已另存至 ' + join(workspace,destination);
     } catch (error) {
       const notApplied = !started || error instanceof FileWriteNotApplied;
       if (!finished) finish(notApplied ? 'conflict' : 'unknown', notApplied || undefined);
-      if (notApplied) throw Error('文件、位置或授权已变化，未另存。请重新核对。');
+      if (notApplied) throw Error('文件、位置或授权已变化，未另存。');
       // The exclusive publication may already have happened. Retire the overwrite request, never retry.
-      return '无法确认是否已另存，请核对 ' + join(workspace,destination) + '。未覆盖原文件。';
+      return '另存结果待核实 · ' + join(workspace,destination);
     }
   }
 
-  offerTrash(service: PersonalDecisionService, context: TrashContext) {
-    const { owner, workspace, request, localRoot, matterId } = context;
+  private trashPlan(context: TrashContext) {
+    const { owner, workspace, localRoot } = context;
     const files = new WorkspaceFiles(workspace, { canonicalRoot:true });
     const valid = (item: CopyRow) => {
       if (!workspace.startsWith(localRoot + sep) || /[\p{Cc}\p{Cf}\p{Zp}\p{Zl}]/u.test(workspace) ||
@@ -164,7 +176,7 @@ export class PersonalFileCopies {
     const latest = new Map<string,CopyRow>();
     const choices: {id:string; label:string; detail:string}[] = [];
     const previews: Record<string,string> = {};
-    const candidates = new Map<string, { row:CopyRow; current:() => boolean }>();
+    const candidates = new Map<string, TrashCandidate>();
     for (const row of rows) {
       const newer = latest.get(row.original);
       if (!newer) { latest.set(row.original,row); continue; }
@@ -184,7 +196,7 @@ export class PersonalFileCopies {
         if (choices.length > 64) break;
         const text = snapshot.bytes.toString('utf8');
         previews[id] = text.length > 1600 ? text.slice(0,1600) + '…' : text;
-        candidates.set(id,{row,current:() => {
+        candidates.set(id,{row,valid:() => { valid(row); },current:() => {
           try {
             valid(row);
             valid(newer);
@@ -195,43 +207,73 @@ export class PersonalFileCopies {
         }});
       } catch { /* An unverifiable version never becomes a cleanup candidate. */ }
     }
-    if (!choices.length) throw Error('没有可确认的本机旧副本。未移走文件。');
-    if (choices.length > 64) throw Error('旧副本较多，请先缩小范围。未移走文件。');
+    if (!choices.length) throw Error('没有可移到废纸篓的旧副本。');
+    if (choices.length > 64) throw Error('旧副本超过 64 份，请缩小范围。');
+    const move = async (candidate: TrashCandidate) => {
+      const { row } = candidate;
+      const absolute = join(workspace,row.path);
+      if (!candidate.current() ||
+          files.readVersionedSnapshot(row.path,maxBytes,{identityHash:row.identity}).hash !== row.hash ||
+          !candidate.current()) throw Error(stale);
+      // Claim once before invoking the OS. Interrupted moves never become replayable on restart.
+      if (!this.db.prepare("UPDATE pi_personal_copies SET state='moving' WHERE id=? AND state='saved'").run(row.id).changes)
+        throw Error(stale);
+      try {
+        await context.trash(absolute);
+        if (lstatSync(absolute,{throwIfNoEntry:false})) throw Error(stale);
+        this.db.prepare("UPDATE pi_personal_copies SET state='trashed' WHERE id=?").run(row.id);
+        return { status:'moved' as const, message:'已移到本机废纸篓 · ' + absolute };
+      } catch {
+        try {
+          candidate.valid();
+          this.db.prepare("UPDATE pi_personal_copies SET state='saved' WHERE id=? AND state='moving'").run(row.id);
+          return { status:'failed' as const, message:'移到废纸篓失败 · ' + absolute };
+        } catch {
+          // Outcome unknown. Never permanently delete or issue another move.
+          return { status:'unknown' as const, message:'结果待核实 · 原位置和废纸篓' };
+        }
+      }
+    };
+    return { choices, previews, candidates, move };
+  }
+
+  private publishTrash(service: PersonalDecisionService, context: TrashContext,
+    { choices, previews, candidates, move }: ReturnType<PersonalFileCopies['trashPlan']>) {
+    const { owner, request, matterId } = context;
     let message = '';
     const ticket = service.publish({
       ownerId:owner, matterId, key:'trash-copy:' + request,
-      title:choices.length === 1 ? '只移走这个旧副本？' : '要移走哪个旧副本？',
-      detail:'原文件和最新副本都会保留。选中的旧副本将移到本机废纸篓，清空前可以还原。',
+      title:choices.length === 1 ? '移到废纸篓' : '选择旧副本',
+      detail:'本机废纸篓 · 可恢复',
       choices, allowReject:true, impact:() => ({kind:'trash',blockedSteps:[],trashPreviews:previews}),
       current:() => [...candidates.values()].every(candidate => candidate.current()),
       receipt:() => message,
       resolve:async response => {
-        if (response.kind === 'reject') { message = '已取消，文件未改动。'; return; }
+        if (response.kind === 'reject') { message = '已取消'; return; }
         const candidate = response.kind === 'choice' && candidates.get(response.choiceId);
-        if (!candidate || !candidate.current()) throw Error(stale);
-        const { row } = candidate;
-        const absolute = join(workspace,row.path);
-        if (files.readVersionedSnapshot(row.path,maxBytes,{identityHash:row.identity}).hash !== row.hash ||
-            !candidate.current()) throw Error(stale);
-        // Claim once before invoking the OS. Interrupted moves never become replayable on restart.
-        if (!this.db.prepare("UPDATE pi_personal_copies SET state='moving' WHERE id=? AND state='saved'").run(row.id).changes)
-          throw Error(stale);
-        try {
-          await context.trash(absolute);
-          if (lstatSync(absolute,{throwIfNoEntry:false})) throw Error(stale);
-          this.db.prepare("UPDATE pi_personal_copies SET state='trashed' WHERE id=?").run(row.id);
-          message = '已将 ' + absolute + ' 移到本机废纸篓，清空前可以还原。';
-        } catch {
-          message = '未能确认移到废纸篓，已停止。请核对原位置和本机废纸篓。';
-          try {
-            valid(row);
-            this.db.prepare("UPDATE pi_personal_copies SET state='saved' WHERE id=? AND state='moving'").run(row.id);
-            message = '无法移到本机废纸篓，旧副本仍在原位置。';
-          } catch { /* Outcome unknown. Never permanently delete or issue another move. */ }
-        }
+        if (!candidate) throw Error(stale);
+        message = (await move(candidate)).message;
       },
     });
-    if (!ticket) throw Error('这次核对已结束或已失效，未再次操作。');
-    return { status:'waitingForUser', count:choices.length };
+    if (!ticket) throw Error('这次核对已结束或已失效。');
+    return { status:'waitingForUser' as const, count:choices.length };
+  }
+
+  offerTrash(service: PersonalDecisionService, context: TrashContext) {
+    return this.publishTrash(service,context,this.trashPlan(context));
+  }
+
+  async cleanup(service: PersonalDecisionService, context: TrashContext,
+    automatic: (session: string, path: string) => boolean) {
+    const { owner, request } = context;
+    if (this.db.prepare('SELECT 1 FROM pi_personal_copy_cleanup WHERE owner=? AND request=?').get(owner,request))
+      throw Error('这次清理已受理。');
+    const plan = this.trashPlan(context);
+    // Claim the request as well as the file. A retry cannot select a different copy.
+    if (!this.db.prepare('INSERT OR IGNORE INTO pi_personal_copy_cleanup VALUES(?,?)').run(owner,request).changes)
+      throw Error('这次清理已受理。');
+    const candidate = plan.choices.length === 1 && plan.candidates.get(plan.choices[0].id);
+    if (candidate && automatic(candidate.row.session,candidate.row.path)) return plan.move(candidate);
+    return this.publishTrash(service,context,plan);
   }
 }

@@ -57,22 +57,22 @@ const mailChoices: Choice<'mail'>[] = [
 ];
 const foregroundIssueLabels: Record<ForegroundIssue, string> = {
   permission: '前台已停止 · 系统权限不足',
-  locked: '前台已停止 · 桌面已锁定或不可用',
+  locked: '前台已停止 · 桌面不可用',
   changed: '前台已停止 · 目标窗口已变化',
   expired: '前台已停止 · 操作超时',
-  unavailable: '前台已停止 · 状态无法核实',
+  unavailable: '前台已停止 · 结果未知',
   stopped: '前台已停止',
-  restarted: '上次前台操作随应用退出而停止',
+  restarted: '前台已停止 · 应用重启',
 };
 
-function macStateLabel(state: MacState) {
+function macStateLabel(state: MacState, off: boolean) {
   if (state.paused) return '电脑操作已暂停';
   switch (state.foregroundState) {
     case 'preparing': return '正在核对前台窗口';
-    case 'waiting': return '已让出前台，等待空闲';
-    case 'active': return '正在使用前台';
+    case 'waiting': return '等待前台空闲';
+    case 'active': return '前台操作中';
     case 'blocked': return foregroundIssueLabels[state.foregroundActivity?.issue ?? 'unavailable'];
-    default: return computerCapabilities(state).off ? '全部关闭' : '设置实时生效';
+    default: return off ? '全部关闭' : undefined;
   }
 }
 
@@ -197,14 +197,14 @@ function Switch({
 }
 
 function Row({ title, description, children }: {
-  title?: string; description: ReactNode; children: ReactNode;
+  title?: string; description?: ReactNode; children?: ReactNode;
 }) {
   return (
     <div className="doro-mac-row" data-pref-anchor={title}>
-      <div className="doro-mac-description">
+      {(title || description) && <div className="doro-mac-description">
         {title && <h4>{title}</h4>}
-        <p>{description}</p>
-      </div>
+        {description && <p>{description}</p>}
+      </div>}
       {children}
     </div>
   );
@@ -234,7 +234,7 @@ function DesktopPermissions({ state, info, pending, save, onOpenModel, onOpenSys
           <Switch label="屏幕感知" description={screenText} checked={screen} disabled={screenBusy}
             onChange={() => save({ screenPerception: !screen })} />
         </header>
-        <p id={screenText}>可查看局部、窗口或屏幕画面。已授权范围内无需逐次确认。</p>
+        <p id={screenText}>局部画面、窗口、屏幕</p>
         <div className="mac-task-status">
           <span role="status" data-active={info.screenReady}>
             {info.screenStatus}
@@ -251,10 +251,10 @@ function DesktopPermissions({ state, info, pending, save, onOpenModel, onOpenSys
           <Switch label="允许操作敏感场景" description={sensitiveText} checked={sensitive} disabled={sensitiveBusy}
             onChange={() => save({ allowSensitive: !sensitive })} />
         </header>
-        <p id={sensitiveText}>允许在当前任务的授权范围内继续操作敏感场景。</p>
+        <p id={sensitiveText}>仅限当前任务范围</p>
         <div className="mac-task-status">
           <span role="status" data-active={sensitive && !state.paused}>
-            {sensitive ? state.paused ? '已开启 · 暂停中' : '已开启 · 仅限有效任务' : '遇到敏感场景暂停'}
+            {sensitive ? state.paused ? '暂停中' : '已授权' : '遇到敏感场景暂停'}
           </span>
         </div>
       </section>
@@ -265,7 +265,6 @@ function DesktopPermissions({ state, info, pending, save, onOpenModel, onOpenSys
         <div><strong>系统权限</strong><span>{info.system}</span>
           {onOpenSystem && <button type="button" onClick={onOpenSystem}>查看系统权限</button>}
         </div>
-        <p>屏幕查看和控制独立授权。外发前需确认对象和内容。</p>
       </div>
     </div>
   );
@@ -303,6 +302,7 @@ export function MacComputerHeading({ state, overview, busy, pending, toggle, ope
   open: () => void;
 }) {
   const info = state && computerCapabilities(state);
+  const label = state && info && macStateLabel(state,info.off);
   return (
     <header className="doro-mac-heading ff-header" data-overview={overview || undefined}
       data-pref-anchor="电脑操作">
@@ -310,11 +310,10 @@ export function MacComputerHeading({ state, overview, busy, pending, toggle, ope
         <div>
           <MacSettingsIcon label="电脑操作" />
           <h3 id="doro-mac-heading">{perceptionOnly ? '电脑感知与操作' : '电脑操作'}</h3>
-          {state && <span className={'doro-mac-state' + (state.paused ? ' is-paused' : '')}>
-            {macStateLabel(state)}
+          {state && label && <span className={'doro-mac-state' + (state.paused ? ' is-paused' : '')}>
+            {label}
           </span>}
         </div>
-        {info && state?.paused && !overview && <p>{info.preferences}</p>}
       </div>
       {info && state && (overview ? (
         <button type="button" className="mac-open-settings" onClick={open}>查看设置</button>
@@ -407,7 +406,7 @@ export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSe
         if (request.action === 'save' && request.patch &&
             ('screenPerception' in request.patch || 'allowSensitive' in request.patch)) {
           setState(null);
-          setError('暂时无法核对权限更改，请重新读取设置。');
+          setError('权限状态未知');
           return;
         }
         setError(errorMessage(reason));
@@ -465,9 +464,10 @@ export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSe
   const overview = !perceptionOnly && expanded === '电脑操作' && !!info?.off && !state?.paused && !state?.freefallSession &&
     !state?.foregroundState;
   const missing = info?.missing.split(' · ').filter(Boolean) ?? [];
-  const permissionStatus = accessNeeded ? '需要辅助功能权限' : inputAccessNeeded ? '需要输入监控权限' :
-    screenAccessNeeded ? '需要录屏权限' : missing.length > 1 ? `${missing.length} 项待核对` :
+  const permissionStatus = accessNeeded ? '辅助功能未授权' : inputAccessNeeded ? '输入监控未授权' :
+    screenAccessNeeded ? '录屏未授权' : missing.length > 1 ? `${missing.length} 项待核对` :
     missing[0] ?? '已就绪';
+  const permissionDetails = missing.filter(item=>item!==permissionStatus).join(' · ');
 
   return (
     <section className="doro-mac-settings mac-preferences" aria-labelledby="doro-mac-heading" aria-busy={busy}>
@@ -475,7 +475,7 @@ export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSe
         toggle={() => state?.paused ? save({}) : void run('halt')} open={() => select(undefined)} />
       {!state ? (
         <div className="doro-mac-loading" role="status">
-          <span>{error ? retry ? '暂时无法读取设置' : error : '正在读取电脑操作设置…'}</span>
+          <span>{error ? retry ? '设置读取失败' : error : '正在读取设置…'}</span>
           {error && (
             <button type="button" className="pi-button" disabled={busy} onClick={() => void run('read')}>
               <Icon name="refresh" size={15} />
@@ -493,27 +493,26 @@ export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSe
             {!perceptionOnly && <>
             <MacOption title="当前窗口" navigation={navigation}
               value={{ off: '关闭', read: '读取', interact: '操作' }[policy.control]}>
-              <Row description="允许操作后可点按、滚动、拖动和输入。切回目标应用即停止。">
+              <Row description="操作含点按、滚动、拖动、输入">
                 <ChoiceGroup label="当前窗口操作" value={policy.control} choices={controlChoices}
                   disabled={busy} onChange={(control) => save({ control })}/>
               </Row>
             </MacOption>
             <MacOption title="Freefall 前台操作" navigation={navigation} value={policy.foreground ? '开启' : '关闭'}>
-              <Row description={state.freefallReady !== true ? '原生组件未就绪，请检查 Friend 版本并刷新权限。' :
-                  '同时允许后台操作。首次需确认目标和范围，接手键鼠即停止。'}>
+              <Row description={state.freefallReady !== true ? '电脑控制组件未就绪' : '同时开启窗口操作'}>
                 <Switch label="Freefall 前台操作" checked={policy.foreground === true}
                   disabled={busy || (!policy.foreground && state.freefallReady !== true)}
                   onChange={() => save(policy.foreground ? { foreground: false } : { control: 'interact', foreground: true })}/>
               </Row>
             </MacOption>
             <MacOption title="当前窗口截图" navigation={navigation} value={policy.visual ? '开启' : '关闭'}>
-              <Row description="需允许读取窗口。按本轮请求将截图交给已授权的对话模型。">
+              <Row description="按请求分享给已授权模型">
                 <Switch label="当前窗口截图" checked={policy.visual} disabled={busy} onChange={() => save({ visual: !policy.visual })}/>
               </Row>
             </MacOption>
             {state.sharedDesktop !== undefined && (
               <MacOption title="共享桌面" navigation={navigation} value={state.sharedDesktop ? '开启' : '关闭'}>
-                <Row description="新建的完整授权会话及其子任务可依次操作后台应用。关闭即撤销。">
+                <Row description="新建自动执行会话及其子任务">
                   <Switch label="共享桌面" checked={state.sharedDesktop}
                     disabled={busy || (!state.sharedDesktop && (state.paused || state.policy.control !== 'interact'))}
                     onChange={() => void run(state.sharedDesktop ? 'unshareDesktop' : 'shareDesktop')}/>
@@ -523,10 +522,7 @@ export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSe
             <div className="ff-system">
               <MacOption title="系统权限" navigation={navigation} value={permissionStatus} warning={!!info.missing}>
                 <div className="ff-system-actions-panel">
-                  <div className="ff-system-copy">
-                    <span role="status" data-ready={!info.missing}>{info.missing || '辅助功能、输入监控与键鼠事件可用'}</span>
-                    <p>请在「隐私与安全性」核对 Friend Computer Use，再刷新权限。</p>
-                  </div>
+                  {permissionDetails && <div className="ff-system-copy" role="status">{permissionDetails}</div>}
                   <div className="ff-system-actions">
                     <button className="pi-button" type="button" onClick={() => void run('reveal')} disabled={busy}>
                       <Glyph name="folder" size={15}/>在访达中显示待授权应用
@@ -547,7 +543,6 @@ export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSe
                 </div>
               </MacOption>
             </div>
-            {!info.off && !state.paused && <p className="doro-mac-intro">{info.ability}</p>}
             </>}
           </div>}
           {!perceptionOnly && <div className="doro-mac-list mac-other-options">
@@ -573,19 +568,19 @@ export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSe
                 </button>
               </div>
             )}
-            <MacOption title="消息感知" navigation={navigation} value={legacyChats.length ? '升级后已停用' : '已停用'}>
-              <Row description="旧版角标感知已停用。">
+            <MacOption title="消息感知" navigation={navigation} value="已停用">
+              {(onOpenSources || !legacyChats.length) && <Row description={!onOpenSources ? '无旧授权' : undefined}>
                 {onOpenSources && <button className="pi-button" type="button" disabled={busy} onClick={onOpenSources}>
                   前往应用与服务
                 </button>}
-              </Row>
-              {chatSources.map((source) => {
+              </Row>}
+              {legacyChats.map((source) => {
                 const authorized = state.chatSignals?.[source]?.enabled === true;
                 const binding = state.triggers?.[source];
                 const revoking = activePending?.action === 'watchChat' && activePending.source === source;
                 return (
                   <div key={source}>
-                    <Row title={chatMeta[source]} description={authorized ? '旧授权可撤销。' : '无旧角标授权。'}>
+                    <Row title={chatMeta[source]}>
                       {authorized && (
                         <button className="pi-button" type="button" disabled={busy}
                           aria-label={'撤销' + chatMeta[source] + '旧角标授权'}
@@ -603,7 +598,7 @@ export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSe
             <MacOption title="Apple 邮件" navigation={navigation}
               value={{ off: '关闭', read: '读取', draft: '拟草稿' }[policy.mail]}>
               <Row
-                description="仅按你的请求读取邮件标题和发件人，或新建待发送草稿。"
+                description="读取邮件标题和发件人"
               >
                 <ChoiceGroup
                   label="Apple 邮件"
@@ -615,21 +610,15 @@ export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSe
               </Row>
             </MacOption>
             <MacOption title="目录动态摘要" navigation={navigation}
-              value={legacyFolder || folderTrigger?.linked ? '升级后已停用' : '已停用'}>
-              <Row
-                description={
-                  <>
-                    目录动态摘要已停用。
-                    {state.folder && <span>旧目录：{state.folder}</span>}
-                  </>
-                }
-              >
+              value="已停用">
+              {(state.folder || onOpenSources || (!legacyFolder && !folderTrigger?.linked)) && <Row
+                description={state.folder || (!onOpenSources ? '无旧连接' : undefined)}>
                 {onOpenSources && <button className="pi-button" type="button" disabled={busy} onClick={onOpenSources}>
                   前往应用与服务
                 </button>}
-              </Row>
+              </Row>}
               {legacyFolder && (
-                <Row description="解除旧目录连接">
+                <Row description={state.folderError}>
                   <button type="button" className="pi-button doro-mac-folder-action" disabled={busy}
                     onClick={() => void run('disconnectFolder')}>
                     {activePending?.action === 'disconnectFolder' ? '正在解除…' : '解除连接'}
@@ -646,14 +635,7 @@ export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSe
       ) : null}
       {error && state && (
         <div className="doro-mac-error" role="alert">
-          <span>
-            {error}{' '}
-            {retry?.request.action === 'installVoice'
-              ? '语音模型安装未完成。'
-              : retry?.request.action === 'linkTask'
-                ? '联动未更改。'
-                : '设置未更改。'}
-          </span>
+          <span>{error}</span>
           {retry && retryReady && (
             <button type="button" disabled={busy} onClick={retryNow}>
               {retryLabel(retry)}
@@ -682,11 +664,10 @@ function LegacyWatchLink({ source, binding, busy, pending, onUnlink }: {
     <div className="doro-mac-watch" role="group" aria-label={label + '（已停用）'}>
       <div className="doro-mac-watch-head">
         <span className="doro-mac-watch-title">旧联动任务</span>
-        <span className="doro-mac-watch-badge">升级后已停用</span>
       </div>
       <div className="doro-mac-watch-linked">
         <div>
-          <strong>{choice?.title || linked.taskId}</strong>
+          <strong>{choice?.title || '旧任务'}</strong>
           {choice?.schedule && <span className="doro-mac-watch-schedule">原定时：{choice.schedule}</span>}
         </div>
         <button type="button" className="pi-button doro-mac-watch-unlink"

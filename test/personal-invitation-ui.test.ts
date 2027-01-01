@@ -185,7 +185,7 @@ test('invitation choices post one versioned command, preserve the draft on failu
   await original.waitFor();
   await page.getByRole('button', { name: '核对日历' }).click();
   await original.waitFor({ state: 'hidden' });
-  assert.equal(await page.getByRole('alert').textContent(), '暂时无法核对日历');
+  assert.equal(await page.getByRole('alert').textContent(), '日历读取失败');
   await page.getByRole('button', { name: '先不查' }).click();
   await page.getByText('草稿已保留').waitFor();
   assert.equal(await page.getByRole('button', { name: '现有外发核对' }).count(), 0);

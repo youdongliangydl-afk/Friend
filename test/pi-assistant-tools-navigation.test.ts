@@ -113,7 +113,7 @@ test('Overview precedes advanced controls. Pause and resume are next to the titl
   assert.match(screen, /电脑感知与操作.*全部关闭.*暂停电脑操作/);
   assert.doesNotMatch(screen, /两项权限独立设置|默认都关闭/);
   const paused = { ...state, paused: true };
-  assert.match(render(h(MacComputerHeading, { ...common, state: paused, overview: false })), /电脑操作已暂停.*?窗口操作、前台操作和截图均关闭.*?解除暂停/);
+  assert.match(render(h(MacComputerHeading, { ...common, state: paused, overview: false })), /电脑操作已暂停.*?解除暂停/);
   assert.match(render(h(MacComputerHeading, { ...common, overview: false,
     state: { ...paused, policy: { ...paused.policy, control: 'read' } } })), /恢复电脑操作/);
   for (const title of ['当前窗口', '当前窗口截图']) {

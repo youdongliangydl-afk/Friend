@@ -4,8 +4,9 @@ import type { EndpointEvent } from './continuous-audio-endpoint';
 import { openContinuousVoice, openVoiceDecoder } from './doro-native';
 
 export type ContinuousAudioEvent =
-  | EndpointEvent
-  | { type: 'speaking'; active: boolean }
+  | Exclude<EndpointEvent,{type:'final'}>
+  | { type: 'final'; id: string; text: string; approvalSafe?: boolean }
+  | { type: 'speaking'; active: boolean; completed?: boolean }
   | { type: 'error'; message: string }
   | { type: 'ended' };
 
@@ -97,7 +98,8 @@ type Call = {
   permissionDenied?: boolean;
   micClosed?: boolean;
   speech?: boolean;
-  playback?: { id: number; reference: string; timer: NodeJS.Timeout; active: boolean };
+  playback?: { id: number; reference: string; timer: NodeJS.Timeout; active: boolean; approval: boolean };
+  approvalPlayback?: { id: number; reference: string };
   decay?: { reference:string; until:number };
   echo?: string;
 };
@@ -161,9 +163,9 @@ export class ContinuousAudio {
         call.ready();
         return;
       }
-      const marker=/^friend:(speaking|spoken):(\d+)$/u.exec(value);
+      const marker=/^friend:(speaking|spoken|playback-failed):(\d+)$/u.exec(value);
       if (!marker || call.state!=='live' || !call.playback || call.playback.id!==Number(marker[2])) return;
-      if (marker[1]==='spoken') this.endPlayback(call,false);
+      if (marker[1]!=='speaking') this.endPlayback(call,marker[1]==='spoken' && call.playback.active ? 'completed' : 'failed');
       else if (!call.playback.active) {
         call.playback.active=true;
         this.emit({type:'speaking',active:true});
@@ -213,7 +215,7 @@ export class ContinuousAudio {
       call.echo = call.playback?.active ? call.playback.reference :
         call.decay && call.decay.until >= performance.now() ? call.decay.reference : undefined;
       if (live) {
-        this.stopSpeaking();
+        if (call.playback) this.endPlayback(call,'interrupted');
         if (call===this.call) this.emit({type:'speech'});
       }
       return;
@@ -229,17 +231,22 @@ export class ContinuousAudio {
     call.echo=undefined;
     if (event.type==='final' && typeof event.id==='string' && event.id && typeof event.text==='string' &&
         event.text.trim() && !residual(event.text,reference ?? '')) {
-      this.emit({type:'final',id:event.id,text:event.text});
+      const capture = event.capture;
+      const age = Date.now() - (capture?.endMs ?? 0);
+      const approval = call.approvalPlayback;
+      const approvalSafe = live && !call.playback && !reference && capture && approval &&
+        capture.playbackId === approval.id && age >= -50 && age <= 2_000 && !residual(event.text,approval.reference);
+      this.emit({type:'final',id:event.id,text:event.text,...(approvalSafe && {approvalSafe:true})});
     } else if (live) this.emit({type:'silence'});
   }
 
-  speak(text:string):void {
+  speak(text:string,approval = false):void {
     const call=this.call;
     if (!call?.mic || call.state!=='live' || call.speech || !text.trim()) return;
     this.stopSpeaking();
     if (this.call!==call) return;
     if (call.captionsOnly || text.length>1800 || text.includes('\0')) {
-      this.emit({type:'speaking',active:false});
+      this.emit({type:'speaking',active:false,completed:false});
       return;
     }
     const id=++this.sequence;
@@ -247,23 +254,28 @@ export class ContinuousAudio {
       if (this.call===call && call.playback?.id===id) this.stopSpeaking();
     },Math.min(180_000,10_000+text.length*600));
     timer.unref();
-    call.playback={id,reference:normalize(text),timer,active:false};
+    call.playback={id,reference:normalize(text),timer,active:false,approval};
     // Text travels only over the child's private pipe, never in process argv.
-    call.mic.stdin.write('speak '+id+' '+Buffer.from(text,'utf8').toString('base64')+'\n');
+    call.mic.stdin.write('speak '+id+' '+Buffer.from(text,'utf8').toString('base64')+(approval?' approval':'')+'\n');
   }
 
-  private endPlayback(call:Call,interrupt:boolean) {
+  private endPlayback(call:Call,outcome:'completed'|'failed'|'interrupted') {
     const playing=call.playback;
     if (!playing) return;
     clearTimeout(playing.timer);
     call.playback=undefined;
     if (playing.active) call.decay={reference:playing.reference,until:performance.now()+650};
-    if (interrupt && call.mic?.stdin.writable) call.mic.stdin.write('silence\n');
-    if (call.state==='live') this.emit({type:'speaking',active:false});
+    const completed = outcome==='completed';
+    call.approvalPlayback = completed && playing.approval ? {id:playing.id,reference:playing.reference} : undefined;
+    if (outcome==='interrupted' && call.mic?.stdin.writable) call.mic.stdin.write('silence\n');
+    if (call.state==='live') this.emit({type:'speaking',active:false,completed});
   }
 
   stopSpeaking():void {
-    if (this.call) this.endPlayback(this.call,true);
+    if (!this.call) return;
+    if (this.call.approvalPlayback !== undefined && this.call.mic?.stdin.writable) this.call.mic.stdin.write('silence\n');
+    this.call.approvalPlayback=undefined;
+    this.endPlayback(this.call,'interrupted');
   }
 
   private fail(call:Call,code:Failure) {
@@ -279,12 +291,14 @@ export class ContinuousAudio {
     this.call=undefined;
     clearTimeout(call.timer);
     clearTimeout(call.playback?.timer);
+    const wasPlaying = call.state==='live' && !!call.playback;
     call.playback=call.echo=call.decay=undefined;
     call.mic?.stdout.unpipe(call.decoder.stdin);
     destroy(call.mic);
     destroy(call.decoder);
     if (call.state==='loading' || call.state==='opening') call.reject(error ?? failure('device'));
     call.ending?.resolve();
+    if (wasPlaying) this.emit({type:'speaking',active:false,completed:false});
   }
 
   mute():void {
@@ -312,8 +326,10 @@ export class ContinuousAudio {
       return Promise.resolve();
     }
     this.closed=true;
+    const wasPlaying = !!call.playback;
     call.state='draining';
-    this.endPlayback(call,true);
+    this.endPlayback(call,'interrupted');
+    call.approvalPlayback=undefined;
     let resolve!:()=>void;
     const promise=new Promise<void>(done=>{resolve=done;});
     call.ending={promise,resolve};
@@ -326,6 +342,7 @@ export class ContinuousAudio {
     deviceDeadline.unref();
     void promise.then(()=>clearTimeout(deviceDeadline));
     call.mic.stdin.write('stop\n');
+    if (wasPlaying) this.emit({type:'speaking',active:false,completed:false});
     return promise;
   }
 }

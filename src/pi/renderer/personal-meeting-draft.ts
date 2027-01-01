@@ -1,4 +1,5 @@
-import type { MeetingPartyInput } from '../companion-contract';
+import type { ContactChoice } from '../companion-contacts';
+import type { MeetingInput, MeetingPartyInput, WatchTarget } from '../companion-contract';
 import { goalDateField } from './goal-proposal';
 
 export type MeetingDraft = {
@@ -213,6 +214,31 @@ export function meetingDraft(request: MeetingRequestText): MeetingDraft {
     ...schedule(normalizeMeetingText(request.title), request.created), count: 2, parties: [],
   };
   return (request.supplemented ?? []).reduce((draft, text) => applyMeetingSupplement(draft, text, request.created), parsed);
+}
+
+export function delegatedMeetingScope(request: MeetingRequestText, contacts: readonly ContactChoice[],
+  eligible: readonly WatchTarget[], now = Date.now()) {
+  const draft = meetingDraft(request);
+  const { subject, day, deadline, duration } = draft;
+  if (!subject || !day || !duration || !deadline || deadline <= now || draft.parties.length !== draft.count ||
+      !/(?:跟进到|截止到?|截至|收齐到|等到|直到)/u.test(`${request.title}\n${request.supplemented?.join('\n') ?? ''}`) ||
+      /(?:不用|不查|不读|不要(?:看|读|查|用))飞书|(?:仅|只)(?:看|用|查|读)/u.test(request.title)) return;
+  const parties: MeetingPartyInput[] = [];
+  const names = new Set<string>();
+  const peers = new Set<string>();
+  for (const party of draft.parties) {
+    const name = party.name.normalize('NFKC').trim().toLowerCase();
+    if (!name || !party.role || names.has(name)) return;
+    const matches = contacts.filter(contact => contact.name.normalize('NFKC').trim().toLowerCase() === name);
+    if (matches.length !== 1) return;
+    const [contact] = matches;
+    if (peers.has(contact.sender) || !eligible.some(target => target.kind === 'lark' && target.object === contact.target.object)) return;
+    names.add(name);
+    peers.add(contact.sender);
+    parties.push({ ...party, target: { ...contact.target, filter: subject }, sender: contact.sender });
+  }
+  const meeting: MeetingInput = { day, duration, parties };
+  return { title: subject, deadline, meeting, targets: parties.flatMap(party => party.target ? [party.target] : []) };
 }
 
 /** Consume a concise reply only while its original draft is still open. */

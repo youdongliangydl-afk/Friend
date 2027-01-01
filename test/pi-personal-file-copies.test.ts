@@ -9,7 +9,7 @@ import { createElement as h } from 'react';
 import { renderToStaticMarkup as render } from 'react-dom/server';
 import { PiHost } from '../src/pi/host';
 import { PersonalDecisionService } from '../src/pi/personal-decision-service';
-import { PersonalFileCopies, requestsCopyCleanup } from '../src/pi/personal-file-copies';
+import { PersonalFileCopies, requestsAutomaticCopyCleanup, requestsCopyCleanup } from '../src/pi/personal-file-copies';
 import { DecisionCards } from '../src/pi/renderer/PersonalDecisionList';
 import { PersonalFileApproval } from '../src/pi/renderer/PersonalFileApproval';
 import { RunnerEffects } from '../src/pi/runner-effects';
@@ -96,7 +96,7 @@ function fixture(t: TestContext) {
   const pending = () => service.pending(owner.id)[0];
   const choose = (choiceId:string, ticket = pending()) =>
     service.resolve(owner.id,ticket.id,ticket.token,{kind:'choice',choiceId});
-  return { host, owner, s, file, policy, propose, save, service, offer, moved, pending, choose, root };
+  return { host, owner, s, file, policy, propose, save, service, offer, moved, pending, choose, root, context };
 }
 
 test('Personal reviews the sibling name first, with independent approval and an exact staged write receipt',async t => {
@@ -107,7 +107,7 @@ test('Personal reviews the sibling name first, with independent approval and an 
   assert.equal(copy,join(s.workspace,'读书会/报名表 - 副本.csv'));
   assert.equal(existsSync(copy),false);
   const html = render(h(PersonalFileApproval,{pending:request,sessionId:owner.id,act:fail,replaced:false}));
-  assert.match(html,/报名表.csv.*读书会\/.*最后修改.*原始版.*第二版.*对比全文.*当前版本.*无法撤销.*另存副本.*核对覆盖原文件.*取消/s);
+  assert.match(html,/报名表.csv.*读书会\/.*最后修改.*原始版.*第二版.*对比全文.*无法撤销.*报名表 - 副本.csv.*另存副本.*覆盖原文件.*取消/s);
   assert.doesNotMatch(html,/>确认覆盖原文件<|>确认另存副本<|移到废纸篓|始终允许/);
   await assert.rejects(host.savePersonalCopy(s.id,request.id));
   const action = host.savePersonalCopy(owner.id,request.id);
@@ -167,12 +167,12 @@ test('only recorded older siblings can be chosen, never the original, the latest
   const unrelated = file+'.旧副本';
   writeFileSync(unrelated,'其他文件');
   const old = await save('1');
-  assert.throws(() => offer(),/没有可确认/);
+  assert.throws(() => offer(),/没有可移到废纸篓/);
   const older = await save('2'), latest = await save('3');
   assert.equal(offer().count,2);
   const ticket = pending();
   const html = render(h(DecisionCards,{decisions:[ticket],submit:fail}));
-  assert.match(html,/选择一个旧副本.*旧副本.*字节.*最新副本.*disabled="">移到废纸篓.*取消/s);
+  assert.match(html,/选择一个旧副本.*旧副本.*字节.*可恢复.*disabled="">移到废纸篓.*取消/s);
   assert.doesNotMatch(html,/checked=|永久删除|旧副本预览/);
   assert.deepEqual(ticket.choices.map(c => c.label),[older,old]);
   assert.equal(ticket.chatReply,undefined);
@@ -194,16 +194,16 @@ test('only recorded older siblings can be chosen, never the original, the latest
 test('cancellation, unavailable trash, changed grants and symlink replacement cannot remove a file',async t => {
   const {file,save,offer,pending,choose,service,owner,policy,moved,root} = fixture(t);
   const old = await save('旧'), latest = await save('最新');
-  assert.throws(() => offer({localRoot:join(root,'不匹配')}),/没有可确认/);
+  assert.throws(() => offer({localRoot:join(root,'不匹配')}),/没有可移到废纸篓/);
   offer();
   const ticket = pending();
   const html = render(h(DecisionCards,{decisions:[ticket],submit:fail}));
-  assert.match(html,/报名表 - 副本.csv.*读书会\/.*字节.*预览.*旧.*保留原文件和最新副本.*移到本机废纸篓.*清空前可还原.*取消/s);
+  assert.match(html,/报名表 - 副本.csv.*读书会\/.*字节.*预览.*旧.*本机废纸篓 · 可恢复.*取消/s);
   await service.resolve(owner.id,ticket.id,ticket.token,{kind:'reject'});
   assert.deepEqual(moved,[]);
   offer({trash:async () => { throw Error('模拟废纸篓不可用'); }});
   const result = await choose(pending().choices[0].id);
-  assert.match(result.message!,/无法移到.*仍在原位置/);
+  assert.match(result.message!,/移到废纸篓失败/);
   assert.equal(read(old),'旧\n');
   offer();
   const stale = pending();
@@ -217,6 +217,52 @@ test('cancellation, unavailable trash, changed grants and symlink replacement ca
   await assert.rejects(choose(altered.choices[0].id,altered));
   assert.deepEqual(moved,[]);
   assert.deepEqual([file,latest,old+'.保留'].map(read),['原始版\n','最新\n','旧\n']);
+});
+
+test('authorized single-copy cleanup moves one recorded older file and refuses replay after rebuilding the service', async t => {
+  const { host, owner, s, file, save, service, context, moved, root } = fixture(t);
+  const old = await save('旧'), latest = await save('最新');
+  const request = context();
+  const action = (session: string, path: string) => session === s.id && join(s.workspace,path) === old;
+  const first = new PersonalFileCopies(host.catalog.db);
+  const start = first.cleanup(service,request,action);
+  await assert.rejects(new PersonalFileCopies(host.catalog.db).cleanup(service,request,action),/已受理/);
+  const result = await start;
+  assert.equal(result.status,'moved');
+  assert.equal(service.pending(owner.id).length,0);
+  assert.deepEqual(moved,[old]);
+  assert.equal(existsSync(old),false);
+  assert.equal(read(join(root,'模拟废纸篓')),'旧\n');
+  assert.deepEqual([file,latest].map(read),['原始版\n','最新\n']);
+});
+
+test('automatic cleanup requires a direct, reversible instruction for the older copy', () => {
+  for (const phrase of ['请把旧副本移到废纸篓。', '这个旧副本放进废纸篓吧', '【语音转写】把这份旧副本移到本机废纸篓']) {
+    assert.equal(requestsAutomaticCopyCleanup(phrase), true, phrase);
+    assert.equal(requestsCopyCleanup(phrase), true, phrase);
+  }
+  for (const phrase of ['请清理旧副本', '他让我把旧副本移到废纸篓', '可以把旧副本移到废纸篓吗？',
+    '不要把旧副本移到废纸篓', '把重要文件和旧副本移到废纸篓', '把旧副本永久删除']) {
+    assert.equal(requestsAutomaticCopyCleanup(phrase), false, phrase);
+  }
+});
+
+test('cleanup keeps strict or ambiguous decisions and checks authorization again before trash', async t => {
+  const { host, owner, save, service, context, moved, policy } = fixture(t);
+  await save('第一版');
+  await save('第二版');
+  const copies = new PersonalFileCopies(host.catalog.db);
+  const strict = await copies.cleanup(service,context(),() => false);
+  assert.deepEqual(strict,{status:'waitingForUser',count:1});
+  const ticket = service.pending(owner.id)[0];
+  await service.resolve(owner.id,ticket.id,ticket.token,{kind:'reject'});
+  await assert.rejects(copies.cleanup(service,context(),() => { policy.active = false; return true; }),/授权已变化/);
+  assert.deepEqual(moved,[]);
+  policy.active = true;
+  await save('第三版');
+  const multiple = await copies.cleanup(service,context(),() => assert.fail('multiple copies require a selection'));
+  assert.deepEqual(multiple,{status:'waitingForUser',count:2});
+  assert.deepEqual(moved,[]);
 });
 
 test('the real Personal manager accepts cleanup from an explicit current message only and rechecks the source grant', async t => {
@@ -278,8 +324,9 @@ test('the real Personal manager accepts cleanup from an explicit current message
   manager.setProjectAccess({candidates:() => [], permitted:(id,path) => id === owner.id && path === workspace});
   await assert.rejects(f.decisions.resolve(owner.id,ticket.id,ticket.token,
     {kind:'choice',choiceId:ticket.choices[0].id}));
-  f.user(instruction);
-  await f.call('personal_review_copies',{instruction});
+  const explicit = '请把旧副本移到废纸篓。';
+  f.user(explicit);
+  await f.call('personal_review_copies',{instruction:explicit});
   const changed = f.pending().find(d => d.kind === 'trash')!;
   const old = host.catalog.get([...f.records.values()][0].sessionId);
   old.effectEpoch = (old.effectEpoch ?? 0) + 1;
@@ -287,13 +334,16 @@ test('the real Personal manager accepts cleanup from an explicit current message
     {kind:'choice',choiceId:changed.choices[0].id}));
   assert.deepEqual(moved,[]);
   f.finish();
-  f.user(instruction);
-  await f.call('personal_review_copies',{instruction});
-  const current = f.pending().find(d => d.kind === 'trash')!;
+  owner.permission = 'allPermissions';
+  old.permission = 'allPermissions';
+  f.user(explicit);
+  const receipt = await f.call('personal_review_copies',{instruction:explicit});
+  assert.equal(f.pending().filter(item => item.kind === 'trash').length,0);
+  assert.ok(receipt && typeof receipt === 'object' && 'status' in receipt && 'message' in receipt);
+  assert.equal(receipt.status,'moved');
+  assert.match(String(receipt.message),/移到本机废纸篓/);
+  await assert.rejects(f.call('personal_review_copies',{instruction:explicit}));
   f.finish();
-  const receipt = await f.decisions.resolve(owner.id,current.id,current.token,
-    {kind:'choice',choiceId:current.choices[0].id});
-  assert.match(receipt.message!,/移到本机废纸篓/);
   assert.deepEqual(moved,[paths[0]]);
   assert.deepEqual([original,paths[1]].map(read),['原始版','第二次修订']);
 });

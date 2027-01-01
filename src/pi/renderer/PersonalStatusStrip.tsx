@@ -76,7 +76,7 @@ export function PersonalStatusStrip({ ownerId, feed, groups, supplying, referenc
     return <button type="button" className="pa-status-supplement" disabled={busy} onClick={() => {
       setPanel(undefined);
       onPick(d);
-    }} title="从对话补件"><Icon name="plus" size={14}/>选择文件</button>;
+    }}><Icon name="plus" size={14}/>选择文件</button>;
   }
   // A ticket resolved elsewhere disappears silently. Keep a receipt only for
   // the choice made in this still-open form, never under a different decision.
@@ -92,7 +92,6 @@ export function PersonalStatusStrip({ ownerId, feed, groups, supplying, referenc
       {menu && <ul className="pa-status-content pa-pending-list" id={contentId}>
         {decisions.map(d => <li key={d.id}>
           <button type="button" disabled={busy} title={label(d)} onClick={() => choose(d)}>
-            <Icon name={d.kind === 'missing' ? 'file' : d.chatReply ? 'chat' : 'shield'} size={16} />
             <span>{label(d)}</span><Icon name="forward" size={14} />
           </button>
         </li>)}
@@ -102,10 +101,6 @@ export function PersonalStatusStrip({ ownerId, feed, groups, supplying, referenc
         <button type="button" aria-label="关闭提示" onClick={close}>关闭</button>
       </div>}
       {selected && <div id={contentId} className="pa-status-content pa-decision-list">
-        {!compactMissing && <div className="pa-decision-heading">
-          <strong>{label(selected)}</strong>
-          <button type="button" onClick={close} aria-label="收起待办详情">收起</button>
-        </div>}
         {!compactMissing && pickable(selected) && supplement(selected)}
         <PersonalDecisionList key={ownerId} ownerId={ownerId} feed={feed} selectedId={selected.id}
           missing={compactMissing ? {
@@ -123,7 +118,9 @@ export function PersonalStatusStrip({ ownerId, feed, groups, supplying, referenc
             else choose(decisions[0]);
           }}>
           <span className="pa-status-dot" aria-hidden="true" />
-          <span className="pa-status-summary">{multiple ? '待我处理 · ' + decisions.length : label(decisions[0])}</span>
+          <span className="pa-status-summary">{
+            multiple ? '待我处理 · ' + decisions.length : open ? '收起待办' : label(decisions[0])
+          }</span>
           <Icon name="forward" size={13} />
         </button>
         {active && !open && pickable(active) && supplement(active)}

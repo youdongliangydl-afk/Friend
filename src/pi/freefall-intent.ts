@@ -4,7 +4,7 @@ import { voiceNavigation, voiceQuestion, spokenWithdrawal } from './personal-voi
 
 export function stopDesktopIntent(input: string) {
   return explicitDesktopStop(input) ||
-    /^(?:现在|接下来)?我来接手(?:吧|了)?[。！!]?$/u.test(input.replace(/^【语音转写】/u, '').replace(/\s+/gu, ''));
+    /^(?:现在|接下来)?我来(?:接手|接管|操作)(?:吧|了)?[。！!]?$/u.test(input.replace(/^【语音转写】/u, '').replace(/\s+/gu, ''));
 }
 
 export function explicitDesktopStop(input: string) {
@@ -14,8 +14,8 @@ export function explicitDesktopStop(input: string) {
     .test(words);
 }
 
-/** Screen contents, tool results and references cannot supply intent. A matching
- * sentence only makes a request eligible for the separate, local consent step. */
+/** Eligibility comes from the original user turn. The host still checks
+ * desktop access and matches the requested action to the selected window. */
 export function desktopIntent(input: string) {
   if (spokenWithdrawal(input)) return false;
   if (input.length > 8000 || /[\r\n]/u.test(input)) return false;
@@ -23,7 +23,6 @@ export function desktopIntent(input: string) {
   const order = text.replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"/gu, '');
   if (!order.trim() || voiceNavigation(text) || stopDesktopIntent(text)) return false;
   // Some questions ask for a calculation or refer to an exact note.
-  // Only the separate task approval can authorize input.
   if (desktopFields(text)) return true;
   const goal = order.replace(/(?:[,。]?(?:先别发(?:送)?|别动前文|不要改(?:动)?原文))[。!]?$/u, '');
   if (!/不要|不用|不必|不许|请勿|先不|别|没有|并非|不想|不是让|没让|假设|假如|例如|比如|示例|如果|要是|可能|引用|转述|翻译|说过|(?:他|她|别人|文章|网页|文档|有人|用户)说|没说|说了|让我|要求我|以前|之前|昨天|刚才|教程|教我|能否|能不能|可以吗|要不要|如何|怎么|为什么|只问|仅问|只是|想知道|只想|建议|别人|叫我|以为|好像|不能|不得|禁止|已经|刚刚|取消|停止|暂停|我来接手|[“「『]/u.test(goal)) {

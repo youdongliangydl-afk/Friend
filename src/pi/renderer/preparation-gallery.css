@@ -63,7 +63,7 @@
   justify-content: space-between;
   gap: 10px;
 }
-.gallery-heading { margin-bottom: 30px; }
+.gallery-heading { margin-bottom: 16px; }
 .gallery-heading h1, .companion-destination .pa-rail .pa-rail__title > h2 {
   margin: 0;
   font-size: calc(var(--appearance-size, 14px) + 13px);
@@ -71,7 +71,6 @@
   letter-spacing: -.5px;
   line-height: 1.4;
 }
-.gallery-heading .companion-prepared__description { margin: 8px 0 0; line-height: 1.6; }
 .gallery-scroll .pa-search { margin-bottom: 20px; }
 .gallery-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 32px 22px; }
 .gallery-tile {

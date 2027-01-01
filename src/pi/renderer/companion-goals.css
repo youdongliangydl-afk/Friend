@@ -33,9 +33,9 @@
 .goal-chat .goal-management > div {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 0;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 6px 0;
   border-bottom: 1px solid var(--companion-edge);
   color: var(--pi-secondary);
 }

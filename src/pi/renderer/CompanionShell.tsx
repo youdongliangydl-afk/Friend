@@ -29,7 +29,7 @@ export function CompanionSearch({ records, onLocate, onClose }: {
     onClose();
   }}>
     <div className="companion-search-heading">
-      <div><h1>搜索主对话</h1><p>按事项、日期或正文查找。</p></div>
+      <h1>搜索主对话</h1>
       <button type="button" className="pi-icon-button" aria-label="关闭主对话搜索" onClick={onClose}>×</button>
     </div>
     <label className="companion-search-input">
@@ -54,7 +54,7 @@ export function CompanionSearch({ records, onLocate, onClose }: {
       </select></label>
     </div>
     {active && <p className="companion-search-count" role="status">
-      {matches.length ? `找到 ${matches.length} 条记录` : '没有符合条件的主对话记录。'}
+      {matches.length ? `${matches.length} 条记录` : '没有匹配记录'}
     </p>}
     {matches.length > 0 && <ul className="companion-search-results">
       {matches.slice(0, limit).map(match => <li key={match.id}>
@@ -101,12 +101,12 @@ export function CompanionTimelineCard({ entry, run, onView, onGoal }: {
       {entry.recap ? entry.recap.rows.map(({goal, summary}) => <div className="goal-recap" key={goal.id}>
         <p><strong>{goal.title}</strong>　{summary}</p>
         <button type="button" className="pi-button" onClick={() => onGoal ? onGoal(goal) : onView(goal.id)}>
-          {onGoal ? '回到目标继续' : '查看相关事项'}
+          {onGoal ? '查看目标' : '查看事项'}
         </button>
       </div>) : <p>{entry.alert.id.startsWith('conflict:') ? localReminderText(entry.alert.text) : entry.alert.text}</p>}
       {entry.alert.conflict && <ConflictChoice key={entry.id} id={entry.alert.id} conflict={entry.alert.conflict} run={run} />}
       <div className="companion-timeline-actions">
-        {!entry.recap && entry.alert.target && <button className="pi-button" type="button" onClick={() => onView(entry.alert.target!)}>查看相关事项</button>}
+        {!entry.recap && entry.alert.target && <button className="pi-button" type="button" onClick={() => onView(entry.alert.target!)}>查看事项</button>}
         {!entry.alert.read && <button className="pi-button" type="button" disabled={marking} onClick={async () => {
           setMarking(true);
           setError(false);
@@ -115,14 +115,14 @@ export function CompanionTimelineCard({ entry, run, onView, onGoal }: {
           finally { setMarking(false); }
         }}>标为已读</button>}
       </div>
-      {error && <small role="alert">未能更新已读状态，请重试。</small>}
+      {error && <small role="alert">标为已读失败</small>}
     </>}
   </article>;
 }
 
 export function CompanionUnavailable({ error, retry }: { error?: string; retry: () => void }) {
   return <div className="companion-unavailable" role={error ? 'alert' : 'status'}>
-    <p>{error ?? '正在加载个人助理资料…'}</p>
+    <p>{error ?? '正在加载…'}</p>
     {error && <button className="pi-button" type="button" onClick={retry}>重试</button>}
   </div>;
 }

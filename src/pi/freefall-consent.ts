@@ -9,6 +9,7 @@ type Target = { pid: number; window: string; title?: string; id?: string };
 // The host supplies the policy and presentation fields. Never spread a tool's args here.
 type Details = {
   entryId: string; voice: boolean; plan: DesktopPlan;
+  callId?: string; automatic?: boolean;
   taskId?: string; taskLabel?: string; scopeLabel?: string; modelLabel?: string;
   perception?: 'controls' | 'region' | 'window' | 'screen'; allowSensitive?: boolean;
   preauthorized?: boolean; oneShot?: boolean; calculator?: boolean;
@@ -16,14 +17,14 @@ type Details = {
 type SessionGrant = {
   owner: string; identity: string; bundle: string; app: string; target: Target; token: string;
   actions: Map<string, string>; requests: Set<string>;
-  task: string; taskLabel?: string; voice: boolean; expires: number; timer?: NodeJS.Timeout;
+  task: string; taskLabel?: string; voice: boolean; callId?: string; expires: number; timer?: NodeJS.Timeout;
 };
 function taskKey(details: Details) {
   // A pair of click/type steps is not enough to identify a form. Bind labels
   // in order, never the values the person asks to enter on any given turn.
   const fields = details.plan.steps.filter(step => 'field' in step && step.field && step.kind === 'click')
     .map(step => step.input);
-  return JSON.stringify([details.taskId, details.taskLabel, details.scopeLabel, details.voice, details.modelLabel,
+  return JSON.stringify([details.taskId, details.taskLabel, details.scopeLabel, details.voice, details.callId, details.modelLabel,
     details.perception, details.allowSensitive === true, fields]);
 }
 function sameTarget(a: Target, b: Target) {
@@ -78,7 +79,7 @@ type Scope = {
 // A cross-app handoff keeps only enough to reject stale or repeated work. It
 // carries no approval to the next application, even within the same utterance.
 type Handoff = Pick<Scope, 'owner' | 'request' | 'identity' | 'expires' | 'completedBundles'> &
-  Pick<Details, 'entryId' | 'voice'>;
+  Pick<Details, 'entryId' | 'voice' | 'callId'>;
 type Notice = { owner: string; activity: FreefallActivity; expires: number };
 
 /** An inactive notice can never authorize a tool. Tokens are rotated on every
@@ -141,7 +142,7 @@ export class FreefallConsent {
     actions.set(action.key, action.label);
     this.clearGrant();
     const grant: SessionGrant = { owner: s.owner, identity: s.identity, bundle: s.bundle, app: s.app,
-      task: taskKey(s.details), taskLabel: s.details.taskLabel, voice: s.details.voice, expires: s.expires,
+      task: taskKey(s.details), taskLabel: s.details.taskLabel, voice: s.details.voice, callId: s.details.callId, expires: s.expires,
       target: { ...s.target }, token: randomUUID(), actions, requests: new Set() };
     this.grant = grant;
     grant.timer = setTimeout(() => {
@@ -235,15 +236,20 @@ export class FreefallConsent {
     if (s && (!request || request === s.request)) this.finish(s);
     if (!request) this.notice = undefined;
   }
-  endVoice(owner: string, requests: ReadonlySet<string> | readonly string[]) {
+  endVoice(owner: string, requests: Iterable<string>, callId?: string) {
     const s = this.scope;
-    for (const request of requests) {
+    const closed = new Set(requests);
+    for (const request of closed) {
       this.closeRequest(request);
       this.grant?.requests.delete(request);
     }
-    if (this.handoff?.owner === owner && this.handoff.voice) this.closeRequest(this.handoff.request);
-    if (s?.owner === owner && s.details?.voice) this.takeOver(owner, true);
-    if (this.grant?.owner === owner && this.grant.voice) this.forget(owner);
+    const handoff = this.handoff;
+    if (handoff?.owner === owner && handoff.voice && (!callId || callId === handoff.callId || closed.has(handoff.request)))
+      this.closeRequest(handoff.request);
+    if (s?.owner === owner && s.details?.voice && (!callId || callId === s.details.callId || closed.has(s.request)))
+      this.takeOver(owner, true);
+    if (this.grant?.owner === owner && this.grant.voice && (!callId || callId === this.grant.callId))
+      this.forget(owner);
   }
   /** Release the old device generation before the host identifies another target.
    * The host separately checks that the user actually requested that target. */
@@ -256,7 +262,7 @@ export class FreefallConsent {
     clearInterval(s.timer);
     s.completedBundles.add(s.bundle);
     this.handoff = { owner: s.owner, request, identity: s.identity, expires: s.expires, completedBundles: s.completedBundles,
-      entryId: s.details.entryId, voice: s.details.voice };
+      entryId: s.details.entryId, voice: s.details.voice, callId: s.details.callId };
     s.controller.abort();
     this.changed(s.owner);
     return true;
@@ -343,6 +349,7 @@ export class FreefallConsent {
     if (handoff) {
       if (request !== handoff.request) this.closeRequest(handoff.request);
       else if (!details || handoff.owner !== owner || handoff.identity !== identity || handoff.voice !== details.voice ||
+          handoff.callId !== details.callId ||
           handoff.entryId !== details.entryId || handoff.completedBundles.has(bundle) ||
           at >= handoff.expires || at < handoff.expires - duration) {
         this.closeRequest(request);
@@ -364,11 +371,14 @@ export class FreefallConsent {
     if (read && (!target || !identity || details.oneShot || details.plan.launch ||
         ('note' in details.plan && details.plan.note) ||
         !details.plan.steps.every(step => step.kind === 'read' || step.kind === 'capture'))) throw Error(invalid);
+    // Automatic execution reuses the existing desktop setting for one
+    // bound turn. It never creates a reusable grant.
+    const automatic = details?.automatic === true;
     const s: Scope = { identity, owner, request, bundle, app, token: randomUUID(),
       expires: grant?.expires ?? (handoff?.request === request ? handoff.expires : at + duration),
       completedBundles: handoff?.request === request ? handoff.completedBundles : new Set(),
       controller: new AbortController(), valid, target: target && { ...target }, details: structuredClone(details),
-      cursor: 0, phase: reuse || read ? 'active' : 'confirm' };
+      cursor: 0, phase: reuse || read || automatic ? 'active' : 'confirm' };
     if (reuse) s.reused = true;
     this.scope = s;
     s.timer = setInterval(() => {
@@ -378,7 +388,7 @@ export class FreefallConsent {
         '授权已过期或当前请求已变化，请重新确认。');
     }, 250);
     s.timer.unref();
-    if (reuse || read) {
+    if (reuse || read || automatic) {
       this.changed(owner);
       if (!this.current(s)) throw Error(invalid);
       return s.controller.signal;

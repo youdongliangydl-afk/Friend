@@ -85,22 +85,15 @@ function Art({ icon, tone }: { icon: IconName; tone?: string }) {
   return <span className="companion-art" data-tone={tone}><Icon name={icon} size={22} /></span>;
 }
 
-function EmptyArt() {
-  return <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65"
-    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M4 9h13v8a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4V9Zm13 0h1a3.5 3.5 0 0 1 0 7h-1M7 6V4m3.5 2V4M14 6V4" />
-  </svg>;
-}
-
 function PreparationBody({ item }: { item: Preparation }) {
   return <div className="companion-doc">
-    {item.body.trim() ? <Markdown text={item.body} /> : <p role="status">这份成果的正文暂不可用。</p>}
+    {item.body.trim() ? <Markdown text={item.body} /> : <p role="status">正文暂不可用</p>}
     {item.source && <p className="companion-doc-source"><strong>依据</strong><span>{item.source}</span></p>}
   </div>;
 }
 
 function LimitNotice() {
-  return <p className="companion-limit" role="status">本月主动工作预算已用完。</p>;
+  return <p className="companion-limit" role="status">本月主动工作预算已用完</p>;
 }
 
 export function CompanionPrepared(props: PreparedProps) {
@@ -193,9 +186,7 @@ function Gallery({ view, run, onChat, onMatters, gallery, focusedId }: PreparedP
     <div className="gallery-scroll" ref={page}>
       <div className="companion-prepared__inner">
         <header className="gallery-heading">
-          <div><h1>为你准备</h1>
-            <p className="companion-prepared__description">未采用的成果保留 7 天</p>
-          </div>
+          <h1>为你准备</h1>
           {!!ready.length && <button type="button" className="pi-icon-button" aria-label={searching ? '关闭搜索' : '搜索为你准备'}
             aria-expanded={searching} onClick={() => { setSearching(!searching); setQuery(''); }}>
             <Icon name="search" size={17} />
@@ -221,10 +212,9 @@ function Gallery({ view, run, onChat, onMatters, gallery, focusedId }: PreparedP
             <span className="gallery-meta">{date(row)}<span>预览 <Icon name="forward" size={13} /></span></span>
           </button>)}
         </div>}
-        {!visible.length && (ready.length ? <p role="status">没有匹配的成果。</p> :
+        {!visible.length && (ready.length ? <p role="status">没有匹配的成果</p> :
           <div className="companion-prepared__empty">
-            <EmptyArt />
-            <h2>{view.busy ? '正在核对资料' : '暂时没有新推荐'}</h2>
+            <h2>{view.busy ? '正在核对资料' : '暂无新推荐'}</h2>
             {onMatters && <button type="button" className="companion-button" onClick={() => onMatters()}>查看我的事项</button>}
           </div>)}
       </div>
@@ -247,8 +237,8 @@ function Gallery({ view, run, onChat, onMatters, gallery, focusedId }: PreparedP
             {date(item, true)}
           </div>
           <div className="companion-doc">{item.body.trim() ? <Markdown text={item.body} /> :
-            <p role="status">这份成果的正文暂不可用。</p>}</div>
-        </> : <p role="status">成果已更新、到期或移除。请在画廊中重新选择。</p>}
+            <p role="status">正文暂不可用</p>}</div>
+        </> : <p role="status">请返回列表重选</p>}
         <Message error={action.error} />
       </article>
       {item && !item.invalidated && <footer>
@@ -306,8 +296,8 @@ function MatterRow({ icon, title, summary, badge, children, focused }: {
 
 function ArchiveFile({ file }: { file: import('../companion-contract').PortableFile }) {
   return <details>
-    <summary>{file.name}{file.version && <small title={file.version}> · {file.version.replace(/^delivery-/, '').slice(0, 10)}</small>}</summary>
-    {file.body !== undefined ? <Markdown text={file.body} /> : <p className="companion-muted">归档中仅保存文件记录。</p>}
+    <summary>{file.name}</summary>
+    {file.body !== undefined ? <Markdown text={file.body} /> : <p className="companion-muted">正文未归档</p>}
   </details>;
 }
 
@@ -361,7 +351,7 @@ export function CompanionMatters({ view, run, onChat, onSettings, query = '', fo
       <h3>已采用</h3>
       {adopted.sort((a, b) => (b.adoptedAt ?? b.published) - (a.adoptedAt ?? a.published)).map(item =>
         <MatterRow key={item.id} icon="file" title={item.title} focused={focusedId === item.id}
-          summary={['来自「为你准备」', when(item.adoptedAt)].filter(Boolean).join(' · ')}
+          summary={when(item.adoptedAt)}
           badge={<Badge tone="green"><Icon name="check" size={15} />已采用</Badge>}>
           <span className="preparation-cover adopted-cover" data-cover={coverFor(item.id)} aria-hidden="true" />
           {item.invalidated ? <PreparationChange item={item}/> : <>
@@ -389,7 +379,7 @@ function ReferenceChip({ title, onDismiss }: { title: string; onDismiss: () => v
 function ChatPreparation({ item, view, run, onDismiss }: Pick<ChatProps, 'view' | 'run' | 'onDismiss'> & { item: Preparation }) {
   const [show, setShow] = useState(false);
   const [text, setText] = useState('');
-  const [revision, setRevision] = useState<{ version: number; confirm?: boolean }>();
+  const [revision, setRevision] = useState<{ version: number }>();
   const action = useAction();
 
   function edit() {
@@ -403,7 +393,7 @@ function ChatPreparation({ item, view, run, onDismiss }: Pick<ChatProps, 'view' 
       const next = await run({ op: 'revise', id: item.id, version, text: request });
       const saved = next.preparations.find(candidate => candidate.id === item.id && candidate.state === 'adopted');
       if (next.owner !== view.owner || !saved || saved.sessionId !== item.sessionId || saved.version <= version) {
-        throw new Error('暂未能确认修订，请查看当前成果版本。');
+        throw new Error('修改结果待核对');
       }
     }, () => {
       setRevision(undefined);
@@ -428,23 +418,15 @@ function ChatPreparation({ item, view, run, onDismiss }: Pick<ChatProps, 'view' 
     <Message error={action.error} />
     {revision && <div className="companion-revision">
       {revision.version !== item.version ? <div className="companion-actions">
-        <p className="companion-muted" role="status">成果已更新，请重新核对后提交。</p>
+        <p className="companion-muted" role="status">成果已更新</p>
         <button type="button" className="companion-button" disabled={action.pending} onClick={() => { edit(); setShow(true); }}>查看最新版本并编辑</button>
-      </div> : revision.confirm ? <>
-        <div className="companion-confirm-summary"><strong>本次修改要求</strong><p className="companion-protected-text">{text.trim()}</p></div>
-        <div className="companion-actions">
-          <button type="button" className="companion-button is-primary" disabled={action.pending}
-            onClick={() => confirm(revision.version, text.trim())}>{action.pending ? '正在完善…' : '确认继续完善'}</button>
-          <button type="button" className="companion-button" disabled={action.pending} onClick={edit}>返回编辑</button>
-          <button type="button" className="companion-button is-plain" disabled={action.pending} onClick={() => setRevision(undefined)}>关闭</button>
-        </div>
-      </> : <form className="companion-goal-form" onSubmit={event => {
+      </div> : <form className="companion-goal-form" onSubmit={event => {
         event.preventDefault();
-        if (text.trim()) setRevision({ version: revision.version, confirm: true });
+        if (!action.pending) confirm(revision.version, text.trim());
       }}>
-        <label>修改要求<textarea autoFocus required rows={2} maxLength={2000} value={text} onChange={event => setText(event.target.value)} /></label>
+        <label>修改要求<textarea autoFocus required rows={2} maxLength={2000} disabled={action.pending} value={text} onChange={event => setText(event.target.value)} /></label>
         <div className="companion-actions">
-          <button type="submit" className="companion-button is-primary" disabled={!text.trim()}>核对修改要求</button>
+          <button type="submit" className="companion-button is-primary" disabled={action.pending || !text.trim()}>{action.pending ? '正在完善…' : '提交修改'}</button>
           <button type="button" className="companion-button is-plain" onClick={() => setRevision(undefined)}>关闭</button>
         </div>
       </form>}
@@ -466,7 +448,7 @@ export function CompanionChat(props: ChatProps) {
   }
   return <div className="companion-chat" key={view.owner}>
     {content ?? <div className="companion-chat-unavailable">
-      <span role="status">引用的事项暂不可用。</span>
+      <span role="status">引用已失效</span>
       <button type="button" className="companion-button is-plain" onClick={onDismiss}>移除引用</button>
     </div>}
     {props.materials}

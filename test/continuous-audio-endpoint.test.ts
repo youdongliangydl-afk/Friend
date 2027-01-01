@@ -16,9 +16,23 @@ function fixture() {
       return heard.join(' ');
     },
   },e=>events.push(e));
-  function push(id:number,count:number) {
+  function push(id:number,count:number,playbackId?:number,endMs=Date.now()) {
     const b=Buffer.alloc(count*1024);
     for(let i=0;i<b.length;i+=2) b.writeInt16LE(id*1024,i);
+    if (playbackId !== undefined) {
+      for (let start=0;start<b.length;start+=8192) {
+        const pcm=b.subarray(start,start+8192);
+        const header=Buffer.alloc(16);
+        header.writeUInt32LE(pcm.length);
+        header.writeUInt32LE(playbackId,4);
+        header.writeDoubleLE(endMs,8);
+        const packet=Buffer.concat([header,pcm]);
+        endpoint.acceptFramed(packet.subarray(0,3));
+        endpoint.acceptFramed(packet.subarray(3,513));
+        endpoint.acceptFramed(packet.subarray(513));
+      }
+      return;
+    }
     // Pipe reads need not align with samples or detector frames.
     endpoint.accept(b.subarray(0,1));
     endpoint.accept(b.subarray(1,1301));
@@ -64,4 +78,38 @@ test('broken sample at shutdown cannot confirm even a previously transcribed dra
   f.endpoint.accept(Buffer.of(1));
   assert.throws(()=>f.endpoint.finish(),/完整/u);
   assert.equal(f.finals().length,0);
+});
+
+test('approval provenance follows a complete decoder utterance through split packet reads',()=>{
+  const f=fixture(),endMs=Date.now();
+  f.push(0,14,6,endMs);f.push(1,28,6,endMs);f.push(0,55,6,endMs);
+  assert.equal(f.finals().length,1);
+  assert.deepEqual(f.finals()[0].capture,{playbackId:6,endMs});
+});
+
+test('external output, readout replacement, stale PCM and deliberate EOF preserve dictation without approval provenance',()=>{
+  for (const [reason,head,speech,tail,stale,drain] of [
+    ['output overlaps lead',0,4,4,false,false],
+    ['output overlaps voice',4,0,4,false,false],
+    ['output overlaps tail',4,4,0,false,false],
+    ['readout replaced',4,4,5,false,false],
+    ['old buffer',4,4,4,true,false],
+    ['hang-up before ordinary endpoint',4,4,4,false,true],
+  ] as const) {
+    const f=fixture();
+    f.push(0,14,head);
+    f.push(1,28,speech,Date.now()-(stale?10_000:0));
+    if (drain) f.endpoint.finish();
+    else f.push(0,55,tail);
+    assert.deepEqual(f.finals().map(event=>[event.text,event.capture]),[['1',undefined]],reason);
+  }
+});
+
+test('framed capture rejects a truncated or invalid native packet',()=>{
+  const truncated=fixture();
+  truncated.endpoint.acceptFramed(Buffer.of(2,0));
+  assert.throws(()=>truncated.endpoint.finish(),/完整/u);
+  const bad=Buffer.alloc(16);
+  bad.writeUInt32LE(1);
+  assert.throws(()=>fixture().endpoint.acceptFramed(bad),/格式/u);
 });

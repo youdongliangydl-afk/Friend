@@ -80,7 +80,7 @@ try {
     if (out) await page.screenshot({ path:join(out, name + '.png') });
   };
   await check(false, false);
-  assert.equal(await toggle('主动感知（L3）').isChecked(), false);
+  assert.equal(await toggle('主动感知').isChecked(), false);
   await shot('00-off');
   await toggle('屏幕感知').click();
   await check(true, false);
@@ -91,7 +91,7 @@ try {
   assert.match(await scope.innerText(), /辅助功能未授权 · 录屏未授权/);
   await toggle('允许操作敏感场景').click();
   await check(true, true);
-  assert.equal(await toggle('主动感知（L3）').isChecked(), false);
+  assert.equal(await toggle('主动感知').isChecked(), false);
   await shot('11-both');
   await button('查看系统权限').click();
   await button('请求录屏权限').waitFor();

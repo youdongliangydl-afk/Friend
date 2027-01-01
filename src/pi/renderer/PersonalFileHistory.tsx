@@ -95,17 +95,17 @@ export function PersonalFileHistory(props: Props) {
         <article key={JSON.stringify([report.id, task.id, file.path, file.version])}>
           <span className="companion-art"><Icon name="file" size={18} /></span>
           <div><strong>{title}</strong> <small>{label}</small><p>{meta}</p>
-            {!available && <p>这版文件暂不可用，可查看原消息。</p>}
+            {!available && <p>文件暂不可用</p>}
           </div>
           <div className="personal-file-actions">
             {available && <button type="button" aria-label={'预览 ' + title + ' ' + label}
               onClick={() => { onClose(); onFile(task, file, report.id); }}>预览</button>}
-            <button type="button" aria-label={'回到原消息 ' + title + ' ' + label}
-              onClick={() => { onClose(); onOpenReport(report.id, group, report.version); }}>回到原消息</button>
+            <button type="button" aria-label={'查看原消息 ' + title + ' ' + label}
+              onClick={() => { onClose(); onOpenReport(report.id, group, report.version); }}>原消息</button>
           </div>
         </article>)}
       {matches.length > limit && <button type="button" className="pi-button" onClick={() => setLimit(limit + 30)}>显示更多</button>}
-      {!matches.length && <p role="status">{files.length ? '没有符合条件的交付文件。' : '还没有可查看的交付文件。'}</p>}
+      {!matches.length && <p role="status">{files.length ? '没有匹配文件' : '暂无交付文件'}</p>}
     </div>
   </dialog>;
 }
