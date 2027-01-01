@@ -1,3 +1,4 @@
+import { continuesLastPage } from './read-continuation';
 import { compactWorkOutputs } from './repeated-output';
 import { EditSeries } from './edit-series';
 import { requestDescriptions } from './tool-descriptions';
@@ -310,6 +311,9 @@ export class PiEngine {
       this.editSeries = new EditSeries(() => this.approvalRevision);
     this.tools = createPiTools({
       editSeries: this.editSeries,
+      continueRead: this.editSeries ? (...args) =>
+        !this.report && !this.recoveryReview && !this.workVoice && !this.jobWake &&
+        !this.aborting && !this.inputs.length && continuesLastPage(this.session, ...args) : undefined,
       effect,
       captureBatchRead: this.delegatedBatch && this.sandboxEnabled
         ? this.batchReads.capture.bind(this.batchReads) : undefined,

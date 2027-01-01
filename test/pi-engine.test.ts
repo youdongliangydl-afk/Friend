@@ -3464,3 +3464,59 @@ for (const mode of ['standard', 'ptc']) {
     assert.deepEqual(files.map(file => readFileSync(join(workspace,file),'utf8')), [output,output,output]);
   });
 }
+
+test('Work finishes a short final page on a verified continuation without dropping the delivery review', async t => {
+  const { start, actions, workspace, requests, dataDir, config } = await fixture(t);
+  const path = 'long.txt';
+  const input = 'Read all of long.txt and report the last line.';
+  const answer = 'end-of-report';
+  const text = '0123456789'.repeat(8200) + '\n' + answer;
+  const digest = createHash('sha256').update(text).digest('hex');
+  writeFileSync(join(workspace, path), text);
+  const w = start({ agentMode: builtinMode('standard'), sessionCreated: Date.now(),
+    config: { ...config, contextWindow: 1_000_000, maxOutputTokens: 4096 } });
+  const ready = await w.wait('ready');
+  actions.push(
+    { name: 'read', args: { path } },
+    { name: 'read', args: { path, offset: 40000, expectedHash: digest.toUpperCase() } },
+    answer,
+    JSON.stringify({status:'complete', requirements:[{requestQuote:input, answerQuote:answer, status:'DELIVERED'}]}),
+  );
+  w.prompt(input);
+  assert.equal((await w.wait('settled')).error, undefined);
+  assert.equal(requests.length, 4);
+  assert.match(systemPromptText(requests[3].body), /交付检查员/);
+  const history = readHistory(ready.file, dataDir, workspace, ready.piSessionId).filter(m => m.role === 'tool');
+  assert.deepEqual(history.map(m => m.outcome), ['ok','ok']);
+  const [first, second] = history.map(m => JSON.parse(m.text));
+  assert.equal(first.nextOffset, 40000);
+  assert.equal(first.sha256, digest);
+  assert.equal(second.offset, 40000);
+  assert.equal(second.nextOffset, undefined);
+  assert.equal(second.sha256, digest);
+  assert.equal(first.content + second.content, text);
+  assert.ok(JSON.stringify(requests[2].body.messages).includes(digest.toUpperCase()));
+});
+
+test('Work verifies uppercase hex but still refuses a different version or malformed digest', async t => {
+  const { start, actions, workspace, dataDir } = await fixture(t);
+  const path = 'hello.txt';
+  const sha = createHash('sha256').update(readFileSync(join(workspace,path))).digest('hex');
+  const wrong = ((sha[0] === '1' ? '0' : '1') + sha.slice(1)).toUpperCase();
+  const w = start({ agentMode: builtinMode('ptc') });
+  const ready = await w.wait('ready');
+  actions.push([
+    { name: 'verify_deliverable', args: { path, expectedSha256: sha.toUpperCase(), requiredText: 'tool-proof' } },
+    { name: 'verify_deliverable', args: { path, expectedSha256: wrong } },
+    { name: 'read', args: { path, expectedHash: wrong } },
+    { name: 'read', args: { path, expectedHash: sha.toUpperCase() + ' ' } },
+  ], 'Finished checking versions');
+  w.prompt('Validate the file against the supplied versions');
+  assert.equal((await w.wait('settled')).error, undefined);
+  const results = readHistory(ready.file, dataDir, workspace, ready.piSessionId).filter(m => m.role === 'tool');
+  assert.deepEqual(results.map(m => m.error), [false, true, true, true]);
+  assert.equal(JSON.parse(results[0].text).verified,true);
+  assert.equal(JSON.parse(results[1].text).verified,false);
+  assert.equal(results[2].outcome,'conflict');
+  assert.match(results[3].text,/expectedHash/);
+});

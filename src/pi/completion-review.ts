@@ -241,7 +241,10 @@ function parseRequirement(
   const item = value as Record<string, unknown>;
   const requestQuote = ground(item.requestQuote, [request], 400);
   if (!requestQuote) return;
-  const status = item.status;
+  // Normalize the enum only. Quotes, required values and checklist identity
+  // still have to match the original evidence verbatim.
+  const status = typeof item.status === 'string' && /^[a-zA-Z]+$/.test(item.status)
+    ? item.status.toLowerCase() : item.status;
   if (status !== 'delivered' && status !== 'missing') return;
   const answerQuote = ground(item.answerQuote, visible, 400);
   if (!answerQuote) return undefined;

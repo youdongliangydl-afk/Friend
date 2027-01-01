@@ -66,6 +66,18 @@ export function createPiTools(options: PiToolListOptions): ToolDefinition[] {
   const definitions: ToolDefinition[] = [];
   const add = toolFactory(options, allowed, definitions);
   addFileTools(add, options, files);
+  // Preserve the literal model proposal in history. Only normalize ASCII hex
+  // case before Pi's normal schema validation and the full file digest check.
+  for (const tool of definitions) {
+    const key = tool.name === 'read' ? 'expectedHash' :
+      tool.name === 'verify_deliverable' ? 'expectedSha256' : undefined;
+    if (key) tool.prepareArguments = (args) => {
+      if (!args || typeof args !== 'object' || Array.isArray(args) || !Object.hasOwn(args, key)) return args;
+      const hash = (args as Record<string, unknown>)[key];
+      return typeof hash === 'string' && hash.length === 64 && /^[a-fA-F0-9]+$/.test(hash) && /[A-F]/.test(hash)
+        ? { ...args, [key]: hash.toLowerCase() } : args;
+    };
+  }
   if (options.standardBatch && !options.readFiles && allowed('read')) addReadBatch(add, files);
   addContextTools(add, options);
   if (options.generativeUI) addGeneratedUITool(add);
